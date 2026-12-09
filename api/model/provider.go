@@ -32,6 +32,7 @@ const (
 	ProviderType53AI       = 4
 	ProviderTypeCozeStudio = 5
 	ProviderTypeTencent    = 6
+	ProviderTypeFloo       = 7
 )
 
 // GetBaseURLByProviderType returns the base URL based on provider type
@@ -49,6 +50,8 @@ func (provider *Provider) GetBaseURLByProviderType() string {
 		return "https://qianfan.baidubce.com"
 	case ProviderType53AI:
 		return "https://api.53ai.com"
+	case ProviderTypeFloo:
+		return "https://api.getfloo.com"
 	case ProviderTypeCozeStudio:
 		// coze-studio requires custom base_url, return empty if not set
 		return ""
