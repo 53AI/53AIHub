@@ -369,32 +369,7 @@ func SetApiRouter(router *gin.Engine) {
 
 	apiRouter.GET("/captcha", controller.GetCaptcha)
 
-	userRoute := apiRouter.Group("/users")
-	userRoute.GET("/me", middleware.UserTokenAuth(model.RoleCommonUser), controller.GetCurrentUser)
-	userRoute.PUT("/password", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateUserPassword)
-	userRoute.PATCH("/:id/mobile", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateUserMobile)
-	userRoute.PATCH("/:id/email", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateUserEmail)
-	userRoute.PUT("/me", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateCurrentUser)
-	userRoute.POST("/system_log", middleware.UserTokenAuth(model.RoleCommonUser), controller.CreateSystemLogs)
-	userRoute.PUT("/:id/default_subscription", middleware.UserTokenAuth(model.RoleCommonUser), controller.SetUserToDefaultSubscription)
-	userRoute.Use(middleware.UserTokenAuth(model.RoleCommonUser))
-	{
-		userRoute.POST("", controller.EnterpriseAddUser)
-		userRoute.GET("", controller.EnterpriseUsers)
-		userRoute.DELETE("/:id", controller.DeleteEnterpriseUser)
-		userRoute.PUT("/:id", controller.UpdateEnterpriseUser)
-		userRoute.GET("/:user_id/agents/:agent_id/messages", controller.GetUserMessages)
-		userRoute.GET("/:user_id/conversations", controller.GetUserConversations)
-		userRoute.PUT("/batch/admin", controller.SetUserAsAdmin)
-		userRoute.DELETE("/batch/admin", controller.UnsetUserAsAdmin)
-		userRoute.POST("/internal/batch", controller.BatchAddInternalUsers)
-		userRoute.PUT("/register/to/internal", controller.RegisterUserToInternal)
-		userRoute.GET("/internal", controller.GetInternalUsers)
-		userRoute.PATCH("/:id/status", controller.UpdateUserStatus)
-		userRoute.PUT("/internal/:id", controller.UpdateInternalUser)
-		userRoute.GET("/admin", controller.EnterpriseUsers)
-		userRoute.GET("/organization", controller.GetOrganizationUserList)
-	}
+	registerUserRoutes(apiRouter)
 
 	groupRoute := apiRouter.Group("/groups")
 	groupRoute.GET("type/current/:group_type", controller.GetGroups)

@@ -167,7 +167,7 @@ type UpdateUserEmailRequest struct {
 
 // UpdateUserEmail 绑定、更新用户邮箱
 // @Summary 绑定、更新用户邮箱
-// @Description 通过验证码验证后更新用户绑定的邮箱
+// @Description 普通用户只能通过验证码更新自己的邮箱。
 // @Tags User
 // @Accept json
 // @Produce json
@@ -177,6 +177,7 @@ type UpdateUserEmailRequest struct {
 // @Success 200 {object} model.CommonResponse{data=model.User} "更新成功"
 // @Failure 400 {object} model.CommonResponse "参数错误"
 // @Failure 401 {object} model.CommonResponse "验证码无效"
+// @Failure 403 {object} model.CommonResponse "只能修改当前登录用户的邮箱"
 // @Failure 409 {object} model.CommonResponse "邮箱已被绑定"
 // @Router /api/users/{id}/email [patch]
 func UpdateUserEmail(c *gin.Context) {
@@ -184,6 +185,10 @@ func UpdateUserEmail(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
+		return
+	}
+	if config.GetUserId(c) != id {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 
@@ -208,6 +213,10 @@ func UpdateUserEmail(c *gin.Context) {
 	user, err := model.GetUserByID(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+		return
+	}
+	if user.Eid != config.GetEID(c) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 

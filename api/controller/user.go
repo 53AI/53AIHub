@@ -604,6 +604,7 @@ func EnterpriseUsers(c *gin.Context) {
 // @Security BearerAuth
 // @Param id path int true "User ID"
 // @Success 200 {object} model.CommonResponse "Success"
+// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{id} [delete]
 func DeleteEnterpriseUser(c *gin.Context) {
 	user_id, err := strconv.Atoi(c.Param("id"))
@@ -617,8 +618,14 @@ func DeleteEnterpriseUser(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
-			return
+		} else {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		}
+		return
+	}
+	if user.Eid != eid {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
 	}
 	err = model.DeleteUser(eid, int64(user_id))
 	if err != nil {
@@ -660,6 +667,7 @@ func DeleteEnterpriseUser(c *gin.Context) {
 // @Param id path int true "User ID"
 // @Param user body EnterpriseAddUserRequest true "User Data"
 // @Success 200 {object} model.CommonResponse "Success"
+// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{id} [put]
 func UpdateEnterpriseUser(c *gin.Context) {
 	user_id, err := strconv.Atoi(c.Param("id"))
@@ -677,6 +685,10 @@ func UpdateEnterpriseUser(c *gin.Context) {
 	user, err := model.GetUserByID(int64(user_id))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, model.NotFound.ToResponse(err))
+		return
+	}
+	if user.Eid != config.GetEID(c) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 
@@ -941,6 +953,12 @@ func SetUserAsAdmin(c *gin.Context) {
 		return
 	}
 
+	callerRole := config.GetUserRole(c)
+	if !model.IsAdmin(callerRole) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
+	}
+
 	var batchRequest BatchSetAdminRequest
 	if err := c.ShouldBindJSON(&batchRequest); err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
@@ -971,6 +989,11 @@ func SetUserAsAdmin(c *gin.Context) {
 		}
 
 		if user.Eid != eid {
+			response.Failed = append(response.Failed, userID)
+			continue
+		}
+
+		if user.Role >= model.RoleCreatorUser || user.Role > callerRole {
 			response.Failed = append(response.Failed, userID)
 			continue
 		}
@@ -1390,6 +1413,7 @@ func GetInternalUsers(c *gin.Context) {
 // @Param id path int true "User ID"
 // @Param status body UpdateUserStatusRequest true "Status information"
 // @Success 200 {object} model.CommonResponse{data=model.User} "Success"
+// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{id}/status [patch]
 func UpdateUserStatus(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -1846,7 +1870,7 @@ type UpdateUserMobileRequest struct {
 
 // UpdateUserMobile 绑定、更新用户手机号
 // @Summary 绑定、更新用户手机号
-// @Description 通过原手机号和新手机号验证码验证后更新绑定的手机号
+// @Description 普通用户只能通过原手机号和新手机号验证码更新自己的手机号。
 // @Tags User
 // @Accept json
 // @Produce json
@@ -1856,6 +1880,7 @@ type UpdateUserMobileRequest struct {
 // @Success 200 {object} model.CommonResponse{data=model.User} "更新成功"
 // @Failure 400 {object} model.CommonResponse "参数错误"
 // @Failure 401 {object} model.CommonResponse "验证码无效"
+// @Failure 403 {object} model.CommonResponse "只能修改当前登录用户的手机号"
 // @Failure 409 {object} model.CommonResponse "手机号已被绑定"
 // @Router /api/users/{id}/mobile [patch]
 func UpdateUserMobile(c *gin.Context) {
@@ -1863,6 +1888,10 @@ func UpdateUserMobile(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
+		return
+	}
+	if config.GetUserId(c) != id {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 
@@ -1876,6 +1905,10 @@ func UpdateUserMobile(c *gin.Context) {
 	user, err := model.GetUserByID(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+		return
+	}
+	if user.Eid != config.GetEID(c) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 
@@ -2017,6 +2050,10 @@ func SetUserToDefaultSubscription(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+	if user.Eid != config.GetEID(c) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 

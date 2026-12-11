@@ -68,7 +68,7 @@ type MessageListRequest struct {
 	// 全部=不传；指定内容=3,4,7；知识文档=1；动态知识=6；知识文档+动态知识=5；
 	// 知识文档+知识图谱=8；知识文档+动态知识+知识图谱=9；联网搜索=2。
 	// 取值语义见 model/message.go 的 KnowledgeType* 常量注释。
-	KnowledgeTypes  []int  `json:"knowledge_type" form:"knowledge_type" collection_format:"csv" example:"3,4,5"`
+	KnowledgeTypes []int  `json:"knowledge_type" form:"knowledge_type" collection_format:"csv" example:"3,4,5"`
 	StartDate      *int64 `json:"start_date" form:"start_date" example:"1640995200"`
 	EndDate        *int64 `json:"end_date" form:"end_date" example:"1641081600"`
 	AgentID        *int64 `json:"agent_id" example:"1"`
@@ -347,7 +347,7 @@ func GetMessagesByUserAndAgent(c *gin.Context) {
 }
 
 // @Summary Get messages by user and agent
-// @Description Get messages between user and specific agent with pagination and keyword search. 返回的消息包含RAG检索统计数据（如果存在）
+// @Description 普通用户仅可查看自己的消息，企业管理员可查看本企业用户的消息。支持分页和关键词搜索，返回内容包含 RAG 检索统计数据（如果存在）。
 // @Tags Message
 // @Accept json
 // @Produce json
@@ -359,6 +359,7 @@ func GetMessagesByUserAndAgent(c *gin.Context) {
 // @Param offset query int false "Pagination offset" default(0)
 // @Param limit query int false "Pagination limit" default(10)
 // @Success 200 {object} model.CommonResponse{data=MessagesResponse} "Success"
+// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{user_id}/agents/{agent_id}/messages [get]
 func GetUserMessages(c *gin.Context) {
 	agent_id, err := strconv.ParseInt(c.Param("agent_id"), 10, 64)
@@ -378,8 +379,8 @@ func GetUserMessages(c *gin.Context) {
 		return
 	}
 
-	if user.Eid != config.GetEID(c) {
-		c.JSON(http.StatusForbidden, model.NotFound.ToResponse(nil))
+	if user.Eid != config.GetEID(c) || (!model.IsAdmin(config.GetUserRole(c)) && config.GetUserId(c) != user_id) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 
