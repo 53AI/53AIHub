@@ -152,7 +152,7 @@ func twoCEOLogin(c *gin.Context) (int64, int64, error) {
 		recordLoginFailure(eid, account, policy)
 		return 0, 0, errors.New("账号或密码错误")
 	}
-	if user.Eid != eid || user.UserID <= 0 || user.Status != model.UserStatusJoined || user.Role < model.RoleCommonUser || (user.ExpiredTime > 0 && user.ExpiredTime < time.Now().Unix()) {
+	if user.Eid != eid || user.UserID <= 0 || user.Status != model.UserStatusJoined || user.Role < model.RoleCommonUser || (user.ExpiredTime > 0 && user.ExpiredTime <= time.Now().UnixMilli()) {
 		return 0, 0, errors.New("账号暂不可授权")
 	}
 	if policy.FirstLoginChangeRequired && user.LastLoginTime == 0 {

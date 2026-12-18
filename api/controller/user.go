@@ -1633,7 +1633,7 @@ func UpdateInternalUser(c *gin.Context) {
 
 		// Delete removed department relationships
 		if len(deptToDelete) > 0 {
-			if err := tx.Where("eid = ? AND did IN ?", eid, deptToDelete).Delete(&model.MemberDepartmentRelation{}).Error; err != nil {
+			if err := tx.Where("eid = ? AND bid = ? AND did IN ?", eid, bindvalue.ID, deptToDelete).Delete(&model.MemberDepartmentRelation{}).Error; err != nil {
 				tx.Rollback()
 				c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 				return
@@ -1812,12 +1812,12 @@ func ResetPassword(c *gin.Context) {
 		code, err = common.RedisGet(redisKey)
 	} else {
 		var vc model.VerificationCode
-		err = model.DB.Where("target = ? AND type = ? AND code = ?", req.Email, model.VerificationCodeTypeEmail, req.VerifyCode).First(&vc).Error
+		err = model.DB.Where("target = ? AND type = ? AND code = ? AND expires_at > ?", req.Email, model.VerificationCodeTypeEmail, req.VerifyCode, time.Now().UnixMilli()).First(&vc).Error
 		if err == nil {
 			code = vc.Code
 		}
 	}
-	if err != nil || code != req.VerifyCode {
+	if err != nil || req.VerifyCode == "" || code != req.VerifyCode {
 		c.JSON(http.StatusBadRequest, model.InvalidVerificationCodeError.ToResponse(model.InvalidVerificationCode))
 		return
 	}
@@ -1852,8 +1852,32 @@ func ResetPassword(c *gin.Context) {
 	user.Password = hashedPassword
 	user.Salt = salt
 	user.PasswordUpdatedAt = time.Now().UnixMilli()
-	err = model.DB.Save(&user).Error
-	if err != nil {
+	tx := model.DB.Begin()
+	if tx.Error != nil {
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(tx.Error))
+		return
+	}
+	if isMobile {
+		ok, consumeErr := common.RedisCompareAndDelCaseInsensitive(fmt.Sprintf("Api:CheckVerificationCode:%s", req.Mobile), req.VerifyCode)
+		if consumeErr != nil || !ok {
+			tx.Rollback()
+			c.JSON(http.StatusBadRequest, model.InvalidVerificationCodeError.ToResponse(model.InvalidVerificationCode))
+			return
+		}
+	} else {
+		result := tx.Where("target = ? AND type = ? AND code = ? AND expires_at > ?", req.Email, model.VerificationCodeTypeEmail, req.VerifyCode, time.Now().UnixMilli()).Delete(&model.VerificationCode{})
+		if result.Error != nil || result.RowsAffected != 1 {
+			tx.Rollback()
+			c.JSON(http.StatusBadRequest, model.InvalidVerificationCodeError.ToResponse(model.InvalidVerificationCode))
+			return
+		}
+	}
+	if err := tx.Save(&user).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+	if err := tx.Commit().Error; err != nil {
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}

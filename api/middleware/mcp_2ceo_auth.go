@@ -63,7 +63,7 @@ func MCP2CEOAuth(next http.Handler) http.Handler {
 			}
 			user, err := model.GetUserByID(uid)
             if err!=nil || user==nil || user.Eid!=eid || user.Status!=model.UserStatusJoined ||
-              user.Role<model.RoleCommonUser || (user.ExpiredTime>0 && user.ExpiredTime<time.Now().Unix()){
+              user.Role<model.RoleCommonUser || (user.ExpiredTime>0 && user.ExpiredTime>0 && user.ExpiredTime<=time.Now().UnixMilli()){
                 logger.SysWarn("[2ceo-oauth] mcp stage=user_inactive_or_mismatch status=401")
                 return nil,auth.ErrInvalidToken
             }
@@ -221,7 +221,7 @@ func introspect2CEOToken(ctx context.Context, c twoCEOOAuthConfig, token string)
 	if err != nil || user.Eid != data.EID || user.Status != model.UserStatusJoined || user.Role < model.RoleCommonUser {
 		return nil, auth.ErrInvalidToken
 	}
-	if user.ExpiredTime > 0 && user.ExpiredTime < now.Unix() {
+	if user.ExpiredTime > 0 && user.ExpiredTime <= now.UnixMilli() {
 		return nil, auth.ErrInvalidToken
 	}
 	return &auth.TokenInfo{

@@ -38,7 +38,7 @@ export function useOfficeViewer(): UseOfficeViewerReturn {
   const getOfficeViewerSetting = useCallback(
     async (params: { library_id: string }) => {
       const setting = await cache.getOrFetch(
-        'document_js_sdk_setting',
+        'document_js_sdk_setting_' + params.library_id,
         async () => {
           const res = await service.get('/api/settings/key/document_js_sdk_setting', {
             params: { library_id: params.library_id },

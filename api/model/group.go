@@ -1,5 +1,10 @@
 package model
 
+import (
+	"errors"
+	"gorm.io/gorm"
+)
+
 // Group represents a group entity with optional agent associations
 type Group struct {
 	GroupId   int64  `json:"group_id" gorm:"primaryKey;autoIncrement"`
@@ -137,9 +142,31 @@ func BatchSubmitGroups(groupType int64, eid int64, groups []Group) error {
 	if err := DB.Where("group_type = ? AND eid = ?", groupType, eid).Find(&existingGroups).Error; err != nil {
 		return err
 	}
-	existingGroupIDs := make(map[int64]bool)
+	ownGroupIDs := make(map[int64]bool)
+	pendingDelete := make(map[int64]bool)
 	for _, group := range existingGroups {
-		existingGroupIDs[group.GroupId] = true
+		ownGroupIDs[group.GroupId] = true
+		pendingDelete[group.GroupId] = true
+	}
+
+	// Validate every incoming ID before writing anything, so a rejected batch leaves no partial update.
+	for _, group := range groups {
+		if group.GroupType != groupType || group.Eid != eid || group.GroupId == 0 || ownGroupIDs[group.GroupId] {
+			continue
+		}
+		// An ID outside this tenant/type snapshot may be a stale ID deleted by another session,
+		// or a group owned by someone else. Only the latter must be rejected.
+		var existing Group
+		err := DB.Where("group_id = ?", group.GroupId).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if existing.Eid != eid || existing.GroupType != groupType {
+			return gorm.ErrRecordNotFound
+		}
 	}
 
 	// Process only incoming groups of the specified type and valid eid
@@ -151,20 +178,18 @@ func BatchSubmitGroups(groupType int64, eid int64, groups []Group) error {
 			if err := CreateGroup(&group); err != nil {
 				return err
 			}
-		} else {
-			if err := UpdateGroup(&group); err != nil {
-				return err
-			}
-			existingGroupIDs[group.GroupId] = false
+			continue
 		}
+		if err := UpdateGroup(&group); err != nil {
+			return err
+		}
+		delete(pendingDelete, group.GroupId)
 	}
 
 	// Delete groups of the specified type and eid that exist in the database but not in the incoming data
-	for groupID, shouldDelete := range existingGroupIDs {
-		if shouldDelete {
-			if err := DeleteGroupByID(groupID); err != nil {
-				return err
-			}
+	for groupID := range pendingDelete {
+		if err := DeleteGroupByID(groupID); err != nil {
+			return err
 		}
 	}
 

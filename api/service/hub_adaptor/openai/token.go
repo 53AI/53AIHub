@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/pkoukk/tiktoken-go"
 
@@ -21,6 +22,7 @@ var defaultTokenEncoder *tiktoken.Tiktoken
 
 // initialized 标记是否初始化完成
 var initialized bool
+var tokenEncoderMu sync.Mutex
 
 // InitTokenEncoders 异步初始化 token encoders，避免阻塞启动
 func InitTokenEncoders() {
@@ -32,7 +34,6 @@ func InitTokenEncoders() {
 				"if you are using in offline environment, please set TIKTOKEN_CACHE_DIR to use exsited files, check this link for more information: https://stackoverflow.com/questions/76106366/how-to-use-tiktoken-in-offline-mode-computer ", err.Error()))
 			return
 		}
-		defaultTokenEncoder = gpt35TokenEncoder
 		gpt4oTokenEncoder, err := tiktoken.EncodingForModel("gpt-4o")
 		if err != nil {
 			logger.SysError(fmt.Sprintf("failed to get gpt-4o token encoder: %s", err.Error()))
@@ -41,23 +42,30 @@ func InitTokenEncoders() {
 		if err != nil {
 			logger.SysError(fmt.Sprintf("failed to get gpt-4 token encoder: %s", err.Error()))
 		}
+		encoders := make(map[string]*tiktoken.Tiktoken)
 		for model := range billingratio.ModelRatio {
 			if strings.HasPrefix(model, "gpt-3.5") {
-				tokenEncoderMap[model] = gpt35TokenEncoder
+				encoders[model] = gpt35TokenEncoder
 			} else if strings.HasPrefix(model, "gpt-4o") {
-				tokenEncoderMap[model] = gpt4oTokenEncoder
+				encoders[model] = gpt4oTokenEncoder
 			} else if strings.HasPrefix(model, "gpt-4") {
-				tokenEncoderMap[model] = gpt4TokenEncoder
+				encoders[model] = gpt4TokenEncoder
 			} else {
-				tokenEncoderMap[model] = nil
+				encoders[model] = nil
 			}
 		}
+		tokenEncoderMu.Lock()
+		tokenEncoderMap = encoders
+		defaultTokenEncoder = gpt35TokenEncoder
 		initialized = true
+		tokenEncoderMu.Unlock()
 		logger.SysLog("token encoders initialized successfully")
 	}()
 }
 
 func getTokenEncoder(model string) *tiktoken.Tiktoken {
+	tokenEncoderMu.Lock()
+	defer tokenEncoderMu.Unlock()
 	// 如果初始化未完成，返回 nil，触发降级逻辑
 	if !initialized {
 		return nil
@@ -110,7 +118,10 @@ func CountTokenMessages(messages []model.Message, model string) int {
 			tokenNum += getTokenNum(tokenEncoder, v)
 		case []any:
 			for _, it := range v {
-				m := it.(map[string]any)
+				m, ok := it.(map[string]any)
+				if !ok {
+					continue
+				}
 				switch m["type"] {
 				case "text":
 					if textValue, ok := m["text"]; ok {
@@ -121,10 +132,13 @@ func CountTokenMessages(messages []model.Message, model string) int {
 				case "image_url":
 					imageUrl, ok := m["image_url"].(map[string]any)
 					if ok {
-						url := imageUrl["url"].(string)
+						url, ok := imageUrl["url"].(string)
+						if !ok || url == "" {
+							continue
+						}
 						detail := ""
 						if imageUrl["detail"] != nil {
-							detail = imageUrl["detail"].(string)
+							detail, _ = imageUrl["detail"].(string)
 						}
 						imageTokens, err := countImageTokens(url, detail, model)
 						if err != nil {

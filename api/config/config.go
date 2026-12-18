@@ -136,7 +136,13 @@ func RedisIdleTimeoutMinutes() int  { return env.Int("REDIS_IDLE_TIMEOUT_MINUTES
 func RedisMaxConnAgeMinutes() int   { return env.Int("REDIS_MAX_CONN_AGE_MINUTES", 30) }
 
 var MAX_UPLOAD_FILE_SIZE_STRING = env.String("MAX_UPLOAD_FILE_SIZE", "30MB")
-var MAX_UPLOAD_FILE_SIZE, _ = helper.ParseSize(MAX_UPLOAD_FILE_SIZE_STRING)
+var MAX_UPLOAD_FILE_SIZE = func() int64 {
+	size, err := helper.ParseSize(MAX_UPLOAD_FILE_SIZE_STRING)
+	if err != nil || size <= 0 {
+		panic("invalid MAX_UPLOAD_FILE_SIZE: " + MAX_UPLOAD_FILE_SIZE_STRING)
+	}
+	return size
+}()
 
 var CHANNEL_RETRY_TIMES = env.Int64("CHANNEL_RETRY_TIMES", 3)
 var EnforceIncludeUsage = env.Bool("ENFORCE_INCLUDE_USAGE", false)

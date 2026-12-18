@@ -104,7 +104,10 @@ func (l *LocalStorage) Save(file []byte, fileName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	fullPath := l.resolvePath(fileName)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path.Dir(fullPath), 0755); err != nil {
 		return fmt.Errorf("create dir error: %w", err)
 	}
@@ -126,7 +129,10 @@ func (l *LocalStorage) SaveFile(srcPath string, fileName string) error {
 	}
 	defer srcFile.Close()
 
-	fullPath := l.resolvePath(fileName)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path.Dir(fullPath), 0o755); err != nil {
 		return fmt.Errorf("create dir error: %w", err)
 	}
@@ -154,7 +160,10 @@ func (l *LocalStorage) SaveFromReader(r io.Reader, fileName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	fullPath := l.resolvePath(fileName)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path.Dir(fullPath), 0755); err != nil {
 		return fmt.Errorf("create dir error: %w", err)
 	}
@@ -179,14 +188,22 @@ func (l *LocalStorage) SaveFromReader(r io.Reader, fileName string) error {
 func (l *LocalStorage) Exists(fileName string) bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	_, err := os.Stat(l.resolvePath(fileName))
-	return !os.IsNotExist(err)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(fullPath)
+	return err == nil
 }
 
 func (l *LocalStorage) Delete(fileName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	err := os.Remove(l.resolvePath(fileName))
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(fullPath)
 	if err != nil {
 		return fmt.Errorf("remove file error: %w", err)
 	}
@@ -196,7 +213,11 @@ func (l *LocalStorage) Delete(fileName string) error {
 func (l *LocalStorage) Load(fileName string) ([]byte, error) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	data, err := os.ReadFile(l.resolvePath(fileName))
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(fullPath)
 	if err != nil {
 		return nil, fmt.Errorf("read file error: %w", err)
 	}
@@ -223,24 +244,35 @@ func (l *LocalStorage) GetBasePath() string {
 	return l.BasePath
 }
 
-func (l *LocalStorage) resolvePath(fileName string) string {
-	trimmed := strings.TrimSpace(fileName)
-	if trimmed == "" {
-		return trimmed
+func (l *LocalStorage) resolvePath(fileName string) (string, error) {
+	name := strings.TrimSpace(fileName)
+	if name == "" || strings.TrimSpace(l.BasePath) == "" {
+		return "", fmt.Errorf("invalid local storage path")
 	}
-
-	cleaned := filepath.Clean(trimmed)
-	if filepath.IsAbs(cleaned) || strings.TrimSpace(l.BasePath) == "" {
-		return cleaned
+	base, err := filepath.Abs(l.BasePath)
+	if err != nil {
+		return "", err
 	}
-
-	cleanBase := filepath.Clean(l.BasePath)
-	sep := string(os.PathSeparator)
-	if cleaned == cleanBase || strings.HasPrefix(cleaned, cleanBase+sep) {
-		return cleaned
+	clean := filepath.Clean(name)
+	var full string
+	if filepath.IsAbs(clean) {
+		full = clean
+	} else {
+		baseRelative := filepath.Clean(l.BasePath)
+		if clean == baseRelative || strings.HasPrefix(clean, baseRelative+string(os.PathSeparator)) {
+			full, err = filepath.Abs(clean)
+		} else {
+			full = filepath.Join(base, clean)
+		}
 	}
-
-	return filepath.Join(cleanBase, cleaned)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(base, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("invalid local storage path")
+	}
+	return full, nil
 }
 
 func (a *AliyunOSSStorage) Save(file []byte, fileName string) error {

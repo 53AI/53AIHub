@@ -59,6 +59,7 @@ func inspectSkillArchive(zipContent []byte, skillPath string) (*skillArchiveInsp
 	inspection := &skillArchiveInspection{}
 	seenEntries := make(map[string]struct{})
 	targetPrefix := normalizeSkillArchiveTargetPrefix(skillPath)
+	stripTopFolder := detectSingleTopFolder(reader.File)
 
 	for _, file := range reader.File {
 		if file == nil || file.FileInfo() != nil && file.FileInfo().IsDir() {
@@ -66,7 +67,7 @@ func inspectSkillArchive(zipContent []byte, skillPath string) (*skillArchiveInsp
 		}
 
 		entryName := decodeZipEntryName(file)
-		rel, ok, err := normalizeSkillArchiveRelativePath(entryName, targetPrefix)
+		rel, ok, err := normalizeSkillArchiveRelativePath(entryName, targetPrefix, stripTopFolder)
 		if err != nil {
 			return nil, err
 		}
@@ -114,6 +115,7 @@ func standardizeGithubSkillZipWithInspection(archiveZip []byte, skillPath string
 	}
 
 	targetPrefix := normalizeSkillArchiveTargetPrefix(skillPath)
+	stripTopFolder := detectSingleTopFolder(reader.File)
 	var out bytes.Buffer
 	zw := zip.NewWriter(&out)
 	defer zw.Close()
@@ -127,7 +129,7 @@ func standardizeGithubSkillZipWithInspection(archiveZip []byte, skillPath string
 		}
 
 		entryName := decodeZipEntryName(file)
-		rel, ok, err := normalizeSkillArchiveRelativePath(entryName, targetPrefix)
+		rel, ok, err := normalizeSkillArchiveRelativePath(entryName, targetPrefix, stripTopFolder)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -204,7 +206,7 @@ func extractSkillArchiveToPath(zipContent []byte, skillPath, installPath string)
 		}
 
 		entryName := decodeZipEntryName(file)
-		rel, ok, err := normalizeSkillArchiveRelativePath(entryName, targetPrefix)
+		rel, ok, err := normalizeSkillArchiveRelativePath(entryName, targetPrefix, stripTopFolder)
 		if err != nil {
 			return nil, err
 		}
@@ -212,9 +214,6 @@ func extractSkillArchiveToPath(zipContent []byte, skillPath, installPath string)
 			continue
 		}
 
-		if stripTopFolder != "" && strings.HasPrefix(rel, stripTopFolder+"/") {
-			rel = strings.TrimPrefix(rel, stripTopFolder+"/")
-		}
 		rel = strings.TrimSpace(rel)
 		if rel == "" || rel == "." {
 			continue
@@ -269,7 +268,7 @@ func normalizeSkillArchiveTargetPrefix(skillPath string) string {
 	return targetPrefix
 }
 
-func normalizeSkillArchiveRelativePath(rawName, targetPrefix string) (string, bool, error) {
+func normalizeSkillArchiveRelativePath(rawName, targetPrefix, stripTopFolder string) (string, bool, error) {
 	entryName := strings.ReplaceAll(strings.TrimSpace(rawName), "\\", "/")
 	if hasPathTraversalSegment(entryName) {
 		return "", false, ErrSkillScanZipPathTraversal
@@ -282,14 +281,16 @@ func normalizeSkillArchiveRelativePath(rawName, targetPrefix string) (string, bo
 		return "", false, ErrSkillScanZipPathTraversal
 	}
 
-	parts := strings.Split(cleanName, "/")
-	if len(parts) < 2 {
-		if strings.TrimSpace(targetPrefix) == "" {
-			return cleanName, true, nil
-		}
-		return "", false, nil
+	if path.IsAbs(cleanName) {
+		return "", false, ErrSkillScanZipPathTraversal
 	}
-	rel := strings.Join(parts[1:], "/")
+	rel := cleanName
+	if stripTopFolder != "" {
+		if !strings.HasPrefix(rel, stripTopFolder+"/") {
+			return "", false, nil
+		}
+		rel = strings.TrimPrefix(rel, stripTopFolder+"/")
+	}
 	if targetPrefix != "" && !strings.HasPrefix(rel, targetPrefix) {
 		return "", false, nil
 	}
