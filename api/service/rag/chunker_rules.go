@@ -95,10 +95,24 @@ func (s *ChunkerService) ChunkByRulesForRetrievalWithOverlap(content string, chu
 	for i, chunk := range documentChunks {
 		chunks[i] = chunk.Content
 	}
-	if overlapSize > 0 {
-		chunks = applyStringChunkOverlap(chunks, overlapSize)
+	if overlapSize > 0 && maxLength > 0 {
+		original := append([]string(nil), chunks...)
+		for i := 1; i < len(chunks); i++ {
+			suffix := []rune(getTextSuffix(original[i-1], overlapSize))
+			left, right := 0, len(suffix)
+			for left < right {
+				mid := (left + right + 1) / 2
+				candidate := string(suffix[len(suffix)-mid:]) + original[i]
+				tokens, err := s.tokenizer.CountTokens(candidate)
+				if err == nil && tokens <= maxLength {
+					left = mid
+				} else {
+					right = mid - 1
+				}
+			}
+			chunks[i] = string(suffix[len(suffix)-left:]) + original[i]
+		}
 	}
-
 	return chunks
 }
 

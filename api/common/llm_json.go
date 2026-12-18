@@ -213,11 +213,16 @@ func ParseLLMJSON[T any](ctx context.Context, content string) (T, error) {
 }
 
 func strictDecodeJSON(candidate string, target any) error {
+	value := reflect.ValueOf(target)
+	if value.Kind() != reflect.Pointer || value.IsNil() {
+		return fmt.Errorf("JSON target must be a non-nil pointer")
+	}
+	temporary := reflect.New(value.Elem().Type())
 	decoder := json.NewDecoder(strings.NewReader(candidate))
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
 
-	if err := decoder.Decode(target); err != nil {
+	if err := decoder.Decode(temporary.Interface()); err != nil {
 		return err
 	}
 
@@ -230,6 +235,7 @@ func strictDecodeJSON(candidate string, target any) error {
 		return err
 	}
 
+	value.Elem().Set(temporary.Elem())
 	return nil
 }
 
@@ -331,16 +337,23 @@ func extractLLMJSONCandidates(content string) []string {
 		candidates = append(candidates, candidate)
 	}
 
-	for _, block := range extractCodeFenceContents(content) {
-		addCandidate(block)
-		if segment := findFirstBalancedJSONSegment(block); segment != "" {
-			addCandidate(segment)
+	addSegments := func(text string) {
+		runes := []rune(text)
+		for i := 0; i < len(runes); i++ {
+			if runes[i] != '{' && runes[i] != '[' {
+				continue
+			}
+			if end, ok := scanBalancedJSONSegment(runes, i); ok {
+				addCandidate(string(runes[i:end]))
+				i = end - 1
+			}
 		}
 	}
-
-	if segment := findFirstBalancedJSONSegment(content); segment != "" {
-		addCandidate(segment)
+	for _, block := range extractCodeFenceContents(content) {
+		addCandidate(block)
+		addSegments(block)
 	}
+	addSegments(content)
 
 	addCandidate(content)
 

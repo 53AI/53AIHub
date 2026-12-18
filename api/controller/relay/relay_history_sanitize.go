@@ -67,9 +67,8 @@ func sanitizeRelayMessagesForModel(messages []relay_model.Message) ([]relay_mode
 				continue
 			}
 			delete(pendingToolCallIDs, toolCallID)
-			if isRelayMessageEmpty(msg) {
-				stats.DroppedEmptyMessages++
-				continue
+			if msg.Content == nil {
+				msg.Content = ""
 			}
 			cleaned = append(cleaned, msg)
 

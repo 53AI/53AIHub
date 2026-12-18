@@ -936,6 +936,34 @@ func BatchAddUsersToGroup(c *gin.Context) {
 		return
 	}
 
+	// Validate ownership before writing any membership.
+	if len(request.UserIDs) > 0 {
+		var users []model.User
+		if err := model.DB.Where("user_id IN ?", request.UserIDs).Find(&users).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+			return
+		}
+		for _, user := range users {
+			if user.Eid != group.Eid {
+				c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(nil))
+				return
+			}
+		}
+	}
+	if len(request.DepartmentIDs) > 0 {
+		var departments []model.Department
+		if err := model.DB.Where("did IN ?", request.DepartmentIDs).Find(&departments).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+			return
+		}
+		for _, department := range departments {
+			if department.EID != group.Eid {
+				c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(nil))
+				return
+			}
+		}
+	}
+
 	// Begin transaction
 	tx := model.DB.Begin()
 	if tx.Error != nil {

@@ -27,6 +27,7 @@ services:
       - ./.env:/app/.env:ro
       - ./config:/app/config:ro
       - ./logs:/app/logs
+      - uploads_data:/app/static/uploads
     ports:
       - "3000:3000"
     depends_on:
@@ -166,3 +167,6 @@ services:
 networks:
   53aihub-network:
     driver: bridge
+
+volumes:
+  uploads_data:

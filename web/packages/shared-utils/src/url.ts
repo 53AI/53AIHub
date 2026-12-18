@@ -53,7 +53,7 @@ export const isInternalNetwork = (): boolean => {
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
     const ip = hostname.slice(1, -1)
     return (
-      ip === 'fc00:' || ip === 'fd00:' || ip.startsWith('fe80:')
+      ip === '::1' || /^f[cd][0-9a-f]{2}:/i.test(ip) || /^fe[89ab][0-9a-f]:/i.test(ip)
     )
   }
   return /\.(local|lan|intranet|internal|priv)$/i.test(hostname)
