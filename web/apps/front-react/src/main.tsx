@@ -1,10 +1,9 @@
-import { initErrorReporter, setLogLevel, setupChunkErrorHandler } from '@km/shared-utils'
+import { setLogLevel, setupChunkErrorHandler } from '@km/shared-utils'
 import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { App } from './App'
-import { useUserStore } from './stores'
 import { getEnvConfig } from './api/modules/env-config'
 import { setupGlobalMethods } from './global/methods'
 import { fetchPasswordStrength } from './hooks/usePasswordPolicy'
@@ -18,25 +17,6 @@ import '@km/hub-ui-x-react/index.css'
 
 // 尽早初始化 chunk 错误处理（在任何路由加载之前）
 setupChunkErrorHandler()
-
-// 尽早初始化错误上报器（window error / unhandledrejection / chunk / React 边界）
-// 接口未定前先用占位路径；dev 模式下只打本地日志不上报
-initErrorReporter({
-  app: 'front',
-  endpoint: '/api/client-errors',
-  dev: import.meta.env.DEV,
-  getUser: () => {
-    const info = useUserStore.getState().info
-    if (!info.user_id) return null
-    return {
-      userId: String(info.user_id),
-      username: info.username,
-      nickname: info.nickname,
-      eid: info.eid,
-      role: String(info.role)
-    }
-  }
-})
 
 // 生产环境关闭 debug 级日志，warn/error 保留；开发环境保持全量输出
 setLogLevel(import.meta.env.DEV ? 'debug' : 'warn')

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/53AI/53AIHub/common"
-	"github.com/53AI/53AIHub/common/keystone"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/utils/env"
 	"github.com/53AI/53AIHub/model"
@@ -312,18 +311,6 @@ func (e *RagJobEngineV2) processJob(workerID, payload, stepKey, processingQueue 
 		}
 	}
 
-	// 上报 Keystone 阶段开始
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskStageStarted(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("rag-pipeline-%d-%s", job.RelatedId, job.RunID),
-			TaskType:       "RAG_INDEXING",
-			ServiceKey:     "rag-indexing",
-			StageKey:       job.Type,
-			TraceID:        job.RunID,
-			StartedAt:      time.Now().UTC(),
-		})
-	}
-
 	// 解析 Profile 获取当前步骤配置
 	var profile v2model.RuntimeProfile
 	if err := json.Unmarshal([]byte(job.RuntimeProfile), &profile); err != nil {
@@ -509,28 +496,11 @@ func (e *RagJobEngineV2) handleContentCleaningFailure(wrapper JobWrapper, job mo
 }
 
 func (e *RagJobEngineV2) reportTaskFailure(job model.RagJob, code, reason string) {
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskFailed(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("rag-pipeline-%d-%s", job.RelatedId, job.RunID),
-			TaskType:       "RAG_INDEXING",
-			ServiceKey:     "rag-indexing",
-			StageKey:       job.Type,
-			TraceID:        job.RunID,
-			StartedAt:      time.UnixMilli(job.CreatedTime),
-		}, code, reason)
-	}
+
 }
 
 func (e *RagJobEngineV2) reportTaskSuccess(job model.RagJob) {
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskSucceeded(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("rag-pipeline-%d-%s", job.RelatedId, job.RunID),
-			TaskType:       "RAG_INDEXING",
-			ServiceKey:     "rag-indexing",
-			TraceID:        job.RunID,
-			StartedAt:      time.UnixMilli(job.CreatedTime),
-		})
-	}
+
 }
 
 func (e *RagJobEngineV2) handleFailure(wrapper JobWrapper, reason string) {
@@ -566,7 +536,6 @@ func (e *RagJobEngineV2) handleFailure(wrapper JobWrapper, reason string) {
 		// 清理 Redis 心跳
 		e.rdb.Del(e.ctx, fmt.Sprintf("%s:%d", heartbeatKeyPrefix, job.JobID))
 
-		// 上报 Keystone 任务失败
 		e.reportTaskFailure(job, "RAG_STEP_FAILED", job.FailureReason)
 
 		// 注意：不在此处推进流水线——下游步骤依赖上游输出，上游 failed 意味着
@@ -760,11 +729,6 @@ func staleJobTimeoutFailureReason() string {
 	return fmt.Sprintf("超时未完成: 超过%d分钟无心跳", int(staleJobCutoff/time.Minute))
 }
 
-// staleJobTimeoutKeystoneMessage 生成 keystone 上报的流水线超时说明（阈值取自 staleJobCutoff）
-func staleJobTimeoutKeystoneMessage() string {
-	return fmt.Sprintf("%d分钟无心跳，流水线超时终止", int(staleJobCutoff/time.Minute))
-}
-
 // cleanupStaleProcessingJobs 清理超过 staleJobCutoff（当前 30 分钟）无心跳的 processing/pending job
 //   - processing：worker 已死，标记失败
 //   - pending：孤儿（从未入队/从未被领取），重新入队复活（从未开始，走正常 worker 消费）
@@ -824,20 +788,6 @@ func (e *RagJobEngineV2) cleanupStaleProcessingJobs(ctx context.Context) {
 			Eid:   job.Eid,
 			Type:  job.Type,
 		}, staleJobTimeoutFailureReason())
-		// 上报 Keystone 任务超时
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskFailed(
-				keystone.TaskEvent{
-					ExternalTaskID: fmt.Sprintf("rag-pipeline-%d-%s", job.RelatedId, job.RunID),
-					TaskType:       "RAG_INDEXING",
-					ServiceKey:     "rag-indexing",
-					StageKey:       job.Type,
-					TraceID:        job.RunID,
-				},
-				"RAG_STEP_TIMEOUT",
-				staleJobTimeoutKeystoneMessage(),
-			)
-		}
 
 		// 终止同 run 中剩余的 paused 步骤：上游已死，下游的数据依赖不成立
 		if job.RunID != "" {
@@ -1014,30 +964,6 @@ func (e *RagJobEngineV2) finalizeJob(ctx context.Context, job model.RagJob, curr
 	if e.postFinalizeHook != nil {
 		if hookErr := e.postFinalizeHook(ctx, job, currentIndex, profile); hookErr != nil {
 			logger.Warnf(ctx, "finalizeJob post hook failed: job=%d type=%s err=%v", job.JobID, job.Type, hookErr)
-		}
-	}
-
-	// 上报 Keystone 流水线进度
-	if client := keystone.GlobalClient; client != nil {
-		// 阶段完成
-		client.ReportTaskStageCompleted(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("rag-pipeline-%d-%s", job.RelatedId, job.RunID),
-			TaskType:       "RAG_INDEXING",
-			ServiceKey:     "rag-indexing",
-			StageKey:       job.Type,
-			TraceID:        job.RunID,
-			FinishedAt:     time.Now().UTC(),
-		})
-
-		// 如果是最后一个步骤，上报任务成功
-		if isLastStep {
-			client.ReportTaskSucceeded(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("rag-pipeline-%d-%s", job.RelatedId, job.RunID),
-				TaskType:       "RAG_INDEXING",
-				ServiceKey:     "rag-indexing",
-				TraceID:        job.RunID,
-				FinishedAt:     time.Now().UTC(),
-			})
 		}
 	}
 

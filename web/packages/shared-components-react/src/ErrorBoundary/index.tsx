@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from 'antd'
-import { forceReload, isChunkLoadError, reportReactError } from '@km/shared-utils'
+import { forceReload, isChunkLoadError } from '@km/shared-utils'
 
 /**
  * 应用级错误兜底展示页。
@@ -79,11 +79,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    // chunk 失效路径已由各 app 的 lazyWithCatch / setupChunkErrorHandler / chunk-error
-    // 通道处理并上报（刷新前已 flush），这里只记录日志，避免重复上报与重复副作用。
     console.error('[AppErrorBoundary] 捕获到渲染错误:', error, info)
-    if (isChunkLoadError(error)) return
-    reportReactError(error, info.componentStack ?? undefined)
   }
 
   render() {

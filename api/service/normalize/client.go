@@ -39,21 +39,21 @@ type Client struct {
 	http    *http.Client
 }
 
-// NewClient builds an optimizer client from DOC_OPTIMIZE_* / DOC_CONVERT_* env.
+// NewClient builds an optimizer client from DOC_CONVERT_* env.
 // It returns nil when no optimizer endpoint is configured, so callers can skip
 // normalization on deployments that do not run file-service.
 func NewClient() *Client {
-	base := strings.TrimRight(strings.TrimSpace(env.String("DOC_OPTIMIZE_BASE_URL", env.String("DOC_CONVERT_BASE_URL", ""))), "/")
+	base := strings.TrimRight(strings.TrimSpace(env.String("DOC_CONVERT_BASE_URL", "")), "/")
 	if base == "" {
 		return nil
 	}
-	timeoutSeconds := env.Int("DOC_OPTIMIZE_TIMEOUT", 600)
+	timeoutSeconds := env.Int("DOC_CONVERT_TIMEOUT", 600)
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = 600
 	}
 	return &Client{
 		baseURL: base,
-		apiKey:  env.String("DOC_OPTIMIZE_API_KEY", env.String("DOC_CONVERT_API_KEY", "")),
+		apiKey:  env.String("DOC_CONVERT_API_KEY", ""),
 		http:    &http.Client{Timeout: time.Duration(timeoutSeconds) * time.Second},
 	}
 }

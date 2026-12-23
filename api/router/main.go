@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/controller"
 	_ "github.com/53AI/53AIHub/docs/swagger"
@@ -32,14 +31,6 @@ import (
 // @description Type "Bearer" followed by a space and API key. Example: "Bearer km-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 func SetRouter(router *gin.Engine, buildFS embed.FS) {
 	router.GET("/health", controller.HealthCheck)
-	// 追踪中间件挂在 Recovery 之前，一处覆盖 /health、/mcp、WS 握手及 /api 全链。
-	// 关闭时中间件是空操作，零开销。
-	router.Use(tracing.Middleware())
-	// 钳位内层 writer 的无效 HTTP 状态码（如流式断流时自定义 recorder 的 -1），
-	// 必须在所有内层 handler 之后、最外层 otelgin 读 status 之前生效，避免误报 Error。
-	router.Use(tracing.ClampStatusWriter())
-	// 紧跟追踪中间件，趁活跃 span 还在、请求体未被 RequestDecoder 改写前记录入参。
-	router.Use(tracing.RecordRequestParams())
 	router.Use(middleware.Recovery())
 	router.Use(middleware.CORS())
 	// 启用 gzip 压缩（swagger.json 从 1.3MB 压缩到约 150KB）

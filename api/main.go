@@ -10,13 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/53AI/53AIHub/controller"
-
 	"github.com/53AI/53AIHub/common"
-	"github.com/53AI/53AIHub/common/keystone"
 	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/common/profiling"
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/common/utils/jwt"
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/middleware"
@@ -56,28 +51,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "启动失败：JWT_SECRET 未配置或强度不足（至少 %d 字节，可用 openssl rand -hex 32 生成）：%v\n", jwt.MinSecretLength, err)
 		os.Exit(1)
 	}
-	stopProfiling := profiling.Start()
-	defer stopProfiling()
-
-	// 初始化 Keystone 上报客户端
-	keystoneCfg := keystone.LoadConfig()
-	keystoneCfg.Endpoint = config.KEYSTONE_ENDPOINT
-	keystoneCfg.IntegrationKey = config.KEYSTONE_INTEGRATION_KEY
-	keystoneCfg.Secret = config.KEYSTONE_SECRET
-	keystoneCfg.ProductKey = config.KEYSTONE_PRODUCT_KEY
-	keystoneCfg.ServiceKey = config.KEYSTONE_SERVICE_KEY
-	keystoneCfg.EnvironmentKey = config.KEYSTONE_ENVIRONMENT_KEY
-	keystoneCfg.Enabled = config.KEYSTONE_ENABLED
-	keystoneClient := keystoneCfg.ToClient()
-	keystone.GlobalClient = keystoneClient
-	if keystoneClient != nil {
-		logger.SysLogf("Keystone 上报客户端已初始化: endpoint=%s product=%s service=%s", config.KEYSTONE_ENDPOINT, config.KEYSTONE_PRODUCT_KEY, config.KEYSTONE_SERVICE_KEY)
-	} else {
-		logger.SysLogf("Keystone 上报客户端未启用 (设置 KEYSTONE_ENABLED=true 和 KEYSTONE_ENDPOINT/KEYSTONE_SECRET)")
-	}
 	model.InitDB()
-	shutdownTracing := tracing.Setup()
-	defer shutdownTracing(context.Background())
 	// 预置业务领域在启动时落库，避免读接口（GET /cognition-domains）承担写库职责
 	if err := service.EnsureDefaultDomainSeeds(context.Background(), model.DB); err != nil {
 		logger.SysWarn(fmt.Sprintf("老板认知预置业务领域初始化失败（不阻塞启动）: %v", err))
@@ -128,8 +102,6 @@ func main() {
 	service.InitWikiDocumentQueueStatsCache()
 	middleware.InitUserAccessTokenCache()
 	common.InitUserCaches()
-	// 启动全局统计定时推送（推送到 Keystone）
-	controller.StartGlobalStatsPushWorker(appCtx, 5*time.Minute)
 	service.StartStorageSnapshotWorker(appCtx)
 	service.StartChatTempReconcileWorker(appCtx)
 

@@ -1,7 +1,6 @@
 import { ErrorFallback } from '@km/shared-components-react'
-import { useEffect } from 'react'
 import { isRouteErrorResponse, useRouteError } from 'react-router-dom'
-import { isChunkLoadError, reportReactError } from '@km/shared-utils'
+import { isChunkLoadError } from '@km/shared-utils'
 
 /**
  * 应用级路由错误边界（data router 版）。
@@ -16,14 +15,6 @@ export function RouterErrorBoundary() {
   const error = useRouteError()
   const routeResponse = isRouteErrorResponse(error)
   const chunkError = !routeResponse && error instanceof Error && isChunkLoadError(error)
-
-  useEffect(() => {
-    // 路由级错误只上报非 chunk 的真实渲染异常；chunk 已由 chunk-error 通道上报，
-    // 路由状态码（404/500）不属于前端异常。上报器会按 error 去重，useEffect 重跑不产生重复事件。
-    if (!routeResponse && !chunkError) {
-      reportReactError(error)
-    }
-  }, [error, routeResponse, chunkError])
 
   return (
     <ErrorFallback

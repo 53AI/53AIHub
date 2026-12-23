@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('react-dom/client', () => ({ default: { createRoot: mocks.createRoot } }))
 vi.mock('@km/shared-utils', () => ({
-  initErrorReporter: vi.fn(),
   setLogLevel: vi.fn(),
   setupChunkErrorHandler: vi.fn()
 }))

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/common/utils/helper"
 	"github.com/53AI/53AIHub/config"
 	"github.com/go-redis/redis/v8"
@@ -38,7 +37,6 @@ func redisCmdKey(cmd redis.Cmder) string {
 func (redisDebugHook) AfterProcess(ctx context.Context, cmd redis.Cmder) error {
 	start, _ := ctx.Value(redisStartKey{}).(time.Time)
 	cost := time.Since(start)
-	tracing.RecordRedis(ctx, start, cmd.Name(), redisCmdKey(cmd), cost, cmd.Err() == nil, cmd.Err())
 	if !config.DebugRedisEnabled {
 		return nil
 	}
@@ -56,7 +54,6 @@ func (redisDebugHook) AfterProcessPipeline(ctx context.Context, cmds []redis.Cmd
 	}
 	start, _ := ctx.Value(redisStartKey{}).(time.Time)
 	cost := time.Since(start)
-	tracing.RecordRedis(ctx, start, cmds[0].Name()+" pipeline", redisCmdKey(cmds[0]), cost, cmds[0].Err() == nil, cmds[0].Err())
 	if !config.DebugRedisEnabled {
 		return nil
 	}

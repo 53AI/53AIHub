@@ -12,11 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/common/utils/helper"
 	"github.com/53AI/53AIHub/config"
 	"github.com/gin-gonic/gin"
-	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -337,15 +335,6 @@ func logHelper(ctx context.Context, level loggerLevel, msg string) {
 			fields = append(fields, zap.String("request_id", requestID))
 		}
 	}
-	if tracing.Enabled() && ctx != nil {
-		if spanCtx := trace.SpanFromContext(ctx).SpanContext(); spanCtx.IsValid() {
-			fields = append(fields,
-				zap.String("trace_id", spanCtx.TraceID().String()),
-				zap.String("span_id", spanCtx.SpanID().String()),
-			)
-		}
-	}
-
 	switch level {
 	case loggerDEBUG:
 		l.Debug(msg, fields...)

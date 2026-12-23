@@ -9,9 +9,7 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/model"
-	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
 )
 
@@ -989,15 +987,6 @@ func persistWikiPageWrite(ctx context.Context, tx *gorm.DB, page *model.WikiPage
 	if page == nil {
 		return nil
 	}
-	// 在 span 上标注本次页面写入，死锁的 db.sql span 可据此定位页面与写入原因。
-	if span := tracing.SpanFromContext(ctx); span.IsRecording() {
-		span.SetAttributes(
-			attribute.Int64("wiki.page_id", page.ID),
-			attribute.String("wiki.slug", page.Slug),
-			attribute.String("wiki.write_reason", reason),
-		)
-	}
-	// 绑定 ctx，让事务内所有 db.sql span 挂到 wiki.generate，死锁时可回溯页面。
 	tx = tx.WithContext(ctx)
 	if err := saveWikiPageForWrite(tx, page); err != nil {
 		return err

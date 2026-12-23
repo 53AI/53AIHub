@@ -77,18 +77,6 @@ var SLOW_SQL_THRESHOLD_MS = env.Int("SLOW_SQL_THRESHOLD_MS", 200)
 var DebugEnabled = env.Bool("DEBUG", false)
 var OnlyOneLogFile = env.Bool("ONLY_ONE_LOG_FILE", false)
 
-// 链路追踪：阿里云 SLS 可观测链路（OTel SDK + SLS PutLogs 直写）。
-// TRACING_ENABLED=false（默认）时全部功能关闭且零开销。
-var TracingEnabled = env.Bool("TRACING_ENABLED", false)
-var TracingSampleRate = env.Float64("TRACING_SAMPLE_RATE", 1.0)
-var AliyunSLSServiceName = env.String("ALIYUN_SLS_SERVICE_NAME", "53AIHub")
-var AliyunSLSEndpoint = env.String("ALIYUN_SLS_ENDPOINT", "cn-hangzhou.log.aliyuncs.com")
-var AliyunSLSAccessKeyID = env.String("ALIYUN_SLS_ACCESS_KEY_ID", "")
-var AliyunSLSAccessKeySecret = env.String("ALIYUN_SLS_ACCESS_KEY_SECRET", "")
-var AliyunSLSProject = env.String("ALIYUN_SLS_PROJECT", "service-trace-log")
-var AliyunSLSLogstore = env.String("ALIYUN_SLS_LOGSTORE", "service-trace-traces")
-var AliyunSLSRegion = env.String("ALIYUN_SLS_REGION", "cn-hangzhou")
-
 // RAG source weights are rank-fusion experiment knobs. They are deliberately
 // environment-configurable so relevance can be tuned against a query set
 // without changing the retrieval contract.
@@ -125,12 +113,6 @@ var SchemaMigrateAutoDelaySeconds = env.Int("SCHEMA_MIGRATE_AUTO_DELAY_SECONDS",
 var SchemaMigrateGuardEnabled = env.Bool("SCHEMA_MIGRATE_GUARD_ENABLED", true)
 var SchemaMigrateGuardMaxWaitSeconds = env.Int("SCHEMA_MIGRATE_GUARD_MAX_WAIT_SECONDS", 600)
 var SchemaMigrateGuardPollSeconds = env.Int("SCHEMA_MIGRATE_GUARD_POLL_SECONDS", 10)
-
-var LICENSE_KEY = env.String("LICENSE_KEY", "")
-var HUAWEI_AUTH_CODE = env.String("HUAWEI_AUTH_CODE", "")
-var LICENSE_DOMAIN = env.String("LICENSE_DOMAIN", "a.example.com")
-var LICENSE_VERIFY_URL = env.String("LICENSE_VERIFY_URL", "")
-var LICENSE_VERIFY_TIMEOUT_SECONDS = env.Int("LICENSE_VERIFY_TIMEOUT_SECONDS", 10)
 
 var ADMIN_EMAIL = env.String("ADMIN_EMAIL", "admin@53ai.com")
 var ADMIN_MOBILE = env.String("ADMIN_MOBILE", "")
@@ -347,17 +329,6 @@ var RECORDING_SPOOL_FLUSH_DURATION_MS = env.Int("RECORDING_SPOOL_FLUSH_DURATION_
 
 // Chunk 上传临时存储目录配置（避免多实例跨 tmp 目录互相影响）
 var CHUNK_UPLOAD_TEMP_DIR = env.String("CHUNK_UPLOAD_TEMP_DIR", "")
-
-// Keystone 监控上报配置
-var KEYSTONE_ENABLED = env.Bool("KEYSTONE_ENABLED", false)
-var KEYSTONE_ENDPOINT = env.String("KEYSTONE_ENDPOINT", "")
-var KEYSTONE_INTEGRATION_KEY = env.String("KEYSTONE_INTEGRATION_KEY", "53ai-km")
-var KEYSTONE_SECRET = env.String("KEYSTONE_SECRET", "")
-var KEYSTONE_PRODUCT_KEY = env.String("KEYSTONE_PRODUCT_KEY", "53ai-knowledge-management")
-var KEYSTONE_SERVICE_KEY = env.String("KEYSTONE_SERVICE_KEY", "km-backend")
-var KEYSTONE_ENVIRONMENT_KEY = env.String("KEYSTONE_ENVIRONMENT_KEY", "production")
-var KEYSTONE_TIMEOUT_SECONDS = env.Int("KEYSTONE_TIMEOUT_SECONDS", 5)
-var KEYSTONE_MAX_RETRIES = env.Int("KEYSTONE_MAX_RETRIES", 2)
 
 // getAppDir 获取应用程序所在目录，用于基于可执行文件位置计算数据目录
 func getAppDir() string {

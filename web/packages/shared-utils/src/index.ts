@@ -51,25 +51,6 @@ export {
 } from './default-img.js'
 // 事件总线
 export { eventBus } from './event-bus.js'
-// 错误采集上报
-export {
-  type ErrorApiInfo,
-  type ErrorApiInput,
-  type ErrorApp,
-  type ErrorEventPayload,
-  type ErrorKind,
-  type ErrorLevel,
-  type ErrorOperator,
-  type ErrorReportInput,
-  type ErrorReporterOptions,
-  type ErrorSampling,
-  flushErrorReporter,
-  initErrorReporter,
-  reportApiError,
-  reportError,
-  reportReactError,
-  resetErrorReporterForTest
-} from './error-reporter.js'
 // 文件工具
 export {
   downloadFile,

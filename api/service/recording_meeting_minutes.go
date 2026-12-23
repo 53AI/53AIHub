@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/53AI/53AIHub/common"
-	"github.com/53AI/53AIHub/common/keystone"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/tokenlimit"
 	"github.com/53AI/53AIHub/model"
@@ -593,16 +592,6 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	}
 
 	setMeetingMinutesStatus(fileID, "processing")
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskStageStarted(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-			TaskType:       "RECORDING_PIPELINE",
-			StageKey:       "meeting_minutes",
-			StageStatus:    keystone.TaskStatusRunning,
-			ServiceKey:     "recording-pipeline",
-			StartedAt:      time.Now().UTC(),
-		})
-	}
 
 	startTime := time.Now()
 
@@ -623,18 +612,7 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	if err != nil {
 		recordingdebug.RecordStage(ctx, "meeting_minutes_source", "读取转写原文", "failed", minutesStartedAt, map[string]interface{}{"file_id": fileID}, err)
 		logger.Errorf(ctx, "【纪要】读取转写文本失败 fileID=%d err=%v", fileID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "meeting_minutes",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "MEETING_MINUTES_FAILED",
-				FailureMessage: err.Error(),
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setMeetingMinutesStatus(fileID, "failed")
 		return fmt.Errorf("读取转写文本失败: %w", err)
 	}
@@ -662,18 +640,7 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	if err != nil {
 		recordingdebug.RecordStage(ctx, "meeting_minutes_compress", "纪要输入压缩", "failed", minutesStartedAt, map[string]interface{}{}, err)
 		logger.Errorf(ctx, "【纪要】转写压缩失败 fileID=%d err=%v", fileID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "meeting_minutes",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "MEETING_MINUTES_FAILED",
-				FailureMessage: err.Error(),
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setMeetingMinutesStatus(fileID, "failed")
 		return fmt.Errorf("转写压缩失败: %w", err)
 	}
@@ -692,18 +659,7 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	result, err := callMeetingMinutesLLM(ctx, config, eid, userID, fileID, prepared.Text, startedAt, endedAt)
 	if err != nil {
 		logger.Errorf(ctx, "【纪要】生成失败 fileID=%d err=%v", fileID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "meeting_minutes",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "MEETING_MINUTES_FAILED",
-				FailureMessage: err.Error(),
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setMeetingMinutesStatus(fileID, "failed")
 		return fmt.Errorf("纪要生成失败: %w", err)
 	}
@@ -712,18 +668,7 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	file, err := model.GetFileByID(eid, fileID)
 	if err != nil {
 		logger.Errorf(ctx, "【纪要】加载文件失败 fileID=%d err=%v", fileID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "meeting_minutes",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "MEETING_MINUTES_FAILED",
-				FailureMessage: err.Error(),
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setMeetingMinutesStatus(fileID, "failed")
 		return fmt.Errorf("加载文件失败: %w", err)
 	}
@@ -770,18 +715,7 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	}); err != nil {
 		recordingdebug.RecordStage(ctx, "meeting_minutes_persist", "保存会议纪要", "failed", minutesStartedAt, map[string]interface{}{"template_id": 0}, err)
 		logger.Errorf(ctx, "【纪要】保存纪要失败 fileID=%d err=%v", fileID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "meeting_minutes",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "MEETING_MINUTES_FAILED",
-				FailureMessage: err.Error(),
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setMeetingMinutesStatus(fileID, "failed")
 		return fmt.Errorf("保存纪要失败: %w", err)
 	}
@@ -799,16 +733,6 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	// 8. 按会议标题重命名文件（失败不阻塞管线）
 	renameFileByMeetingTitle(ctx, eid, fileID, file, result)
 
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskStageCompleted(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-			TaskType:       "RECORDING_PIPELINE",
-			StageKey:       "meeting_minutes",
-			StageStatus:    keystone.TaskStatusSucceeded,
-			ServiceKey:     "recording-pipeline",
-			FinishedAt:     time.Now().UTC(),
-		})
-	}
 	setMeetingMinutesStatus(fileID, "completed")
 	recordingdebug.RecordStage(ctx, "meeting_minutes", "会议纪要生成", "success", minutesStartedAt, map[string]interface{}{
 		"result_chars": len([]rune(result)),

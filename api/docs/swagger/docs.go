@@ -29231,6 +29231,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/model.CommonResponse"
                         }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
+                        }
                     }
                 }
             },
@@ -29263,6 +29269,12 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "Success",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/model.CommonResponse"
                         }
@@ -29338,7 +29350,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "通过验证码验证后更新用户绑定的邮箱",
+                "description": "普通用户只能通过验证码更新自己的邮箱。",
                 "consumes": [
                     "application/json"
                 ],
@@ -29398,6 +29410,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.CommonResponse"
                         }
                     },
+                    "403": {
+                        "description": "只能修改当前登录用户的邮箱",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
+                        }
+                    },
                     "409": {
                         "description": "邮箱已被绑定",
                         "schema": {
@@ -29414,7 +29432,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "通过原手机号和新手机号验证码验证后更新绑定的手机号",
+                "description": "普通用户只能通过原手机号和新手机号验证码更新自己的手机号。",
                 "consumes": [
                     "application/json"
                 ],
@@ -29470,6 +29488,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "验证码无效",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "只能修改当前登录用户的手机号",
                         "schema": {
                             "$ref": "#/definitions/model.CommonResponse"
                         }
@@ -29536,6 +29560,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
                         }
                     }
                 }
@@ -29619,6 +29649,12 @@ const docTemplate = `{
                                 }
                             ]
                         }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
+                        }
                     }
                 }
             }
@@ -29630,14 +29666,14 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "管理员查看指定用户的会话列表，支持时间范围筛选。",
+                "description": "普通用户仅可查看自己的会话，企业管理员可查看本企业用户的会话，支持时间范围筛选。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Conversation"
                 ],
-                "summary": "获取用户会话列表（管理员）",
+                "summary": "获取用户会话列表",
                 "parameters": [
                     {
                         "type": "integer",
@@ -29712,6 +29748,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "未授权",
+                        "schema": {
+                            "$ref": "#/definitions/model.CommonResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "无权查看该用户的会话",
                         "schema": {
                             "$ref": "#/definitions/model.CommonResponse"
                         }

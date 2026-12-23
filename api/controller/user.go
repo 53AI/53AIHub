@@ -619,6 +619,12 @@ func DeleteEnterpriseUser(c *gin.Context) {
 			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
 			return
 		}
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+	if user.Eid != eid {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
 	}
 	err = model.DeleteUser(eid, int64(user_id))
 	if err != nil {
@@ -693,6 +699,10 @@ func UpdateEnterpriseUser(c *gin.Context) {
 		return
 	}
 	if !isAdmin && (userRequest.GroupId != user.GroupId || userRequest.ExpiredTime != user.ExpiredTime) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
+	}
+	if user.Eid != config.GetEID(c) {
 		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
@@ -1949,6 +1959,10 @@ func UpdateUserMobile(c *gin.Context) {
 	user, err := model.GetUserByID(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+		return
+	}
+	if user.Eid != config.GetEID(c) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 

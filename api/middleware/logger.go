@@ -9,15 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"errors"
-
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/session"
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/common/utils/helper"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	attr "go.opentelemetry.io/otel/attribute"
 )
 
 const maxLogBodyBytes = 64 * 1024
@@ -57,7 +53,6 @@ func Logger() gin.HandlerFunc {
 		c.Set(session.SESSION_REQUEST_DOMAIN, c.Request.Host)
 
 		requestID := ensureRequestID(c)
-		tracing.SetRequestID(c.Request.Context(), requestID)
 
 		// 记录请求开始时间
 		start := time.Now()
@@ -83,26 +78,17 @@ func Logger() gin.HandlerFunc {
 		// 计算请求耗时
 		duration := time.Since(start)
 		status := c.Writer.Status()
-		if tracing.Enabled() {
-			// 追踪开启时访问日志由入口 span 承载，不再重复写本地 Info；错误写入 span。
-			if status >= http.StatusInternalServerError {
-				tracing.RecordError(c.Request.Context(), errors.New("请求处理失败"),
-					attr.Int("http.status_code", status),
-					attr.String("http.route", c.Request.URL.Path))
-			}
-		} else {
-			if !shouldSkipAccessLog(c.Request.Method, c.Request.URL.Path, status) {
-				logger.Infof(c.Request.Context(), "请求完成: method=%s path=%s status=%d cost=%s request_id=%s", c.Request.Method, c.Request.URL.Path, status, duration.String(), requestID)
-			}
-			if status >= http.StatusInternalServerError {
-				headers := formatHeadersRedacted(c.Request.Header)
-				query := logger.SanitizeQuery(c.Request.URL.RawQuery)
-				ip := c.ClientIP()
-				respBody := bw.body.String()
-				reqBody, _ := c.Get("log_request_body")
-				logger.Errorf(c.Request.Context(), "请求处理失败: method=%s path=%s status=%d cost=%s ip=%s query=%s headers=%s req=%v resp=%s",
-					c.Request.Method, c.Request.URL.Path, status, duration.String(), ip, query, headers, reqBody, respBody)
-			}
+		if !shouldSkipAccessLog(c.Request.Method, c.Request.URL.Path, status) {
+			logger.Infof(c.Request.Context(), "请求完成: method=%s path=%s status=%d cost=%s request_id=%s", c.Request.Method, c.Request.URL.Path, status, duration.String(), requestID)
+		}
+		if status >= http.StatusInternalServerError {
+			headers := formatHeadersRedacted(c.Request.Header)
+			query := logger.SanitizeQuery(c.Request.URL.RawQuery)
+			ip := c.ClientIP()
+			respBody := bw.body.String()
+			reqBody, _ := c.Get("log_request_body")
+			logger.Errorf(c.Request.Context(), "请求处理失败: method=%s path=%s status=%d cost=%s ip=%s query=%s headers=%s req=%v resp=%s",
+				c.Request.Method, c.Request.URL.Path, status, duration.String(), ip, query, headers, reqBody, respBody)
 		}
 	}
 }

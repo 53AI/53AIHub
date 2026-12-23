@@ -1,15 +1,9 @@
 package controller
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"time"
 
-	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
 	"github.com/gin-gonic/gin"
 )
@@ -159,73 +153,4 @@ func ComputeGlobalStats() GlobalStatsResponse {
 func GetGlobalStats(c *gin.Context) {
 	resp := ComputeGlobalStats()
 	c.JSON(http.StatusOK, model.Success.ToResponse(resp))
-}
-
-// PushGlobalStatsToKeystone 计算全局统计并推送到 Keystone
-func PushGlobalStatsToKeystone() {
-	endpoint := config.KEYSTONE_ENDPOINT
-	if endpoint == "" {
-		logger.SysLogf("PushGlobalStatsToKeystone: KEYSTONE_ENDPOINT 未配置，跳过")
-		return
-	}
-	secret := config.KEYSTONE_SECRET
-	if secret == "" {
-		logger.SysLogf("PushGlobalStatsToKeystone: KEYSTONE_SECRET 未配置，跳过")
-		return
-	}
-
-	stats := ComputeGlobalStats()
-	body, err := json.Marshal(stats)
-	if err != nil {
-		logger.SysLogf("PushGlobalStatsToKeystone: 序列化失败: %v", err)
-		return
-	}
-
-	url := fmt.Sprintf("%s/api/v1/webhooks/km-stats", endpoint)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		logger.SysLogf("PushGlobalStatsToKeystone: 创建请求失败: %v", err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-KM-Secret", secret)
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		logger.SysLogf("PushGlobalStatsToKeystone: 请求失败: %v", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		logger.SysLogf("PushGlobalStatsToKeystone: 非预期状态码 %d", resp.StatusCode)
-		return
-	}
-	logger.SysLogf("PushGlobalStatsToKeystone: 推送成功")
-}
-
-// StartGlobalStatsPushWorker 启动全局统计定时推送 Worker
-// 每 interval 分钟推送一次
-func StartGlobalStatsPushWorker(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = 5 * time.Minute
-	}
-	go func() {
-		logger.SysLogf("StartGlobalStatsPushWorker: 启动，间隔 %v", interval)
-		// 启动后立即推送一次
-		PushGlobalStatsToKeystone()
-
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				PushGlobalStatsToKeystone()
-			case <-ctx.Done():
-				logger.SysLogf("StartGlobalStatsPushWorker: 停止")
-				return
-			}
-		}
-	}()
 }

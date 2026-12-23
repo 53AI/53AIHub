@@ -16,7 +16,7 @@ let bannerEl: HTMLDivElement | null = null
 type ChunkErrorListener = (error: Error) => void
 const chunkErrorListeners = new Set<ChunkErrorListener>()
 
-/** 订阅 chunk 加载失败（由 error-reporter 在上报器初始化时挂载，刷新前先把错误发出去） */
+/** 订阅 chunk 加载失败，供调用方在刷新前先处理未发出的错误 */
 export function onChunkLoadError(listener: ChunkErrorListener): () => void {
   chunkErrorListeners.add(listener)
   return () => {

@@ -36,7 +36,7 @@ var (
 )
 
 func init() {
-	sizeMB := env.Int("DOC_OPTIMIZE_MIN_SIZE_MB", 5)
+	sizeMB := env.Int("DOC_CONVERT_MIN_SIZE_MB", 5)
 	if sizeMB <= 0 {
 		sizeMB = 5
 	}
@@ -53,7 +53,7 @@ func Start(ctx context.Context) {
 		}
 		client = NewClient()
 		if client == nil {
-			logger.SysLog("normalize: DOC_OPTIMIZE_BASE_URL/DOC_CONVERT_BASE_URL not set, optimized variants will not be generated")
+			logger.SysLog("normalize: DOC_CONVERT_BASE_URL not set, optimized variants will not be generated")
 			return
 		}
 		recoverProcessing(ctx)

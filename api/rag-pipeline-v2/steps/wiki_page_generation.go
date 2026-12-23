@@ -8,10 +8,8 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/model"
 	v2model "github.com/53AI/53AIHub/rag-pipeline-v2/model"
-	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
 )
 
@@ -75,15 +73,6 @@ func newWikiPageGenerationHandler(processor WikiPageGenerationProcessor) func(ct
 		eid, fileID := extractEidAndFileID(job)
 		libraryID := safeToInt64(params["library_id"])
 		language := extractWikiPageGenerationLanguage(params, stepConfig)
-
-		ctx, span := tracing.StartSpan(ctx, "wiki.generate",
-			attribute.Int64("wiki.eid", eid),
-			attribute.Int64("wiki.file_id", fileID),
-			attribute.Int64("wiki.library_id", libraryID),
-			attribute.Int64("wiki.job_id", job.JobID),
-			attribute.String("wiki.run_id", job.RunID),
-		)
-		defer span.End()
 
 		err := processor.ProcessFile(ctx, WikiPageGenerationInput{
 			Eid:       eid,

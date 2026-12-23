@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/53AI/53AIHub/common"
-	"github.com/53AI/53AIHub/common/keystone"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/model"
 	recordingdebug "github.com/53AI/53AIHub/service/recording_debug"
@@ -237,17 +236,6 @@ func generateInsights(ctx context.Context, eid, fileID, userID int64, mode insig
 			recordingdebug.RecordStage(ctx, "insights", "决策洞察生成", "failed", insightStartedAt, map[string]interface{}{"reason": "page_format_marker"}, markErr)
 			trace.Finish("failed", markErr)
 			return markErr
-		}
-	}
-	// 上报 Keystone 阶段开始（仅生产链路，Shadow 运行不污染外部任务指标）
-	if production {
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageStarted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "insights",
-				ServiceKey:     "recording-pipeline",
-			})
 		}
 	}
 	// 1. 所有内置视角都以本次录音生成的纪要为主要材料；原始转写在后面作为证据补充。
@@ -486,17 +474,7 @@ func generateInsights(ctx context.Context, eid, fileID, userID int64, mode insig
 			if errors.As(err, &llmErr) {
 				errorType = llmErr.ErrorType
 			}
-			if client := keystone.GlobalClient; client != nil {
-				client.ReportTaskStageCompleted(keystone.TaskEvent{
-					ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-					TaskType:       "RECORDING_PIPELINE",
-					StageKey:       "insights",
-					StageStatus:    keystone.TaskStatusFailed,
-					FailureCode:    "INSIGHTS_FAILED",
-					ServiceKey:     "recording-pipeline",
-					FinishedAt:     time.Now().UTC(),
-				})
-			}
+
 			model.SetInsightsStatus(fileID, "failed", err.Error(), errorType)
 			trace.Finish("failed", err)
 			return
@@ -535,17 +513,7 @@ func generateInsights(ctx context.Context, eid, fileID, userID int64, mode insig
 
 		elapsed := time.Since(insightStartedAt)
 		logger.Infof(ctx, "【洞察】生成成功 fileID=%d elapsed=%v history=%d", fileID, elapsed, len(historyRows))
-		// 上报 Keystone 阶段成功
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "insights",
-				StageStatus:    keystone.TaskStatusSucceeded,
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setInsightsStatusIfCurrent(eid, fileID, generation, "completed")
 	}
 
@@ -689,15 +657,6 @@ func generateInsightPageForGeneration(ctx context.Context, eid, fileID int64, co
 	}
 	if isInsightGenerationCurrent(eid, fileID, generation) {
 		setInsightPageStatus(fileID, "processing")
-		// 上报 Keystone 阶段开始
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageStarted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "insight_page",
-				ServiceKey:     "recording-pipeline",
-			})
-		}
 	} else {
 		recordingdebug.RecordStage(ctx, "insight_page", "决策页面编排", "skipped", pageStartedAt, map[string]interface{}{"reason": "stale_generation"}, nil)
 		return
@@ -715,17 +674,7 @@ func generateInsightPageForGeneration(ctx context.Context, eid, fileID int64, co
 		}
 		recordingdebug.RecordStage(ctx, "insight_page_llm", "Prompt 5 编排决策页面", "failed", pageLLMStartedAt, map[string]interface{}{}, err)
 		logger.Warnf(ctx, "【页面】编排失败: fileID=%d err=%v", fileID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "insight_page",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "INSIGHT_PAGE_FAILED",
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		setInsightPageStatus(fileID, "failed")
 		return
 	}
@@ -761,17 +710,7 @@ func generateInsightPageForGeneration(ctx context.Context, eid, fileID int64, co
 	recordingdebug.RecordStage(ctx, "insight_page_persist", "保存决策页面", "success", pagePersistStartedAt, map[string]interface{}{"page_chars": len([]rune(pageJSON))}, nil)
 
 	logger.Infof(ctx, "【页面】编排成功 fileID=%d", fileID)
-	// 上报 Keystone 阶段成功
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskStageCompleted(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("recording-%d", fileID),
-			TaskType:       "RECORDING_PIPELINE",
-			StageKey:       "insight_page",
-			StageStatus:    keystone.TaskStatusSucceeded,
-			ServiceKey:     "recording-pipeline",
-			FinishedAt:     time.Now().UTC(),
-		})
-	}
+
 	if isInsightGenerationCurrent(eid, fileID, generation) {
 		setInsightPageStatus(fileID, "completed")
 		EnqueueAutomaticActionOpportunityDetection(eid, fileID)

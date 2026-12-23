@@ -799,9 +799,6 @@ func SetApiRouter(router *gin.Engine) {
 	// 1:1 专属入向 Webhook（公开端点，靠 X-Webhook-Token 精确鉴权 + 指纹头防回流）
 	router.POST("/api/research/webhooks/in/:hook_key", middleware.Logger(), controller.ResearchInboundHookTrigger)
 
-	// 前端错误上报（公开，可选 token）：在引擎级注册，绕过 RequestDecoder/ResponseEncoder，
-	// 避免改写 body 与二次包装响应；有 token 解析用户，匿名/失效 token 照常接收。
-	router.POST("/api/client-errors", middleware.Logger(), middleware.OptionalUserTokenAuth(), controller.ClientErrors)
 	botGatewayManageRoute := apiRouter.Group("/bot-gateway")
 	botGatewayManageRoute.Use(middleware.UserTokenAuth(model.RoleAdminUser))
 	{
