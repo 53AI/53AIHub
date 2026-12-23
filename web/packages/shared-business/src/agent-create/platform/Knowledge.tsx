@@ -70,7 +70,6 @@ export const Knowledge = forwardRef<KnowledgeRef, KnowledgeProps>(
     const adapter = useAgentCreateAdapter();
     const t = adapter.t || ((key: string) => key);
     const hideKnowledgeGraph = adapter.hideKnowledgeGraph ?? false;
-    const hideWiki = adapter.hideWiki ?? false;
     const [modelOptions, setModelOptions] = useState<ChannelOption[]>([]);
     const [rerankOptions, setRerankOptions] = useState<ChannelOption[]>([]);
     const [modelLoading, setModelLoading] = useState(false);
@@ -229,22 +228,6 @@ export const Knowledge = forwardRef<KnowledgeRef, KnowledgeProps>(
         });
       }
     }, [showChannelConfig]);
-
-    // 隐藏动态知识（Wiki）时强制关闭其设置（含存量已启用的配置）：
-    // 1. 设置面板不展示开关；2. 保存后 Wiki 检索关闭；3. 预览知识源选择器依据 enable 同步隐藏 Wiki 选项
-    useEffect(() => {
-      if (hideWiki && form.formData.settings?.wiki_search_setting?.enable) {
-        form.updateFields({
-          settings: {
-            ...form.formData.settings,
-            wiki_search_setting: {
-              enable: false,
-              default_enable: false,
-            },
-          },
-        });
-      }
-    }, [hideWiki, form.formData.settings?.wiki_search_setting?.enable]);
 
     const validateForm = async () => {
       try {
@@ -516,8 +499,7 @@ export const Knowledge = forwardRef<KnowledgeRef, KnowledgeProps>(
                     <span className="text-sm text-primary flex items-center gap-1"><SvgIcon name="documents" size={14} />{t('setting.all_knowledge_base')}</span>
                   </div>
 
-                  {/* 动态知识：本地版/私有化版隐藏，并强制关闭其设置 */}
-                  {!hideWiki && (
+                  {/* 动态知识 */}
                   <div className="flex items-start gap-2">
                     <span className="text-sm text-secondary w-[100px] flex-none flex items-center gap-1">
                       {t('module.dynamic_knowledge')}
@@ -562,7 +544,6 @@ export const Knowledge = forwardRef<KnowledgeRef, KnowledgeProps>(
                       </Checkbox>
                     )}
                   </div>
-                  )}
 
                   {/* 知识图谱 */}
                   {!hideKnowledgeGraph && (
@@ -755,7 +736,7 @@ export const Knowledge = forwardRef<KnowledgeRef, KnowledgeProps>(
                         <Input.TextArea
                           className="flex-1"
                           rows={4}
-                          maxLength={1500}
+                          maxLength={6000}
                           showCount
                           value={form.formData.settings?.answer_preference_config?.content}
                           onChange={(e) => form.updateFields({

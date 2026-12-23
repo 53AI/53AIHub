@@ -183,7 +183,8 @@ func isFailedToolExecutionSignal(signal agentToolExecutionSignal) bool {
 
 func isLikelyFinalToolSuccess(functionName string, argsString string) bool {
 	switch strings.TrimSpace(functionName) {
-	case "read_file", "list_files", "web_fetch", "prepare_input_file":
+	case "read_file", "list_files", "web_fetch", "prepare_input_file",
+		"search_knowledge_base", "read_document_section", "search_wiki", "list_knowledge_files", "batch_extract_documents":
 		return false
 	case "run_shell":
 		return isLikelyFinalRunShellCommand(extractRunShellCommand(argsString))
@@ -305,11 +306,48 @@ func buildReadOnlyStreakHint(count int) string {
 
 func isReadOnlyRelayToolName(functionName string) bool {
 	switch strings.TrimSpace(functionName) {
-	case "read_file", "list_files", "web_fetch":
+	case "read_file", "list_files", "web_fetch", "web-search",
+		"search_knowledge_base", "read_document_section", "search_wiki", "list_knowledge_files", "batch_extract_documents":
 		return true
 	default:
 		return false
 	}
+}
+
+func isKnowledgeRetrievalToolName(functionName string) bool {
+	switch strings.TrimSpace(functionName) {
+	case "search_knowledge_base", "read_document_section", "search_wiki", "list_knowledge_files", "batch_extract_documents":
+		return true
+	default:
+		return false
+	}
+}
+
+func areAllKnowledgeRetrievalToolCalls(toolCalls []relay_model.Tool) bool {
+	if len(toolCalls) == 0 {
+		return false
+	}
+	for _, tc := range toolCalls {
+		if !isKnowledgeRetrievalToolName(tc.Function.Name) {
+			return false
+		}
+	}
+	return true
+}
+
+// 研究类技能以产出结构化 JSON 为交付物，运行过程依赖多轮联网检索。
+// 代码编辑 agent 的“只读死循环”提示与“人话摘要 + 引用编号”最终答复提示都会带偏其 JSON 输出，
+// 因此统一用一个谓词识别研究运行，在相关注入点跳过。
+func isResearchSkillRun(agentUsage int, skillName string) bool {
+	return agentUsage == model.AgentUsageResearch || strings.TrimSpace(skillName) == "continuous-research"
+}
+
+func shouldInjectReadOnlyStreakHint(agentUsage int, skillName string) bool {
+	return !isResearchSkillRun(agentUsage, skillName)
+}
+
+func shouldInjectFinalAnswerHint(agentUsage int, skillName string) bool {
+	return !isResearchSkillRun(agentUsage, skillName)
 }
 
 func isMutatingRelayToolName(functionName string) bool {

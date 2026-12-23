@@ -31,7 +31,7 @@ func BuildToolResultEnvelope(result *ToolExecutionResult, maxChars int) ToolResu
 	if result == nil {
 		result = &ToolExecutionResult{Code: "UNKNOWN_OUTCOME", ExitCode: -1}
 	}
-	content := redactToolOutput(result.Output)
+	content := RedactToolOutput(result.Output)
 	content, truncated := truncateToolContent(content, maxChars)
 	meta := sanitizeToolResultMeta(result.Meta)
 	if meta == nil {
@@ -41,10 +41,10 @@ func BuildToolResultEnvelope(result *ToolExecutionResult, maxChars int) ToolResu
 	meta["duration_ms"] = result.DurationMS
 	meta["truncated"] = truncated
 	if result.Err != nil {
-		meta["error"] = redactToolOutput(result.Err.Error())
+		meta["error"] = RedactToolOutput(result.Err.Error())
 	}
 	if strings.TrimSpace(result.Stderr) != "" {
-		stderr, stderrTruncated := truncateToolContent(redactToolOutput(result.Stderr), maxChars)
+		stderr, stderrTruncated := truncateToolContent(RedactToolOutput(result.Stderr), maxChars)
 		meta["stderr"] = stderr
 		meta["stderr_truncated"] = stderrTruncated
 	}
@@ -94,7 +94,7 @@ func sanitizeToolResultMetaValue(key string, value any, depth int) any {
 	}
 	switch typed := value.(type) {
 	case string:
-		return redactToolOutput(typed)
+		return RedactToolOutput(typed)
 	case map[string]any:
 		nested := make(map[string]any, len(typed))
 		for nestedKey, nestedValue := range typed {
@@ -107,7 +107,7 @@ func sanitizeToolResultMetaValue(key string, value any, depth int) any {
 			if sensitiveOutputKeyNamePattern.MatchString(strings.TrimSpace(nestedKey)) {
 				nested[nestedKey] = "[REDACTED]"
 			} else {
-				nested[nestedKey] = redactToolOutput(nestedValue)
+				nested[nestedKey] = RedactToolOutput(nestedValue)
 			}
 		}
 		return nested
@@ -131,7 +131,8 @@ func MarshalToolResultEnvelope(result *ToolExecutionResult, maxChars int) string
 	return string(encoded)
 }
 
-func redactToolOutput(content string) string {
+// RedactToolOutput 对工具预览和从来源重新组装的证据应用同一脱敏规则。
+func RedactToolOutput(content string) string {
 	content = sensitiveJSONOutputPattern.ReplaceAllString(content, "$1[REDACTED]")
 	return sensitiveOutputPattern.ReplaceAllString(content, "$1[REDACTED]")
 }

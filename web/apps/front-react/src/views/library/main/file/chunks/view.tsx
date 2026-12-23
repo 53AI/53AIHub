@@ -115,14 +115,6 @@ export function DocumentView() {
     message.success(t("status.export_success"));
   };
 
-  // Handle retry parse
-  const onRetryParse = async (type: string) => {
-    if (!currentFile) return;
-    await fileBodiesApi.reconvert(currentFile.id, { parse_type: type });
-    startPoll();
-    message.success(t("status.submitted"));
-  };
-
   // On mount, start polling
   useEffect(() => {
     startPoll();

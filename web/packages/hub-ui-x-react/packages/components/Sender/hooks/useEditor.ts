@@ -330,7 +330,6 @@ export interface UseEditorOptions {
   onInput?: (data: { textContent: string; pureTextContent: string }) => void;
   placeholder?: string;
   disabled?: boolean;
-  showCaret?: boolean;
   maxLength?: number;  // 最大输入长度
   /**
    * 内容超出后编辑器最大高度（px）。
@@ -359,7 +358,6 @@ export const useEditor = (options: UseEditorOptions) => {
     editorRef,
     onInput,
     disabled,
-    showCaret = true,
     maxLength,
     maxHeight,
     minHeight,
@@ -536,13 +534,13 @@ export const useEditor = (options: UseEditorOptions) => {
       element === editor.lastChild
     ) {
       // 光标在尾部 BR 上:插在 BR 之前
-      element.before(node);
+      (element as ChildNode).before(node);
     } else if (element.nodeType === Node.TEXT_NODE && cursorPos !== undefined) {
       // 光标在文本节点内:按 offset 精确切分插入
       insertToTextNode(node, element as Text, cursorPos);
     } else {
       // 光标在 chip/其它 element 上:在该 element 后插入
-      element.after(node);
+      (element as ChildNode).after(node);
     }
 
     offsetBlock(editor);

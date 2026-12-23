@@ -73,7 +73,7 @@ export const addAnswerAsMdApi: AddAnswerAsMdApi = {
 	},
 
 	listFiles(libraryId) {
-		return filesApi.all({ library_id: libraryId });
+		return filesApi.all({ library_id: libraryId, fields: 'light' });
 	},
 
 	createFile(data) {

@@ -20,12 +20,14 @@ export function ChatPage() {
   const [isLoading, setIsLoading] = useState(false);
   const settingRef = useRef<any>(null);
 
-  // 知识库场景：默认 KM_FILE_CHAT、from=knowledge
+  // 录音场景：usage=5、from=recording；知识库场景：默认 KM_FILE_CHAT、from=knowledge
   const usageParam = searchParams.get("usage");
+  const fromParam = searchParams.get("from");
   const agentUsage = usageParam ? Number(usageParam) : AGENT_USAGES.KM_FILE_CHAT;
+  const isFromRecording = fromParam === "recording";
 
   const handleBack = () => {
-    navigate("/knowledge?tab=assistant");
+    navigate(isFromRecording ? "/recording" : "/knowledge?tab=assistant");
   };
 
   const handleStatusChange = (enable: boolean) => {
@@ -83,7 +85,7 @@ export function ChatPage() {
   return (
     <PageLayoutContent
       header={{
-        title: t("module.knowledge_space"),
+        title: isFromRecording ? t("module.recording") : t("module.knowledge_space"),
         back: true,
         onBack: handleBack,
       }}
@@ -104,10 +106,18 @@ export function ChatPage() {
           />
           <div className="flex-1">
             <h2 className="text-2xl text-primary font-normal m-0">
-              {t("module.document_assistant")}
+              {t(
+                agentUsage === AGENT_USAGES.RESEARCH
+                  ? "module.research_assistant"
+                  : "module.document_assistant",
+              )}
             </h2>
             <p className="text-sm text-placeholder mt-1 mb-0">
-              {t("module.document_assistant_desc")}
+              {t(
+                agentUsage === AGENT_USAGES.RESEARCH
+                  ? "module.research_assistant_desc"
+                  : "module.document_assistant_desc",
+              )}
             </p>
           </div>
           {activeTab === "setting" && agentChat && (

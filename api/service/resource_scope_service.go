@@ -18,6 +18,11 @@ func ReplaceResourceScopes(tx *gorm.DB, resourceID int64, resourceType string, i
 		return nil
 	}
 
+	// 校验 scope 目标归属当前企业，阻断把本企业资源挂到他企分组/用户/部门
+	if err := validateScopeTargets(tx, items, eid); err != nil {
+		return err
+	}
+
 	scopes := make([]model.ResourceScope, 0, len(items))
 	for _, item := range items {
 		if item.ScopeType == "" {
@@ -38,6 +43,50 @@ func ReplaceResourceScopes(tx *gorm.DB, resourceID int64, resourceType string, i
 		}
 	}
 
+	return nil
+}
+
+// validateScopeTargets 校验 scope 目标均属于 eid。
+// 他企目标返回 gorm.ErrRecordNotFound；已删除的目标跳过；company 与未知类型不校验。
+func validateScopeTargets(tx *gorm.DB, items []model.ResourceScopeItem, eid int64) error {
+	ctx := tx.Statement.Context
+	targets := map[string][]int64{}
+	for _, item := range items {
+		switch item.ScopeType {
+		case model.ScopeTypeGroup, model.ScopeTypeUser, model.ScopeTypeDepartment:
+			if item.TargetID > 0 {
+				targets[item.ScopeType] = append(targets[item.ScopeType], item.TargetID)
+			}
+		}
+	}
+
+	if ids := targets[model.ScopeTypeGroup]; len(ids) > 0 {
+		if _, err := model.FilterOwnedGroupIDs(ctx, tx, ids, eid); err != nil {
+			return err
+		}
+	}
+	if ids := targets[model.ScopeTypeUser]; len(ids) > 0 {
+		var users []model.User
+		if err := tx.WithContext(ctx).Select("user_id, eid").Where("user_id IN ?", ids).Find(&users).Error; err != nil {
+			return err
+		}
+		for _, user := range users {
+			if user.Eid != eid {
+				return gorm.ErrRecordNotFound
+			}
+		}
+	}
+	if ids := targets[model.ScopeTypeDepartment]; len(ids) > 0 {
+		var departments []model.Department
+		if err := tx.WithContext(ctx).Select("did, eid").Where("did IN ?", ids).Find(&departments).Error; err != nil {
+			return err
+		}
+		for _, department := range departments {
+			if department.EID != eid {
+				return gorm.ErrRecordNotFound
+			}
+		}
+	}
 	return nil
 }
 

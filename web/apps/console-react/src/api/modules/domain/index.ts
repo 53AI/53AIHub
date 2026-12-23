@@ -28,10 +28,7 @@ export const domainApi = {
     return service
       .get(`/api/saas/domains/check?subdomain=${subdomain}`)
       .then((res: any) => res.data)
-      .catch((err: unknown) => {
-        console.log(err)
-        return undefined
-      })
+      .catch(() => undefined)
   },
 }
 

@@ -40,7 +40,7 @@ export function TemplateStylePage() {
   const enterpriseStore = useEnterpriseStore();
   const [form] = Form.useForm<TemplateStyleForm>();
 
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<Banner>(getDefaultBanner());
   const [styleType, setStyleType] = useState<string>(WEBSITE_STYLE.SOFTWARE);

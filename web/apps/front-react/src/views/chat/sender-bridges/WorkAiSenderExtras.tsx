@@ -10,7 +10,7 @@
  */
 import { SvgIcon } from "@km/shared-components-react";
 import { DownOutlined } from "@ant-design/icons";
-import { Empty } from "antd";
+import { Empty, Typography } from "antd";
 import { useUserStore } from "@/stores/modules/user";
 import { checkVersion } from "@/utils/version";
 import { VERSION_MODULE } from "@/constants/enterprise";
@@ -75,7 +75,7 @@ export function WorkAiSenderExtras(props: WorkAiSenderExtrasProps) {
               }
             }}
           >
-            <span className="text-sm truncate">{skill.display_name}</span>
+            <Typography.Text ellipsis={{ tooltip: skill.display_name }} className="text-sm">{skill.display_name}</Typography.Text>
           </div>
         ))}
         <div
@@ -168,7 +168,7 @@ export function WorkAiSenderExtras(props: WorkAiSenderExtrasProps) {
                   <div className="size-8 bg-[#F0F2F5] rounded flex items-center justify-center shrink-0">
                       <SvgIcon name="skill" size={18} color="#2563EB" />
                   </div>
-                  <span className="text-sm truncate">{skill.display_name}</span>
+                  <Typography.Text ellipsis={{ tooltip: skill.display_name }} className="text-sm">{skill.display_name}</Typography.Text>
                 </div>
               ))}
             </div>

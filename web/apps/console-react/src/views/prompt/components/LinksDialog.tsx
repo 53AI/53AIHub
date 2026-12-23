@@ -21,7 +21,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { TableColumnsType } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import { SafeImage } from "@km/shared-components-react";
 
 const MAX_LINKS_LEN = 8;
@@ -177,7 +177,7 @@ const LinksDialog = forwardRef<LinksDialogRef>((_, ref) => {
     }
   };
 
-  const columns: TableColumnsType<DefaultLinkItem> = [
+  const columns: ColumnsType<DefaultLinkItem> = [
     {
       key: "sort",
       align: "center",
@@ -212,6 +212,7 @@ const LinksDialog = forwardRef<LinksDialogRef>((_, ref) => {
     {
       title: t("action.operation"),
       key: "operation",
+      align: "right" as const,
       width: 100,
       render: (_: any, record: DefaultLinkItem) => (
         <Button

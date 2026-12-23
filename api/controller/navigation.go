@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/53AI/53AIHub/common/utils"
 	"github.com/53AI/53AIHub/config"
@@ -368,7 +367,6 @@ func handleNotFound(c *gin.Context, nav *model.Navigation, err error) bool {
 // @Tags Navigation
 // @Accept json
 // @Produce json
-// @Param request body []NavigationRequest true "导航列表"
 // @Success 201 {object} model.CommonResponse{data=[]model.Navigation} "创建成功"
 // @Router /api/navigations/init [post]
 func InitSystemNavigation(c *gin.Context) {
@@ -388,37 +386,17 @@ func InitSystemNavigation(c *gin.Context) {
 		return
 	}
 
-	var req []NavigationRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
+	// 兼容历史前端：默认导航清单已收敛到后端企业初始化，此处仅按后端清单幂等补齐。
+	if err := model.EnsureDefaultNavigations(model.DB, eid); err != nil {
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
 		return
 	}
-
-	tx := model.DB.Begin()
-	for _, nav := range req {
-		createdTime := time.Now().UTC().UnixMilli()
-		nav := model.Navigation{
-			Name:     nav.Name,
-			JumpPath: nav.JumpPath,
-			Sort:     nav.Sort,
-			Config:   nav.Config,
-			Eid:      eid,
-			Type:     model.NavigationTypeSystemBuiltIn,
-			BaseModel: model.BaseModel{
-				CreatedTime: createdTime,
-				UpdatedTime: createdTime,
-			},
-		}
-		if err := tx.Create(&nav).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
-			return
-		}
-		navs = append(navs, &nav)
+	navs, err = model.GetNavigationsByEid(eid)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+		return
 	}
-	tx.Commit()
-
-	c.JSON(http.StatusCreated, model.Success.ToResponse(nil))
+	c.JSON(http.StatusCreated, model.Success.ToResponse(navs))
 }
 
 type CreateNavigationContentRequest struct {

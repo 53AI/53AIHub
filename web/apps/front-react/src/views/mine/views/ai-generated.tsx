@@ -57,7 +57,6 @@ export default function AIGeneratedView({
     isEmpty,
     hasMore,
     breadcrumb,
-    currentPath,
     searchFiles,
     handleRowClick,
     handleDelete,

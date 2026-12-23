@@ -673,19 +673,13 @@ func resolveKnowledgeBaseIDs(eid int64, libraryHashIDs []string) ([]int64, error
 		}
 	}
 
-	// 解析加密的hashID
+	// 解析加密的hashID（与 TryParseID 口径一致：纯正整数直解，其余走 hashids.Decode）
 	var resolvedIDs []int64
 	for _, hashID := range libraryHashIDs {
-		// 尝试从hashID解码获取原始ID
-		if originalID, err := hashids.Decode(hashID); err == nil {
-			resolvedIDs = append(resolvedIDs, originalID)
+		if id, err := hashids.TryParseID(hashID); err == nil && id > 0 {
+			resolvedIDs = append(resolvedIDs, id)
 		} else {
-			// 如果解码失败，尝试直接解析为数字（向后兼容）
-			if id, err := strconv.ParseInt(hashID, 10, 64); err == nil {
-				resolvedIDs = append(resolvedIDs, id)
-			} else {
-				return nil, fmt.Errorf("无法解析知识库ID: %s", hashID)
-			}
+			return nil, fmt.Errorf("无法解析知识库ID: %s", hashID)
 		}
 	}
 
@@ -789,15 +783,9 @@ func resolveSpaceIDs(eid int64, spaceHashIDs []string) ([]int64, error) {
 
 	var allLibraryIDs []int64
 	for _, hashID := range spaceHashIDs {
-		// 解码 hashID
-		spaceID, err := hashids.Decode(hashID)
-		if err != nil {
-			// 尝试直接解析为数字（向后兼容）
-			if id, parseErr := strconv.ParseInt(hashID, 10, 64); parseErr == nil {
-				spaceID = id
-			} else {
-				return nil, fmt.Errorf("无法解析空间ID: %s", hashID)
-			}
+		spaceID, err := hashids.TryParseID(hashID)
+		if err != nil || spaceID <= 0 {
+			return nil, fmt.Errorf("无法解析空间ID: %s", hashID)
 		}
 
 		// 查询空间下所有活跃知识库

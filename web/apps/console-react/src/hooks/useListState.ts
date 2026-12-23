@@ -81,18 +81,19 @@ export function useListState<T extends Record<string, any>>(
     isInternalUpdateRef.current = true
 
     // 同步 URL：保留当前所有参数，仅更新本 hook 关心的 keys
+    // 值等于默认值（或为空）时删除该 key，避免默认值污染 URL
     const params = new URLSearchParams(searchParams)
     for (const key in newState) {
       const urlKey = urlPrefix + key
       const value = newState[key]
-      if (isEmptyValue(value)) {
+      if (isEmptyValue(value) || valuesEqual(value, defaultState[key])) {
         params.delete(urlKey)
       } else {
         params.set(urlKey, serializeValue(value))
       }
     }
     setSearchParams(params, { replace: true })
-  }, [state, urlPrefix, searchParams, setSearchParams, enableUrlSync])
+  }, [state, urlPrefix, searchParams, setSearchParams, enableUrlSync, defaultState])
 
   // 更新状态并标记需要同步 URL
   const updateState = useCallback(
@@ -191,6 +192,14 @@ function arraysEqual(a: any, b: any): boolean {
   const sortedA = [...a].sort()
   const sortedB = [...b].sort()
   return sortedA.every((val, i) => val === sortedB[i])
+}
+
+/** 值与默认值是否相等（数组按内容比较），用于避免把默认值写进 URL */
+function valuesEqual(value: any, defaultValue: any): boolean {
+  if (Array.isArray(value) || Array.isArray(defaultValue)) {
+    return arraysEqual(value, defaultValue)
+  }
+  return value === defaultValue
 }
 
 function stateEquals(a: any, b: any): boolean {

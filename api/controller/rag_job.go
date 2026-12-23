@@ -222,6 +222,7 @@ func CancelRAGJob(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
 		return
 	}
+	model.RefreshWikiQueueStateForJobBestEffort(c.Request.Context(), model.DB, &job)
 
 	// 从队列中移除任务（如果Redis可用）
 	if common.RDB != nil {

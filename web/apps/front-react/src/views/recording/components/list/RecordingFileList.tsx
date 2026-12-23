@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import { Empty, Spin } from 'antd'
+import { Empty, Spin, Typography } from 'antd'
 import { t } from '@/locales'
 import type { RecordingFileItemUI } from '../../hooks/useRecordingList'
 import { SvgIcon } from "@km/shared-components-react"
@@ -82,7 +82,7 @@ export function RecordingFileList({
             onClick={() => onSelect(item)}
           >
             <div className="flex items-start gap-2">
-              <span className="flex-1 truncate text-sm text-primary">{item.name}</span>
+              <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm text-primary">{item.name}</Typography.Text>
             </div>
             {item.description && (
               <div className="my-1.5 text-xs text-secondary line-clamp-2">

@@ -1,5 +1,5 @@
 import React from "react";
-import Icon from "../../Icon/index.tsx";
+import Icon from "../../Icon";
 import Tooltip from "../../Tooltip";
 import { t } from "../../../locale";
 import "./code.css";

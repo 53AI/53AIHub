@@ -141,7 +141,9 @@ export function useChatFeedback(params: UseChatFeedbackParams): UseChatFeedbackR
   useEffect(() => {
     const timeouts = feedbackSuccessTimeoutsRef.current;
     return () => {
-      timeouts.forEach((timeoutId) => clearTimeout(timeoutId));
+      timeouts.forEach((timeoutId) => {
+        clearTimeout(timeoutId);
+      });
       timeouts.clear();
     };
   }, []);

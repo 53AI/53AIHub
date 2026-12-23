@@ -13,15 +13,16 @@
  * 只影响转写展示，永不阻断录音主流程。
  *
  * 开关：localStorage `km-live-transcript-disabled=1` 可关闭（默认开启）；
- * 模型首次下载（zipformer 24MB / paraformer 232MB，hf-mirror），IndexedDB 缓存后离线可用。
+ * 模型首次下载（zipformer 24MB / paraformer 232MB，OSS），文件由 sherpa-worker.js 按
+ * 「版本|完整URL」缓存进 IndexedDB，刷新后直接读本地秒开；缓存不可用时静默回退网络。
  */
 
 import { create } from 'zustand'
 import type { RecordingBridge } from '@/services/recording-bridge'
+import { recordingIdbService } from '@/services/recording-idb'
+import type { ClientTranscriptSentence } from '@/api/modules/recording/types'
 import { asr_models_base_url, getPublicPath } from '@/utils/config'
-// Vite 打包 worklet 为独立 module bundle，返回其 URL（audioWorklet.addModule 用）
 import workletUrl from '@/services/live-transcript/pcm-worklet.ts?worker&url'
-
 const DISABLED_KEY = 'km-live-transcript-disabled'
 /** 手动档位覆盖（调试/用户自救：如核显 WebGPU 驱动有数值问题时强制 cpu 档） */
 const TIER_OVERRIDE_KEY = 'km-live-transcript-tier'
@@ -46,6 +47,7 @@ type WorkerOut =
   /** native-strong 档：worker VAD 切句后 PCM 回传（transferable），主线程走 IPC 推理 */
   | { type: 'native-sentence'; pcm: Float32Array; speaker: number; similarity: number; startSec: number; endSec: number }
   | { type: 'sentence'; speaker: number; startSec: number; endSec: number; text: string; similarity: number }
+  | { type: 'flushed' }
 
 type LiveTranscriptState = {
   status: LiveTranscriptStatus
@@ -61,12 +63,12 @@ type LiveTranscriptState = {
 }
 
 type LiveTranscriptActions = {
-  /** bridge 'pcmTap' 到达：接流、起 Worker（幂等，录音开始时调用） */
   attach: (stream: MediaStream) => Promise<void>
-  /** 录音结束/中断：断流、清句子（模型与 Worker 保留复用） */
   detach: () => void
-  /** 页面级预加载：进安心录即后台拉模型（幂等；失败静默，录音时 attach 再试）。
- *  避免首次录音时模型下载期间（~280MB，几分钟）的语音不被转写 */
+  setRecordingId: (recordingId: string | null, baseOffsetMs?: number) => Promise<void>
+  flush: () => Promise<ClientTranscriptSentence[]>
+  pause: () => Promise<void>
+  resume: () => void
   preload: () => void
   isEnabled: () => boolean
 }
@@ -76,10 +78,23 @@ type LiveTranscriptActions = {
  * 不能模块级订阅）。返回解绑函数。
  */
 export function registerLiveTranscriptHandlers(bridge: RecordingBridge): () => void {
-  console.info('[live-transcript] ① bridge handler 已注册')
   const offTap = bridge.on('pcmTap', (stream: MediaStream) => {
     console.info('[live-transcript] ② pcmTap 收到流:', stream.id)
-    void useLiveTranscriptStore.getState().attach(stream)
+    const recordingId = bridge.getRecordingInfo()?.jobId
+    const baseOffsetMs = bridge.getRecordingBaseOffsetMs()
+    void (async () => {
+      if (recordingId) {
+        await useLiveTranscriptStore.getState().setRecordingId(recordingId, baseOffsetMs)
+      }
+      await useLiveTranscriptStore.getState().attach(stream)
+    })()
+  })
+  // MediaRecorder.pause() 不会停止麦克风 MediaStream；必须显式暂停旁路。
+  const offPaused = bridge.on('paused', () => {
+    void useLiveTranscriptStore.getState().pause()
+  })
+  const offResumed = bridge.on('resumed', () => {
+    useLiveTranscriptStore.getState().resume()
   })
   const offStopped = bridge.on('stopped', () => {
     useLiveTranscriptStore.getState().detach()
@@ -89,11 +104,12 @@ export function registerLiveTranscriptHandlers(bridge: RecordingBridge): () => v
   })
   return () => {
     offTap()
+    offPaused()
+    offResumed()
     offStopped()
     offInterrupted()
   }
 }
-
 // ============ 模块级单例资源（不进 React 状态） ============
 
 let worker: Worker | null = null
@@ -102,17 +118,62 @@ let workletNode: AudioWorkletNode | null = null
 let lineId = 0
 let modelReady = false
 let loading = false
-/** 当前接流的麦克风流（降级重接流用：WebGPU 实测不达标时换 cpu 档 worker 重新 attach） */
 let currentStream: MediaStream | null = null
-/** asr_progress 订阅去重（preload 幂等，多次进入页面只订阅一次） */
+let activeRecordingId: string | null = null
+let transcriptBaseOffsetMs = 0
+let transcriptRestorePromise: Promise<void> = Promise.resolve()
+let transcriptWriteQueue: Promise<void> = Promise.resolve()
+let nativeQueue: Promise<void> = Promise.resolve()
+let flushResolver: (() => void) | null = null
+let workletControlResolver: ((ack: string, requestId?: number) => void) | null = null
+let workletControlSequence = 0
+let capturePaused = false
+let pausePromise: Promise<void> | null = null
 let asrProgressSubscribed = false
-
 const isDisabled = (): boolean => {
   try {
     return localStorage.getItem(DISABLED_KEY) === '1'
   } catch {
     return false
   }
+}
+
+function waitForWorkerFlush(w: Worker, type: 'flush' | 'pause'): Promise<void> {
+  return new Promise<void>((resolve) => {
+    flushResolver?.()
+    let timer: number | undefined
+    const done = () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      if (flushResolver === done) flushResolver = null
+      resolve()
+    }
+    flushResolver = done
+    timer = window.setTimeout(done, 8000)
+    w.postMessage({ type })
+  })
+}
+
+function waitForWorkletControl(
+  node: AudioWorkletNode,
+  command: 'flush' | 'pause',
+  expectedAck: 'flushed' | 'paused',
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    workletControlResolver?.('superseded')
+    const requestId = ++workletControlSequence
+    let timer: number | undefined
+    const done = (ack: string, ackRequestId?: number) => {
+      // AudioWorklet 的旧 ack 可能在 timeout / 快速 pause-resume 后才到达，
+      // 不能让它误完成下一次 flush/pause 屏障。
+      if (ack !== 'superseded' && ackRequestId !== requestId) return
+      if (timer !== undefined) window.clearTimeout(timer)
+      if (workletControlResolver === done) workletControlResolver = null
+      resolve(ack === expectedAck)
+    }
+    workletControlResolver = done
+    timer = window.setTimeout(() => done('timeout', requestId), 2000)
+    node.port.postMessage({ type: command, requestId })
+  })
 }
 
 const handleWorkerMessage = (e: MessageEvent<WorkerOut>): void => {
@@ -122,15 +183,12 @@ const handleWorkerMessage = (e: MessageEvent<WorkerOut>): void => {
     if (msg.stage === 'ready') {
       modelReady = true
       loading = false
-      // 模型就绪 ≠ 链路通：接流已失败（AudioContext/Worklet 异常）时保持 failed，
-      // 否则 UI 显示正常但永远没字幕；下次 attach 成功会重新置 running
       useLiveTranscriptStore.setState((s) =>
         s.status === 'failed'
           ? { modelReady: true }
           : { status: 'running', statusDetail: msg.detail, modelReady: true },
       )
     } else if (msg.stage === 'loading') {
-      // 同上：接流失败后不再被后续 loading 进度拉回，避免 failed → loading 抖动
       useLiveTranscriptStore.setState((s) =>
         s.status === 'failed' ? { statusDetail: msg.detail } : { status: 'loading', statusDetail: msg.detail },
       )
@@ -141,35 +199,45 @@ const handleWorkerMessage = (e: MessageEvent<WorkerOut>): void => {
   } else if (msg.type === 'vad') {
     useLiveTranscriptStore.setState({ speaking: msg.speaking })
   } else if (msg.type === 'partial') {
-    // zipformer 流式档：当前句未定稿文本，实时刷新悬浮条（定稿后由 sentence 清空）
     useLiveTranscriptStore.setState({ partial: msg.text })
-  } else if (msg.type === 'infer' && msg.first) {
-    // 首句推理耗时实测兑底（静态检测必然误判，实测才是裁判）：
-    // cpu-strong 超 3s = 逻辑核高估了算力（超线程加成远低于物理核，
-    // i3 4核8线程被判 8 核），paraformer 句级延迟不可用 → 降 zipformer 流式
-    if (tierCache === 'cpu-strong' && msg.sec > 3) {
-      console.warn(
-        `[live-transcript] paraformer 首句推理 ${msg.sec.toFixed(1)}s 超阈值（3s），CPU 算力不足，自动降级 cpu-weak（zipformer 流式）`,
-      )
+  } else if (msg.type === 'infer') {
+    if (msg.first && msg.sec > 3 && useLiveTranscriptStore.getState().tier === 'cpu-strong') {
+      console.warn(`[live-transcript] paraformer 首句推理 ${msg.sec.toFixed(1)}s 超阈值（3s），CPU 算力不足，自动降级 cpu-weak（zipformer 流式）`)
       downgradeToCpu('cpu-weak')
     }
   } else if (msg.type === 'native-sentence') {
-    // native-strong 档：worker 已完成 VAD 切句 + 声纹聚类，PCM 转主进程 Qwen3-ASR 推理
     transcribeViaDesktop(msg)
   } else if (msg.type === 'sentence') {
     lineId += 1
-    const line: LiveTranscriptLine = { id: lineId, speaker: msg.speaker, startSec: msg.startSec, text: msg.text }
+    const line: LiveTranscriptLine = {
+      id: lineId,
+      speaker: msg.speaker,
+      startSec: msg.startSec + transcriptBaseOffsetMs / 1000,
+      text: msg.text,
+    }
     const { lines } = useLiveTranscriptStore.getState()
-    // 上限 500 句防内存膨胀（约 1-2 小时会议）
     const next = lines.length >= 500 ? [...lines.slice(-499), line] : [...lines, line]
     useLiveTranscriptStore.setState({ lines: next, partial: '' })
+    persistFinalSentence(msg.startSec, msg.endSec, msg.text, msg.speaker)
+  } else if (msg.type === 'flushed') {
+    flushResolver?.()
+    flushResolver = null
   }
 }
-
-/** native 档 IPC 串行队列：主进程 InferenceSession 单实例，多句并发会乱序+
- *  内存翻倍，promise 链保序。首句实测兑底：>5s（982MB 模型阈值放宽）降 cpu-strong，
- *  由其首句 >3s 再降 cpu-weak 的现有机制接力。IPC 异常同样降 cpu-strong。 */
-let nativeQueue: Promise<void> = Promise.resolve()
+function persistFinalSentence(startSec: number, endSec: number, text: string, speaker: number): void {
+  if (!activeRecordingId || !text.trim()) return
+  const offsetMs = transcriptBaseOffsetMs
+  const sentence: ClientTranscriptSentence = {
+    begin_time: Math.max(0, Math.round(startSec * 1000 + offsetMs)),
+    end_time: Math.max(0, Math.round(endSec * 1000 + offsetMs)),
+    text: text.trim(),
+    speaker_id: Math.trunc(speaker),
+  }
+  const recordingId = activeRecordingId
+  transcriptWriteQueue = transcriptWriteQueue
+    .then(() => recordingIdbService.addTranscriptSentence(recordingId, sentence))
+    .catch((error) => console.warn('[live-transcript] 持久化候选转写失败（录音不受影响）:', error))
+}
 let nativeInferReported = false
 
 function transcribeViaDesktop(msg: Extract<WorkerOut, { type: 'native-sentence' }>): void {
@@ -198,9 +266,16 @@ function transcribeViaDesktop(msg: Extract<WorkerOut, { type: 'native-sentence' 
         }
       }
       const text = (r.text ?? '').trim()
-      if (!text) return
+      // 与 'sentence' 分支一致地递增行号：native 档此前恒用同一个 lineId，
+      // 连续句子 React key 重复会让悬浮条/转写列表渲染错乱。
       lineId += 1
-      const line: LiveTranscriptLine = { id: lineId, speaker: msg.speaker, startSec: msg.startSec, text }
+      const line: LiveTranscriptLine = {
+        id: lineId,
+        speaker: msg.speaker,
+        startSec: msg.startSec + transcriptBaseOffsetMs / 1000,
+        text,
+      }
+      persistFinalSentence(msg.startSec, msg.endSec, text, msg.speaker)
       const { lines } = useLiveTranscriptStore.getState()
       const next = lines.length >= 500 ? [...lines.slice(-499), line] : [...lines, line]
       useLiveTranscriptStore.setState({ lines: next, partial: '' })
@@ -334,7 +409,112 @@ export const useLiveTranscriptStore = create<LiveTranscriptState & LiveTranscrip
   partial: '',
   modelReady: false,
   tier: 'cpu-weak',
+  setRecordingId: async (recordingId, baseOffsetMs = 0) => {
+    const changed = activeRecordingId !== recordingId
+    if (changed) {
+      transcriptWriteQueue = Promise.resolve()
+      lineId = 0
+      set({ lines: [], partial: '', speaking: false })
+      activeRecordingId = recordingId
+      transcriptRestorePromise = recordingId
+        ? recordingIdbService.getDraft(recordingId).then((draft) => {
+            if (activeRecordingId !== recordingId) return
+            const sentences = draft?.clientTranscriptSentences ?? []
+            lineId = sentences.length
+            const visible = sentences.slice(-500)
+            const firstVisibleIndex = sentences.length - visible.length
+            set({
+              lines: visible.map((sentence, index) => ({
+                id: firstVisibleIndex + index + 1,
+                speaker: sentence.speaker_id,
+                startSec: sentence.begin_time / 1000,
+                text: sentence.text,
+              })),
+              partial: '',
+            })
+          }).catch((error) => {
+            console.warn('[live-transcript] 恢复本地候选转写失败（录音不受影响）:', error)
+          })
+        : Promise.resolve()
+    }
+    transcriptBaseOffsetMs = recordingId && Number.isFinite(baseOffsetMs) ? Math.max(0, baseOffsetMs) : 0
+    capturePaused = false
+    await transcriptRestorePromise
+  },
+  flush: async () => {
+    if (pausePromise) await pausePromise
+    const node = workletNode
+    if (node) {
+      try {
+        const drained = await waitForWorkletControl(node, 'flush', 'flushed')
+        if (!drained) console.warn('[live-transcript] AudioWorklet flush 超时，继续服务端录音收尾')
+      } catch (error) {
+        console.warn('[live-transcript] AudioWorklet flush 失败，继续服务端录音收尾:', error)
+      }
+    }
+    capturePaused = true
+    const w = worker
+    if (w && modelReady) {
+      try {
+        await waitForWorkerFlush(w, 'flush')
+      } catch (error) {
+        // 本地 ASR 是旁路能力，Worker 异常不能阻断正式录音 finalize。
+        flushResolver = null
+        console.warn('[live-transcript] flush 失败，继续正式录音收尾:', error)
+      }
+    }
+    await nativeQueue
+    await transcriptWriteQueue
+    if (!activeRecordingId) return []
+    const draft = await recordingIdbService.getDraft(activeRecordingId).catch(() => null)
+    // 句子曾超过 5000 条上限被丢弃过 → 候选不完整。返回空让上层拿不到 payload，
+    // 而不是把截断内容当完整正式结果提交（服务端 ASR 仍照常工作）。
+    if (draft?.clientTranscriptTruncated) return []
+    return draft?.clientTranscriptSentences ?? []
+  },
 
+  pause: async () => {
+    if (pausePromise) return pausePromise
+    pausePromise = (async () => {
+      const node = workletNode
+      if (node) {
+        try {
+          const drained = await waitForWorkletControl(node, 'pause', 'paused')
+          if (!drained) console.warn('[live-transcript] AudioWorklet pause 超时，继续暂停录音')
+        } catch (error) {
+          // 本地 ASR 是旁路能力；Worklet 关闭或通道异常不能阻断正式录音暂停。
+          console.warn('[live-transcript] AudioWorklet pause 失败，继续暂停录音:', error)
+        }
+      }
+      capturePaused = true
+      const w = worker
+      if (w && modelReady) {
+        try {
+          await waitForWorkerFlush(w, 'pause')
+        } catch (error) {
+          flushResolver = null
+          console.warn('[live-transcript] pause flush 失败，继续暂停录音:', error)
+        }
+      }
+      await nativeQueue
+      await transcriptWriteQueue
+    })()
+    try {
+      await pausePromise
+    } finally {
+      pausePromise = null
+    }
+  },
+  resume: () => {
+    void (async () => {
+      // pause 的 Worklet/Worker 双级收尾尚未完成时，先等它结束，避免快速
+      // pause→resume 让迟到的 pause ack 把已经恢复的采集再次关掉。
+      if (pausePromise) await pausePromise
+      capturePaused = false
+      worker?.postMessage({ type: 'resume' })
+      workletNode?.port.postMessage({ type: 'resume' })
+    })().catch((error) => console.warn('[live-transcript] 恢复本地 ASR 旁路失败:', error))
+  },
   attach: async (stream: MediaStream) => {
     if (isDisabled()) {
       console.info('[live-transcript] 已被 localStorage 开关关闭')
@@ -342,8 +522,9 @@ export const useLiveTranscriptStore = create<LiveTranscriptState & LiveTranscrip
     }
     try {
       console.info('[live-transcript] ③ attach 开始')
-      // 上一路未清理时先清（快速连续开始录音的边界）
+      // 上一路未清理时先清（快速连续开始录音的边界）。本次 pcmTap 代表新录音已开始。
       get().detach()
+      capturePaused = false
 
       const tier = await ensureTier()
       const w = await ensureWorker()
@@ -379,7 +560,14 @@ export const useLiveTranscriptStore = create<LiveTranscriptState & LiveTranscrip
       let rmsN = 0
       let rmsLogAt = Date.now() + 5000
       let rmsLogs = 0
-      node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      node.port.onmessage = (e: MessageEvent<Float32Array | { type: string }>) => {
+        if (!(e.data instanceof Float32Array)) {
+          if (e.data?.type === 'flushed' || e.data?.type === 'paused' || e.data?.type === 'resumed') {
+            workletControlResolver?.(e.data.type, (e.data as { requestId?: number }).requestId)
+          }
+          return
+        }
+        if (capturePaused || workletNode !== node) return
         if (rmsLogs < 6) {
           const d = e.data
           for (let i = 0; i < d.length; i += 31) {
@@ -414,11 +602,15 @@ export const useLiveTranscriptStore = create<LiveTranscriptState & LiveTranscrip
   },
 
   detach: () => {
+    capturePaused = true
+    workletControlResolver?.('detached', workletControlSequence)
+    workletControlResolver = null
     try {
       workletNode?.disconnect()
       workletNode = null
       void audioCtx?.close()
       audioCtx = null
+      currentStream = null
     } catch {
       // 忽略清理异常
     }

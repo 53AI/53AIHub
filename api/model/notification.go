@@ -16,12 +16,15 @@ const (
 	NotificationTypeMentionComment NotificationType = "mention_comment"
 	// NotificationTypeSystem：系统通知
 	NotificationTypeSystem NotificationType = "system"
+	// NotificationTypeResearch：定时研究任务有新进展
+	NotificationTypeResearch NotificationType = "research"
 )
 
 var NotificationTypes = map[string]struct{}{
 	string(NotificationTypePending):        {},
 	string(NotificationTypeMentionComment): {},
 	string(NotificationTypeSystem):         {},
+	string(NotificationTypeResearch):       {},
 }
 
 type Notification struct {

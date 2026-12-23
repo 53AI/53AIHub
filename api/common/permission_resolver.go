@@ -36,6 +36,14 @@ type permissionResolver struct {
 	wikiPages *model.CapabilityWikiPages
 	wikiPerms *model.CapabilityWikiPerms
 
+	// 文件快照（filetree + libperms）：非 nil 时 FILE 解析优先走内存，未覆盖回退 DB。
+	// 与 wiki 快照一样按库切换，避免跨库误用；索引在 setFileSnapshots 内重建。
+	fileTree      *model.CapabilityFiletree
+	filePerms     *model.CapabilityLibraryPerms
+	filePathIndex map[string]*model.CapabilityFileNode
+	fileNodeIndex map[int64]*model.CapabilityFileNode
+	filePermsByID map[int64][]model.CapabilityPermRow
+
 	// Wiki 空间级权限（RESOURCE_TYPE_WIKI_SPACE，对标 RAG 的 SPACE 但数据独立）：
 	// 按 space 粒度点查 + 请求内缓存（不进快照，与 user/group/space 决策一致）。
 	wikiSpacePermissionCache    map[int64]int
@@ -153,6 +161,55 @@ func (r *permissionResolver) GetPermission(resourceType int, resourceID int64) (
 	return permission, nil
 }
 
+// batchResolveFilePermissions 按库注入「文件骨架 + 权限行」快照后批量解析文件权限：
+// 把「每个文件 2~3 条 SQL」压成「每个库 3 条 SQL」；快照未覆盖的文件仍回退 DB 路径。
+func (r *permissionResolver) batchResolveFilePermissions(fileIDs []int64) (map[int64]int, error) {
+	result := make(map[int64]int, len(fileIDs))
+	if len(fileIDs) == 0 {
+		return result, nil
+	}
+
+	libOf, err := model.GetFileLibraryIDs(r.eid, fileIDs, r.ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	groups := make(map[int64][]int64, 1)
+	for _, id := range fileIDs {
+		libID, ok := libOf[id]
+		if !ok || libID <= 0 {
+			result[id] = model.PERMISSION_NONE
+			r.cacheResolvedPermission(model.RESOURCE_TYPE_FILE, id, model.PERMISSION_NONE)
+			continue
+		}
+		groups[libID] = append(groups[libID], id)
+	}
+
+	// 快照只按库生效，解析完清掉，避免影响同 resolver 上后续非同库调用
+	defer r.setFileSnapshots(nil, nil)
+
+	for libID, ids := range groups {
+		tree, treeErr := model.BuildCapabilityFiletree(r.eid, libID, r.ctx)
+		perms, permErr := model.BuildCapabilityLibraryPerms(r.eid, libID, r.ctx)
+		if treeErr == nil && permErr == nil {
+			r.setFileSnapshots(tree, perms)
+		} else {
+			r.setFileSnapshots(nil, nil)
+			logger.SysWarnf("字段快照构建失败，回退逐文件解析: eid=%d library_id=%d tree_err=%v perms_err=%v",
+				r.eid, libID, treeErr, permErr)
+		}
+		for _, id := range ids {
+			permission, err := r.resolveFilePermission(id)
+			if err != nil {
+				return nil, err
+			}
+			result[id] = permission
+			r.cacheResolvedPermission(model.RESOURCE_TYPE_FILE, id, permission)
+		}
+	}
+	return result, nil
+}
+
 func (r *permissionResolver) BatchGetPermissions(resourceType int, resourceIDs []int64) (map[int64]int, error) {
 	result := make(map[int64]int)
 	uniqueIDs := uniqueInt64IDs(resourceIDs)
@@ -163,6 +220,9 @@ func (r *permissionResolver) BatchGetPermissions(resourceType int, resourceIDs [
 	if !RedisEnabled {
 		if resourceType == model.RESOURCE_TYPE_WIKI_PAGE {
 			return r.resolveWikiPagePermissions(uniqueIDs)
+		}
+		if resourceType == model.RESOURCE_TYPE_FILE {
+			return r.batchResolveFilePermissions(uniqueIDs)
 		}
 		for _, resourceID := range uniqueIDs {
 			permission, err := r.ResolvePermission(resourceType, resourceID)
@@ -205,6 +265,16 @@ func (r *permissionResolver) BatchGetPermissions(resourceType int, resourceIDs [
 	cacheSetValues := make(map[string]int64, len(missingIDs))
 	if resourceType == model.RESOURCE_TYPE_WIKI_PAGE {
 		batchResult, err := r.resolveWikiPagePermissions(missingIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, resourceID := range missingIDs {
+			permission := batchResult[resourceID]
+			result[resourceID] = permission
+			cacheSetValues[GetPermissionCacheKey(r.eid, resourceType, resourceID, r.userID)] = int64(permission)
+		}
+	} else if resourceType == model.RESOURCE_TYPE_FILE {
+		batchResult, err := r.batchResolveFilePermissions(missingIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -559,6 +629,13 @@ func (r *permissionResolver) resolveFilePermission(fileID int64) (int, error) {
 		return model.PERMISSION_NONE, nil
 	}
 
+	if permission, decided, err := r.resolveFilePermissionFromSnapshots(fileID); err != nil {
+		return 0, err
+	} else if decided {
+		r.cacheResolvedPermission(model.RESOURCE_TYPE_FILE, fileID, permission)
+		return permission, nil
+	}
+
 	fileChain, err := r.loadFileChain(fileID)
 	if err != nil {
 		return 0, err
@@ -583,73 +660,16 @@ func (r *permissionResolver) resolveFilePermission(fileID int64) (int, error) {
 		return permission, nil
 	}
 
-	var bestPermission *int
-	var bestLevel *int
-	var bestPriority int
-
-	for index, f := range fileChain.chain {
-		var currentUserPermission *int
-		var currentGroupPermission *int
-		var currentLibraryUserPermission *int
-		var currentCompanyPermission *int
-
-		for _, perm := range allFilePermissions {
-			if perm.ResourceID != f.ID {
-				continue
-			}
-
-			if perm.SubjectType == model.SUBJECT_TYPE_USER && perm.SubjectID == r.userID && currentUserPermission == nil {
-				value := perm.Permission
-				currentUserPermission = &value
-			} else if len(r.groupIDs) > 0 && perm.SubjectType == model.SUBJECT_TYPE_GROUP &&
-				helper.Int64InArray(perm.SubjectID, r.groupIDs) {
-				if currentGroupPermission == nil || perm.Permission > *currentGroupPermission {
-					value := perm.Permission
-					currentGroupPermission = &value
-				}
-			} else if perm.SubjectType == model.SUBJECT_TYPE_LIBRARY_USER && currentLibraryUserPermission == nil {
-				value := perm.Permission
-				currentLibraryUserPermission = &value
-			} else if perm.SubjectType == model.SUBJECT_TYPE_COMPANY_ALL && currentCompanyPermission == nil {
-				value := perm.Permission
-				currentCompanyPermission = &value
-			}
-		}
-
-		if currentUserPermission != nil {
-			if bestPermission == nil || index < *bestLevel || (index == *bestLevel && 1 > bestPriority) {
-				bestPermission = currentUserPermission
-				level := index
-				bestLevel = &level
-				bestPriority = 1
-			}
-		} else if currentGroupPermission != nil {
-			if bestPermission == nil || index < *bestLevel || (index == *bestLevel && 2 > bestPriority) {
-				bestPermission = currentGroupPermission
-				level := index
-				bestLevel = &level
-				bestPriority = 2
-			}
-		} else if currentLibraryUserPermission != nil {
-			if bestPermission == nil || index < *bestLevel || (index == *bestLevel && 3 > bestPriority) {
-				bestPermission = currentLibraryUserPermission
-				level := index
-				bestLevel = &level
-				bestPriority = 3
-			}
-		} else if currentCompanyPermission != nil {
-			if bestPermission == nil || index < *bestLevel || (index == *bestLevel && 4 > bestPriority) {
-				bestPermission = currentCompanyPermission
-				level := index
-				bestLevel = &level
-				bestPriority = 4
-			}
-		}
+	rowsByID := make(map[int64][]model.CapabilityPermRow, len(allFilePermissions))
+	for _, permission := range allFilePermissions {
+		rowsByID[permission.ResourceID] = append(rowsByID[permission.ResourceID], model.CapabilityPermRow{
+			ResourceID: permission.ResourceID, SubjectType: permission.SubjectType,
+			SubjectID: permission.SubjectID, Permission: permission.Permission,
+		})
 	}
-
-	if bestPermission != nil {
-		r.cacheResolvedPermission(model.RESOURCE_TYPE_FILE, fileID, *bestPermission)
-		return *bestPermission, nil
+	if decision, ok := r.decideFilePermissionFromChain(fileIDs, rowsByID); ok {
+		r.cacheResolvedPermission(model.RESOURCE_TYPE_FILE, fileID, decision.Permission)
+		return decision.Permission, nil
 	}
 
 	permission, err := r.resolveLibraryPermission(fileChain.current.LibraryID)

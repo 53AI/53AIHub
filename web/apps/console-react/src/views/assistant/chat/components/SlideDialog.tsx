@@ -11,7 +11,7 @@ import { deepCopy } from "@/utils";
 import promptApi from "@/api/modules/prompt";
 import { Sortable } from "@km/shared-components-react";
 import { SvgIcon } from "@km/shared-components-react";
-import PromptInput from "@/components/Prompt/input";
+import { PromptInput } from "@km/shared-components-react";
 import { img_host } from "@/utils/config";
 
 export interface SlideDialogRef {
@@ -161,7 +161,7 @@ export const SlideDialog = forwardRef<SlideDialogRef, SlideDialogProps>(
     const handleSave = async () => {
       try {
         await form.validateFields();
-      } catch (err) {
+      } catch (_err) {
         const values = form.getFieldsValue();
         if (!values.content?.trim()) {
           message.warning(t("form.slide_empty_tip"));
@@ -372,6 +372,7 @@ export const SlideDialog = forwardRef<SlideDialogRef, SlideDialogProps>(
                     ref={promptInputRef}
                     placeholder="使用{划词内容} 代表划词选中的文字，例如:翻译以下内容{划词内容}"
                     wordWrap
+                    t={t}
                     className="h-[280px] border rounded"
                   />
                 </Form.Item>

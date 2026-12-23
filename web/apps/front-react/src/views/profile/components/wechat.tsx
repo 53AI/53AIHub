@@ -59,7 +59,7 @@ export function WechatView({
       try {
         const storedData = (contentWindow as Window).sessionStorage.getItem('oauth_login_data')
         oauthLoginData = storedData ? JSON.parse(storedData) : null
-      } catch (error) {
+      } catch (_error) {
         oauthLoginData = null
       }
       if (oauthLoginData) {

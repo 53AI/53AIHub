@@ -374,6 +374,10 @@ func prepareDocumentQA(c *gin.Context, request *ChatRequest, ctx context.Context
 		return nil, false, nil
 	}
 	eid := status.AgentModel.Eid
+	// 包含文件夹 ID 时不走未展开的文档直读路径，直接交由 HandleKnowledgeSearchRag 递归展开子文件并检索。
+	if hasDirectoryFileIDsFunc(ctx, eid, request.FileIDs) {
+		return nil, false, nil
+	}
 	documents := make([]rag.DocumentQAContent, 0, len(request.FileIDs))
 	files := make([]*model.File, 0, len(request.FileIDs))
 	seen := make(map[int64]struct{}, len(request.FileIDs))
@@ -396,7 +400,7 @@ func prepareDocumentQA(c *gin.Context, request *ChatRequest, ctx context.Context
 		if err != nil {
 			return nil, false, fmt.Errorf("获取文件失败: %w", err)
 		}
-		if file.IsDeleted || file.ParsingStatus == model.FileParsingStatusDisabled {
+		if file.Type == model.FILE_TYPE_DIR || file.IsDeleted || file.ParsingStatus == model.FileParsingStatusDisabled {
 			return nil, false, nil
 		}
 		chunks, err := model.GetDocumentChunksByFileIDWithContext(ctx, eid, fileID, 0, 0)

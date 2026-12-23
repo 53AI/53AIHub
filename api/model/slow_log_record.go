@@ -1,13 +1,11 @@
 package model
 
 import (
-	"context"
 	"sync"
 	"time"
 
 	"github.com/53AI/53AIHub/common/dbgormlogger"
 	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/common/utils/env"
 )
 
 // SlowLogResolveStatus 解决状态
@@ -20,6 +18,9 @@ const (
 )
 
 // SlowLogRecord 慢日志记录
+//
+// Deprecated: 慢日志已改由链路追踪（span）承载，不再写入本表。
+// 保留结构体仅供历史数据查询，不再新增写入。
 type SlowLogRecord struct {
 	ID            int64                `json:"id" gorm:"primaryKey;autoIncrement;comment:流水ID"`
 	Type          string               `json:"type" gorm:"size:10;not null;index:idx_slow_type_feature;comment:类型: api/sql"`
@@ -38,106 +39,19 @@ func (SlowLogRecord) TableName() string {
 	return "slow_log_records"
 }
 
-var (
-	slowLogChan    chan dbgormlogger.SlowLogEntry
-	slowLogOnce    sync.Once
-	slowLogEnabled bool
-)
+var slowLogOnce sync.Once
 
 // InitSlowLogRecorder 初始化慢日志异步记录器
+//
+// Deprecated: 慢日志不再写表（历史数据只读），此初始化为 no-op。
 func InitSlowLogRecorder() {
 	slowLogOnce.Do(func() {
-		slowLogEnabled = env.Bool("SLOW_LOG_ENABLED", false)
-		if !slowLogEnabled {
-			logger.SysLog("慢日志记录未启用 (SLOW_LOG_ENABLED=false)")
-			return
-		}
-		bufferSize := env.Int("SLOW_LOG_BUFFER_SIZE", 256)
-		workerCount := env.Int("SLOW_LOG_WORKER_COUNT", 2)
-		slowLogChan = make(chan dbgormlogger.SlowLogEntry, bufferSize)
-
-		// 注册持久化回调到 dbgormlogger
-		dbgormlogger.RegisterSlowLogHandler(func(entry dbgormlogger.SlowLogEntry) {
-			select {
-			case slowLogChan <- entry:
-			default:
-				logger.SysWarn("慢日志缓冲队列已满，丢弃条目: " + entry.Feature)
-			}
-		})
-
-		for i := 0; i < workerCount; i++ {
-			go slowLogWorker(i)
-		}
-		logger.SysLogf("慢日志记录已启用, buffer=%d workers=%d", bufferSize, workerCount)
+		logger.SysLog("慢日志写表已废弃（改由链路追踪承载），历史数据仍可查询")
 	})
 }
 
-// PushSlowLogEntry 供外部推送慢日志条目到异步队列（非阻塞）
-func PushSlowLogEntry(entry dbgormlogger.SlowLogEntry) {
-	if !slowLogEnabled || slowLogChan == nil {
-		return
-	}
-	select {
-	case slowLogChan <- entry:
-	default:
-		logger.SysWarn("慢日志缓冲队列已满，丢弃条目: " + entry.Feature)
-	}
-}
-
-func slowLogWorker(id int) {
-	for entry := range slowLogChan {
-		upsertSlowLogRecord(entry)
-	}
-}
-
-func upsertSlowLogRecord(entry dbgormlogger.SlowLogEntry) {
-	ctx := context.Background()
-	now := time.Now().UnixMilli()
-
-	var record SlowLogRecord
-	err := DB.Where("type = ? AND feature = ?", entry.Type, entry.Feature).First(&record).Error
-
-	if err != nil {
-		// 不存在，创建新记录
-		newRecord := SlowLogRecord{
-			Type:          entry.Type,
-			Feature:       entry.Feature,
-			SampleData:    entry.SampleData,
-			SlowestMs:     entry.CostMs,
-			FileLine:      entry.FileLine,
-			ResolveStatus: SlowLogUnresolved,
-			TriggerCount:  1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		}
-		if err := DB.Create(&newRecord).Error; err != nil {
-			logger.Errorf(ctx, "【慢日志】创建记录失败 feature=%s err=%v", entry.Feature, err)
-		}
-		return
-	}
-
-	// 已存在，更新触发次数和最新数据
-	updates := map[string]interface{}{
-		"trigger_count": record.TriggerCount + 1,
-		"updated_at":    now,
-	}
-
-	// 保留最慢的值
-	if entry.CostMs > record.SlowestMs {
-		updates["slowest_ms"] = entry.CostMs
-		updates["sample_data"] = entry.SampleData
-	}
-
-	// 如果已解决状态下又触发了，还原为未解决（重新采样）
-	if record.ResolveStatus == SlowLogResolved {
-		updates["resolve_status"] = SlowLogUnresolved
-		updates["resolved_at"] = nil
-	}
-
-	if err := DB.Model(&SlowLogRecord{}).Where("id = ?", record.ID).Updates(updates).Error; err != nil {
-		logger.Errorf(ctx, "【慢日志】更新记录失败 id=%d err=%v", record.ID, err)
-	}
-}
+// PushSlowLogEntry 保留兼容签名，慢日志已废弃，不再写表。
+func PushSlowLogEntry(_ dbgormlogger.SlowLogEntry) {}
 
 var allowedSlowLogSortFields = map[string]bool{
 	"id": true, "updated_at": true, "created_at": true, "slowest_ms": true, "trigger_count": true,

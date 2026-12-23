@@ -1,5 +1,6 @@
 import { useRef, useCallback } from 'react'
 import { PERMISSION_TYPE } from '@/components/KMPermission/constant'
+import { stripFileExt, withMarkdownSuffix } from '@/utils/fileExt'
 
 /** 文件名最大字符数限制 */
 const MAX_FILENAME_LENGTH = 150
@@ -33,10 +34,9 @@ export const canEdit = (permission: number) => permission >= PERMISSION_TYPE.edi
 /**
  * 获取显示名称（文件去掉扩展名）
  */
-export const getDisplayName = (name: string, isFile: boolean, fileExt?: string) => {
+export const getDisplayName = (name: string, isFile: boolean, fileExt?: string): string => {
   if (!isFile) return name
-  const realExt = fileExt === 'md' ? '' : '.' + fileExt
-  return name.replace(realExt || '.md', '')
+  return stripFileExt(name, fileExt)
 }
 
 /**
@@ -169,14 +169,16 @@ export function useInlineEditLite() {
     // 计算新文件名
     let newName: string
     if (options.isFile) {
-      const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-      newName = `${trimmedValue}${realExt}.md`
+      newName = withMarkdownSuffix(trimmedValue, options.file.file_ext)
     } else {
       newName = trimmedValue
     }
 
-    // 如果没变化，直接退出
-    if (newName === options.file.name) {
+    // 如果没变化，直接退出（文件按显示名比较，避免扩展名大小写差异触发重命名）
+    const unchanged = options.isFile
+      ? stripFileExt(options.file.name, options.file.file_ext) === trimmedValue
+      : newName === options.file.name
+    if (unchanged) {
       exitEditMode(target)
       return
     }
@@ -185,11 +187,9 @@ export function useInlineEditLite() {
     if (options.checkDuplicate?.(newName)) {
       // 生成唯一名称
       const baseName = options.isFile ? trimmedValue : newName
-      const pattern = new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\((\\d+)\\)$`)
       // 这里简化处理，直接加 (1)
       if (options.isFile) {
-        const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-        newName = `${baseName}(1)${realExt}.md`
+        newName = withMarkdownSuffix(`${baseName}(1)`, options.file.file_ext)
       } else {
         newName = `${newName}(1)`
       }

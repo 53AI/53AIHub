@@ -1,5 +1,4 @@
-import { Table, Drawer, Button, Spin, message } from "antd";
-import { EyeOutlined } from "@ant-design/icons";
+import { Table, Drawer, Spin, message } from "antd";
 import { useState, useEffect, useMemo } from "react";
 import { t } from "@/locales";
 import { DateRangeFilter } from "@/components/Filter/date-range";
@@ -8,7 +7,7 @@ import { conversationApi } from "@/api/modules/conversation";
 import { messageApi } from "@/api/modules/message";
 import { getSimpleDateFormatString, getDateTimestamp, copyToClip } from "@km/shared-utils";
 import { XBubbleList, XBubbleUser, XBubbleAssistant } from "@km/hub-ui-x-react";
-import { SvgIcon, Search } from "@km/shared-components-react";
+import { SvgIcon, Search, IconAction } from "@km/shared-components-react";
 
 interface DialogueRecord {
   id: string;
@@ -152,17 +151,15 @@ export function DialogueRecord({
         title: t("operation"),
         key: "operation",
         width: 140,
-        align: "center",
+        align: "right",
         render: (_, record) => (
-          <Button
-            type="link"
-            icon={<EyeOutlined />}
-            className="opacity-0 group-hover:opacity-100"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDetail(record);
-            }}
-          />
+          <IconAction
+            variant="row"
+            title={t("action.view")}
+            onClick={() => handleDetail(record)}
+          >
+            <SvgIcon name="view" />
+          </IconAction>
         ),
       },
     ],
@@ -265,7 +262,7 @@ export function DialogueRecord({
           ) {
             answerContent = t("agent_app.failed_tip") || "请求失败";
           }
-        } catch (err) {
+        } catch (_err) {
           if (isParsedAnswerCatchError(answerContent)) {
             answerContent = t("agent_app.failed_tip") || "请求失败";
           }
@@ -357,7 +354,6 @@ export function DialogueRecord({
           current: filterForm.page,
           pageSize: filterForm.pageSize,
           total: tableTotal,
-          showSizeChanger: true,
           onChange: handleTableChange,
         }}
         onRow={(record) => ({

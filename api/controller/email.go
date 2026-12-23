@@ -187,6 +187,12 @@ func UpdateUserEmail(c *gin.Context) {
 		return
 	}
 
+	// 只允许修改当前登录用户自己的邮箱，避免换绑他人登录标识后接管账号
+	if config.GetUserId(c) != id {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
+	}
+
 	var req UpdateUserEmailRequest
 	if err = c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))

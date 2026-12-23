@@ -77,11 +77,21 @@ func (c *WikiPageChunker) Chunk(in WikiPageChunkInput) ([]WikiPageChunk, error) 
 	for _, section := range sections {
 		chunks = append(chunks, c.chunkSection(in, section)...)
 	}
-	for i := range chunks {
-		chunks[i].ChunkIndex = i
-		chunks[i].ChunkID = wikiPageChunkID(in.PageID, in.VersionID, chunks[i].ChunkType, chunks[i].ParentSectionID, chunks[i].ContentHash)
+	// 同版本内按 chunk_id 去重：重复 atom（如重复的图片/wiki-link/代码块）会算出相同
+	// chunk_id，直接落库会违反唯一约束。保留首条并按最终顺序重排 ChunkIndex；
+	// chunk_id 派生公式保持不变，避免存量 vector_id 失效。
+	seen := make(map[string]bool, len(chunks))
+	unique := make([]WikiPageChunk, 0, len(chunks))
+	for _, chunk := range chunks {
+		chunk.ChunkID = wikiPageChunkID(in.PageID, in.VersionID, chunk.ChunkType, chunk.ParentSectionID, chunk.ContentHash)
+		if seen[chunk.ChunkID] {
+			continue
+		}
+		seen[chunk.ChunkID] = true
+		chunk.ChunkIndex = len(unique)
+		unique = append(unique, chunk)
 	}
-	return chunks, nil
+	return unique, nil
 }
 
 type wikiPageSection struct {
@@ -184,14 +194,51 @@ func (c *WikiPageChunker) chunkSection(in WikiPageChunkInput, section wikiPageSe
 			continue
 		}
 		flushOrdinary()
-		if atom.Type == WikiPageChunkTypeTable && c.tokenCount(atom.Content) > wikiPageChunkWindowTokens {
-			chunks = append(chunks, c.splitOversizedTable(in, section, atom)...)
+		if c.tokenCount(atom.Content) > wikiPageChunkWindowTokens {
+			if atom.Type == WikiPageChunkTypeTable {
+				chunks = append(chunks, c.splitOversizedTable(in, section, atom)...)
+			} else {
+				chunks = append(chunks, c.splitOversizedAtom(in, section, atom)...)
+			}
 			continue
 		}
-		over := c.tokenCount(atom.Content) > wikiPageChunkWindowTokens
-		chunks = append(chunks, c.newChunk(in, atom.Type, section.ParentSectionID, section.HeadingPath, atom.Content, atom.Start, atom.End, over))
+		chunks = append(chunks, c.newChunk(in, atom.Type, section.ParentSectionID, section.HeadingPath, atom.Content, atom.Start, atom.End))
 	}
 	flushOrdinary()
+	return chunks
+}
+
+// splitOversizedAtom 按 token 窗口切分超长的非表格 atom（代码块、图片说明、wiki-link）。
+// 保留原 chunkType，并在 HeadingPath 标注分片序号，避免半截内容丢失语义且不再产生 oversized 块。
+func (c *WikiPageChunker) splitOversizedAtom(in WikiPageChunkInput, section wikiPageSection, atom wikiPageAtomicBlock) []WikiPageChunk {
+	runes := []rune(strings.TrimSpace(atom.Content))
+	chunks := make([]WikiPageChunk, 0)
+	base := atom.Start
+	part := 0
+	for offset := 0; offset < len(runes); {
+		take := maxRunePrefixForTokens(c, string(runes[offset:]), wikiPageChunkWindowTokens)
+		if take <= 0 {
+			take = 1
+		}
+		piece := strings.TrimSpace(string(runes[offset : offset+take]))
+		part++
+		heading := section.HeadingPath
+		if heading != "" {
+			heading += " "
+		}
+		heading += fmt.Sprintf("（分片 %d）", part)
+		partStart := base + len(string(runes[:offset]))
+		chunks = append(chunks, c.newChunk(in, atom.Type, section.ParentSectionID, heading, piece, partStart, partStart+len(piece)))
+		if offset+take >= len(runes) {
+			break
+		}
+		overlap := minRuneSuffixForTokens(c, string(runes[offset:offset+take]), wikiPageChunkOverlapTokens)
+		next := take - overlap
+		if next <= 0 {
+			next = take
+		}
+		offset += next
+	}
 	return chunks
 }
 

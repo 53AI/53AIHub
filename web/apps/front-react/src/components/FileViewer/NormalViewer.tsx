@@ -262,7 +262,9 @@ export default function NormalViewer({ url, content, extension }: NormalViewerPr
     })
 
     // 处理待执行的事件
-    eventCallbackRef.current.forEach(event => viewerEvent(event))
+    eventCallbackRef.current.forEach((event) => {
+      viewerEvent(event)
+    })
     eventCallbackRef.current = []
 
     highlighterInstanceRef.current.init()
@@ -321,7 +323,7 @@ export default function NormalViewer({ url, content, extension }: NormalViewerPr
       const parsed = JSON.parse(fileContent)
       const formatted = JSON.stringify(parsed, null, 2)
       return highlightJson(formatted)
-    } catch (e) {
+    } catch (_e) {
       return highlightJson(fileContent)
     }
   }, [fileType, fileContent])
@@ -333,7 +335,7 @@ export default function NormalViewer({ url, content, extension }: NormalViewerPr
     try {
       const formatted = formatXML(fileContent)
       return highlightXml(formatted)
-    } catch (e) {
+    } catch (_e) {
       return highlightXml(fileContent)
     }
   }, [fileType, fileContent])
@@ -633,7 +635,9 @@ function sanitizeHtmlWithScope(
   tempDiv.innerHTML = html
 
   // 移除所有 script 标签
-  tempDiv.querySelectorAll('script').forEach((script) => script.remove())
+  tempDiv.querySelectorAll('script').forEach((script) => {
+    script.remove()
+  })
 
   // 提取并处理所有 style 标签
   const styles = tempDiv.querySelectorAll('style')
@@ -664,12 +668,16 @@ function sanitizeHtmlWithScope(
   }
 
   // 移除外部样式表链接（避免样式污染）
-  tempDiv.querySelectorAll('link[rel="stylesheet"]').forEach((link) => link.remove())
+  tempDiv.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+    link.remove()
+  })
 
   // 移除危险标签
   const dangerousTags = ['iframe', 'object', 'embed', 'form', 'input', 'button']
   dangerousTags.forEach((tag) => {
-    tempDiv.querySelectorAll(tag).forEach((el) => el.remove())
+    tempDiv.querySelectorAll(tag).forEach((el) => {
+      el.remove()
+    })
   })
 
   // 移除所有元素上的事件处理器属性

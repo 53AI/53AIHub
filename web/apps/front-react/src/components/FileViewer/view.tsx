@@ -6,6 +6,7 @@ import KKFileView from '@/components/KKFileView'
 import FileViewer from '@/components/FileViewer'
 import { FileItem } from '@/api/modules/files/types'
 import { useFileMode } from '@/hooks/useFileMode'
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl'
 
 interface ViewProps {
   currentFile: FileItem
@@ -22,6 +23,8 @@ function LoadingFallback() {
 
 export function FileViewerWrapper({ currentFile, content }: ViewProps) {
   const { officeType, wpsStatus, officeLoading, checkFileMode } = useFileMode()
+  // preview 接口需要鉴权，iframe/kkfileview 带不了请求头，统一换成带临时令牌的地址
+  const previewUrl = useFilePreviewUrl(currentFile?.id, currentFile?.file_url)
 
   useEffect(() => {
     if (currentFile?.file_ext && currentFile?.library_id) {
@@ -49,14 +52,14 @@ export function FileViewerWrapper({ currentFile, content }: ViewProps) {
   }
 
   if (officeType === 'kk') {
-    return <KKFileView url={currentFile.file_url} fileHash={currentFile.file_hash} />
+    return <KKFileView url={previewUrl || ''} fileHash={currentFile.file_hash} />
   }
 
   return (
     <FileViewer
       content={content}
       extension={currentFile.file_ext}
-      url={currentFile.file_url}
+      url={previewUrl}
     />
   )
 }

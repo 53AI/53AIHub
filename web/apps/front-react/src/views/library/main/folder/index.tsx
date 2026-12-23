@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo, useContext } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button, Empty, Spin } from "antd";
-import { SvgIcon, SafeImage } from "@km/shared-components-react";
+import { SvgIcon, SafeImage, SidePanel } from "@km/shared-components-react";
 import { MoreDropdown, type MenuItem } from "@/components/MoreDropdown";
 import { useLibraryStore } from "@/stores/modules/library";
+import { filesApi } from "@/api/modules/files";
+import { formatFile } from "@/api/modules/files/transform";
 import { getPublicPath } from "@/utils/config";
 import { LibraryHeader } from "../../components/header";
 import PermissionSetting from "../components/permission-setting";
@@ -20,15 +22,16 @@ import LibraryFav from "../../components/fav";
 import { t } from "@/locales";
 import type { FileItem } from "@/api/modules/files/types";
 import { CatalogRefContext } from "../index";
+import { PANEL_OVERLAY_BREAKPOINT } from "../panelBreakpoint";
 
 export function LibraryFolderView() {
   const { id, fid } = useParams<{ id: string; fid: string }>();
-  const navigate = useNavigate();
   const libraryStore = useLibraryStore();
   const catalogRefContext = useContext(CatalogRefContext);
 
   const [loading, setLoading] = useState(true);
   const [showPermission, setShowPermission] = useState(false);
+  const [fetchedChildren, setFetchedChildren] = useState<FileItem[]>([]);
 
   const {
     handleClick: handleInlineClick,
@@ -38,27 +41,58 @@ export function LibraryFolderView() {
   } = useInlineEdit();
 
   const currentFile = libraryStore.currentFile();
+  const libraryId = libraryStore.library_id;
+  const fileRefreshKey = libraryStore.fileRefreshKey;
 
-  // 获取当前文件夹及其子项
-  const folder = useMemo(() => {
-    return libraryStore.findNodeInPath(
-      currentFile?.path || "",
-      libraryStore.treeFiles(),
-    );
+  // 和"查看文件"页一样：详情与子项都走单独接口，绝不往 files 写数据。
+  // files 里已有该层子项（正常导航，loadDir 已按层加载）就直接用；深链接直达时 files
+  // 没有该层，走 /api/files/children 单独拉取，只存页面局部 state。
+  // 关键是不要 loadDir(currentFile.path)：那样只把子项塞进 files、却不塞父文件夹，
+  // buildFileTree 找不到父节点会把子项兜底挂到根目录（左树"乱插"），且有加载竞态。
+  const filesChildren = useMemo(() => {
+    const basePath = currentFile?.path || "";
+    return libraryStore.files.filter((item) => item.base_path === basePath);
   }, [currentFile?.path, libraryStore]);
-  const fileList = useMemo(() => {
-    if (!folder || !folder.children) {
-      return [];
+
+  useEffect(() => {
+    let cancelled = false;
+    const basePath = currentFile?.path || "";
+    // files 已有该层子项则直接用，不额外请求；空目录也会走接口，拿到空列表即可
+    if (filesChildren.length > 0 || !libraryId) {
+      setFetchedChildren([]);
+      return;
     }
-    return folder.children.filter((item) => item.isfile);
-  }, [folder]);
+    void filesApi
+      .children({
+        library_id: libraryId,
+        path: currentFile?.path || "/",
+        fields: "light",
+        limit: 200,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setFetchedChildren(
+          (res.entries || [])
+            .map(formatFile)
+            .filter((item) => item.base_path === basePath),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedChildren([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentFile?.path, libraryId, fileRefreshKey, filesChildren.length]);
+
+  const children = filesChildren.length > 0 ? filesChildren : fetchedChildren;
+  const fileList = useMemo(() => {
+    return children.filter((item) => item.isfile);
+  }, [children]);
 
   const folderList = useMemo(() => {
-    if (!folder || !folder.children) {
-      return [];
-    }
-    return folder.children.filter((item) => item.isfolder);
-  }, [folder]);
+    return children.filter((item) => item.isfolder);
+  }, [children]);
 
   // Inline editing handlers for header (h3)
   const handleClickHeader = (e: React.MouseEvent<HTMLElement>) => {
@@ -366,9 +400,7 @@ export function LibraryFolderView() {
                 </div>
               </div>
 
-              {loading ? null : folder &&
-                folder.children &&
-                folder.children.length > 0 ? (
+              {loading ? null : children.length > 0 ? (
                 <>
                   <div className="flex items-center gap-2 h-9 mt-9 text-sm text-[#4F5052]">
                     <div className="flex-1">{t("form.name")}</div>
@@ -380,7 +412,7 @@ export function LibraryFolderView() {
                     </div>
                   </div>
                   <div className="flex flex-col gap-0.5 mt-0.5">
-                    {folder.children.map((item) => (
+                    {children.map((item) => (
                       <div
                         key={item.id}
                         className="flex items-center gap-2 h-11 px-1.5 rounded-lg cursor-pointer group hover:bg-[#eeeff0]"
@@ -424,12 +456,18 @@ export function LibraryFolderView() {
             </div>
           </div>
 
-          {showPermission && (
+          <SidePanel
+            side="right"
+            width={320}
+            open={showPermission}
+            overlayBreakpoint={PANEL_OVERLAY_BREAKPOINT}
+            onClose={() => setShowPermission(false)}
+          >
             <PermissionSetting
-              className="w-[320px] flex-none border-l"
+              className="h-full w-full border-l"
               onClose={() => setShowPermission(false)}
             />
-          )}
+          </SidePanel>
         </div>
       </div>
     </PermissionFrame>

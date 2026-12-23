@@ -242,7 +242,6 @@ export default function UserSelectDialog({
           current: page,
           pageSize,
           total: tableTotal,
-          showSizeChanger: true,
           showTotal: (total) => t("table_footer_text", { total }),
           onChange: (newPage, newPageSize) => {
             setPage(newPage);

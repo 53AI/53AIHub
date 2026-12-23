@@ -2,10 +2,12 @@ package common
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/common/utils/helper"
 	"github.com/53AI/53AIHub/config"
 	"github.com/go-redis/redis/v8"
@@ -22,12 +24,25 @@ func (redisDebugHook) BeforeProcess(ctx context.Context, cmd redis.Cmder) (conte
 	return context.WithValue(ctx, redisStartKey{}, time.Now()), nil
 }
 
+func redisCmdKey(cmd redis.Cmder) string {
+	args := cmd.Args()
+	if len(args) < 2 {
+		return ""
+	}
+	if s, ok := args[1].(string); ok {
+		return s
+	}
+	return fmt.Sprint(args[1])
+}
+
 func (redisDebugHook) AfterProcess(ctx context.Context, cmd redis.Cmder) error {
+	start, _ := ctx.Value(redisStartKey{}).(time.Time)
+	cost := time.Since(start)
+	tracing.RecordRedis(ctx, start, cmd.Name(), redisCmdKey(cmd), cost, cmd.Err() == nil, cmd.Err())
 	if !config.DebugRedisEnabled {
 		return nil
 	}
-	start, _ := ctx.Value(redisStartKey{}).(time.Time)
-	logRedisCmd(ctx, cmd.Name(), cmd.Args(), cmd.Err(), time.Since(start))
+	logRedisCmd(ctx, cmd.Name(), cmd.Args(), cmd.Err(), cost)
 	return nil
 }
 
@@ -36,11 +51,16 @@ func (redisDebugHook) BeforeProcessPipeline(ctx context.Context, cmds []redis.Cm
 }
 
 func (redisDebugHook) AfterProcessPipeline(ctx context.Context, cmds []redis.Cmder) error {
-	if !config.DebugRedisEnabled || len(cmds) == 0 {
+	if len(cmds) == 0 {
 		return nil
 	}
 	start, _ := ctx.Value(redisStartKey{}).(time.Time)
-	logRedisCmd(ctx, cmds[0].Name()+" pipeline", nil, nil, time.Since(start))
+	cost := time.Since(start)
+	tracing.RecordRedis(ctx, start, cmds[0].Name()+" pipeline", redisCmdKey(cmds[0]), cost, cmds[0].Err() == nil, cmds[0].Err())
+	if !config.DebugRedisEnabled {
+		return nil
+	}
+	logRedisCmd(ctx, cmds[0].Name()+" pipeline", nil, nil, cost)
 	return nil
 }
 

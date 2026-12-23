@@ -10,16 +10,15 @@ import { useSpaceStore } from "@/stores/modules/space";
 import wikiApi from "@/api/modules/wiki";
 import type { WikiDocumentQueueItem, WikiDocumentStatus } from "@/api/modules/wiki";
 import DocumentPagesDrawer from "./DocumentPagesDrawer";
+import { invalidateQueueCount, useQueueCount } from "../useQueueCount";
 
 type QueueFilter = "all" | WikiDocumentStatus;
 const PAGE_SIZE = 10;
-const EMPTY_COUNTS = { failed: 0, pending: 0, processing: 0, success: 0, waiting: 0 };
 
-function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
+function QueueContent({ spaceId, canViewStats }: { spaceId: string; canViewStats: boolean }): React.ReactElement {
   const { isMobile } = useResponsive();
   const [items, setItems] = useState<WikiDocumentQueueItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [counts, setCounts] = useState(EMPTY_COUNTS);
+  const [listTotal, setListTotal] = useState(0);
   const [filter, setFilter] = useState<QueueFilter>("all");
   const [keyword, setKeyword] = useState("");
   const [page, setPage] = useState(1);
@@ -40,10 +39,10 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
     };
   }, []);
   const load = useCallback(
-    async (quiet = false): Promise<void> => {
+    async (): Promise<void> => {
       if (!spaceId) return;
       const current = ++requestId.current;
-      if (!quiet) setIsLoading(true);
+      setIsLoading(true);
       try {
         const result = await wikiApi.queueDocuments({
           space_id: spaceId,
@@ -54,8 +53,7 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
         });
         if (!isActive.current || current !== requestId.current) return;
         setItems(result.items);
-        setTotal(result.total);
-        setCounts(result.status_counts);
+        setListTotal(result.total ?? result.items.length);
         setError("");
         const eligible = new Set(result.items.filter((item) => item.retry_eligible).map((item) => item.file_id));
         setSelectedKeys((keys) => keys.filter((key) => eligible.has(String(key))));
@@ -68,16 +66,21 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
     },
     [spaceId, filter, keyword, page],
   );
+  const { counts, total: allTotal } = useQueueCount(spaceId, keyword, canViewStats);
+  // 统计与列表现在同源（都读 files.wiki_queue_status），分页总数直接用统计，只有无统计权限时退回本页条数。
+  const total = canViewStats ? (filter === "all" ? allTotal : counts[filter]) : listTotal;
+  // 状态是实时变化的，当前页可能已被清空：回退到最后一个有数据的页码，避免停在空页。
+  useEffect(() => {
+    if (isLoading || page <= 1 || items.length > 0 || total <= 0) return;
+    const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    if (lastPage < page) setPage(lastPage);
+  }, [isLoading, page, items.length, total]);
   const latestLoad = useRef(load);
   latestLoad.current = load;
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => {
-      void load(true);
-    }, 10000);
     return () => {
       ++requestId.current;
-      window.clearInterval(timer);
     };
   }, [load]);
   const retryTasks = async (taskIds: string[]): Promise<void> => {
@@ -111,7 +114,8 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
         setIsRetrying(false);
         setSelectedKeys([]);
         setRefreshKey((key) => key + 1);
-        await latestLoad.current(true);
+        invalidateQueueCount(spaceId, keyword);
+        await latestLoad.current();
       }
     }
   };
@@ -183,39 +187,49 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
         <h1 className="m-0 text-2xl font-medium text-main">{t("wiki.queue.title")}</h1>
       </div>
 
-      <h2 className="mt-4 mb-6 text-base font-medium text-[#1D1E1F]">{t("wiki.queue.stats_title")}</h2>
-      <div className="mb-8 grid grid-cols-2 gap-6 max-md:mb-5 max-md:gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <QueueSummary
-          label={t("wiki.queue.summary_all")}
-          value={allCount}
-          icon="file-collection"
-          tone="all"
-        />
-        <QueueSummary
-          label={t("wiki.queue.summary_success")}
-          value={counts.success}
-          icon="doc-success"
-          tone="success"
-        />
-        <QueueSummary
-          label={t("wiki.queue.summary_failed")}
-          value={counts.failed}
-          icon="file-failed"
-          tone="danger"
-        />
-        <QueueSummary
-          label={t("wiki.queue.summary_pending")}
-          value={counts.pending + counts.waiting}
-          icon="list-numbers"
-          tone="pending"
-        />
-        <QueueSummary
-          label={t("wiki.queue.summary_processing")}
-          value={counts.processing}
-          icon="time"
-          tone="processing"
-        />
-      </div>
+      {canViewStats && (
+        <>
+          <h2 className="mt-4 mb-6 text-base font-medium text-[#1D1E1F]">{t("wiki.queue.stats_title")}</h2>
+          <div className="mb-8 grid grid-cols-2 gap-6 max-md:mb-5 max-md:gap-3 md:grid-cols-3 xl:grid-cols-6">
+            <QueueSummary
+              label={t("wiki.queue.summary_all")}
+              value={allCount}
+              icon="file-collection"
+              tone="all"
+            />
+            <QueueSummary
+              label={t("wiki.queue.summary_success")}
+              value={counts.success}
+              icon="doc-success"
+              tone="success"
+            />
+            <QueueSummary
+              label={t("wiki.queue.summary_pending")}
+              value={counts.pending}
+              icon="list-numbers"
+              tone="pending"
+            />
+            <QueueSummary
+              label={t("wiki.queue.summary_processing")}
+              value={counts.processing}
+              icon="time"
+              tone="processing"
+            />
+            <QueueSummary
+              label={t("wiki.queue.summary_failed")}
+              value={counts.failed}
+              icon="file-failed"
+              tone="danger"
+            />
+            <QueueSummary
+              label={t("wiki.queue.summary_waiting")}
+              value={counts.waiting}
+              icon="pause"
+              tone="waiting"
+            />
+          </div>
+        </>
+      )}
 
       <h3 className="mb-6 text-base font-medium text-[#1D1E1F]">{t("wiki.queue.list_title")}</h3>
 
@@ -229,7 +243,7 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
               label: (
                 <span className="flex items-center gap-1.5">
                   {tab.label}
-                  <span className="text-xs text-secondary">{tab.count}</span>
+                  {canViewStats && <span className="text-xs text-secondary">{tab.count}</span>}
                 </span>
               ),
             }))}
@@ -256,7 +270,7 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
           <span className="text-sm text-secondary">
             {selectedDocuments.length > 0
               ? t("wiki.queue.selected_count", { count: selectedDocuments.length })
-              : t("wiki.queue.result_count", { count: total })}
+              : canViewStats ? t("wiki.queue.result_count", { count: total }) : ""}
           </span>
           {selectedDocuments.length > 0 && (
             <Button
@@ -368,7 +382,7 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
                 pageSize: PAGE_SIZE,
                 total,
                 showSizeChanger: false,
-                showTotal: (count) => t("wiki.queue.result_count", { count }),
+                showTotal: canViewStats ? (count) => t("wiki.queue.result_count", { count }) : undefined,
                 onChange: (nextPage) => {
                   setPage(nextPage);
                   setSelectedKeys([]);
@@ -387,13 +401,14 @@ function QueueContent({ spaceId }: { spaceId: string }): React.ReactElement {
 const QueueSummary: React.FC<{
   label: string;
   value: number;
-  icon?: "file-collection" | "file-failed" | "list-numbers" | "time" | "doc-success";
-  tone: "all" | "danger" | "pending" | "processing" | "success";
+  icon?: "file-collection" | "file-failed" | "list-numbers" | "time" | "doc-success" | "pause";
+  tone: "all" | "danger" | "pending" | "processing" | "success" | "waiting";
 }> = ({ label, value, icon = "file-failed", tone }) => {
   const iconClasses = {
     all: "flex size-12 flex-none items-center justify-center rounded-xl bg-[#f6f2ff] text-xl text-[#7948EA] max-md:size-10",
     danger: "flex size-12 flex-none items-center justify-center rounded-xl bg-[#fff1f2] text-xl text-[#f43f5e] max-md:size-10",
     pending: "flex size-12 flex-none items-center justify-center rounded-xl bg-[#eff6ff] text-xl text-[#3b82f6] max-md:size-10",
+    waiting: "flex size-12 flex-none items-center justify-center rounded-xl bg-[#f5f3ff] text-xl text-[#8b5cf6] max-md:size-10",
     processing: "flex size-12 flex-none items-center justify-center rounded-xl bg-[#fff7ed] text-xl text-[#f97316] max-md:size-10",
     success: "flex size-12 flex-none items-center justify-center rounded-xl bg-green-50 text-xl text-[var(--success-color)] max-md:size-10",
   }[tone];
@@ -440,7 +455,7 @@ const QueueStatus: React.FC<{ status: WikiDocumentStatus }> = ({ status }) => {
   return <span className={props.className}>{props.label}</span>;
 };
 
-export default function QueueView(): React.ReactElement {
+export default function QueueView({ canViewStats }: { canViewStats: boolean }): React.ReactElement {
   const spaceId = useSpaceStore((state) => state.spaceId);
-  return <QueueContent key={spaceId} spaceId={spaceId} />;
+  return <QueueContent key={spaceId} spaceId={spaceId} canViewStats={canViewStats} />;
 }

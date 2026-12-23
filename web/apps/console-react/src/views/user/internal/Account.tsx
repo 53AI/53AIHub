@@ -325,10 +325,11 @@ export const UserAccount = forwardRef<AccountRef, AccountProps>(
 				{
 					title: t("operation"),
 					key: "operation",
+					align: "right" as const,
 					width: 100,
 					fixed: "end",
 					render: (_: any, record: AccountUser) => (
-						<div className="flex items-center">
+						<div className="flex items-center justify-end">
 							<IconAction
 								variant="row"
 								title={t("action.edit")}
@@ -337,21 +338,19 @@ export const UserAccount = forwardRef<AccountRef, AccountProps>(
 								<SvgIcon name="edit" />
 							</IconAction>
 							{isWorkEnv ? (
-								<Button
-									type="link"
+								<IconAction
+									variant="row"
 									danger
-									className="opacity-0 group-hover:opacity-100"
-									icon={<SvgIcon name="delete" />}
 									disabled={record.user_id === userStore.info?.user_id}
-									onClick={(e) => {
-										e.stopPropagation();
-										handleDelete(record);
-									}}
+									title={
+										record.user_id === userStore.info?.user_id
+											? "--"
+											: t("action_delete")
+									}
+									onClick={() => handleDelete(record)}
 								>
-									{record.user_id === userStore.info?.user_id
-										? "--"
-										: t("action_delete")}
-								</Button>
+									<SvgIcon name="delete" />
+								</IconAction>
 							) : (
 								<Dropdown
 									menu={{
@@ -467,7 +466,6 @@ export const UserAccount = forwardRef<AccountRef, AccountProps>(
 							current: state.page,
 							pageSize: state.pageSize,
 							total: tableTotal,
-							showSizeChanger: true,
 							showTotal: (total) => t("table_footer_text", { total }),
 							onChange: (page, pageSize) => {
 								updateState({ page, pageSize });

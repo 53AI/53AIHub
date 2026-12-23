@@ -52,7 +52,7 @@ export const record_flutter_url = formatUrl(getConfigValue('record_flutter_url',
 export const official_id = getConfigValue('official_id', 'VITE_GLOB_OFFICIALID', '53ai')
 export const suite_id = getConfigValue('suite_id', 'VITE_GLOB_SUITEID', '53ai')
 export const auth_key = getConfigValue('auth_key', 'VITE_GLOB_AUTH_KEY', '53ai')
-export const isOpLocalEnv = true
+export const isOpLocalEnv = getConfigValue('isOpLocalEnv', 'VITE_PLATFORM', 'km') === 'op-local'
 export const isPrivatePrem: boolean =
   getConfigValue('isPrivatePrem', 'VITE_PRIVATE_PREM', 'false') === 'true'
 

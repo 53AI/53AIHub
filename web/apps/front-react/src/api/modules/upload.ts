@@ -1,4 +1,5 @@
 import request from '../index'
+import { handleError } from '../errorHandler'
 
 export type UploadTarget = 'attachment' | 'my_uploads'
 
@@ -32,7 +33,7 @@ export const uploadApi = {
     if (upload_target) {
       formData.append('upload_target', upload_target)
     }
-    return request.post('/api/upload', formData)
+    return request.post('/api/upload', formData).catch(handleError)
   },
 
   /**

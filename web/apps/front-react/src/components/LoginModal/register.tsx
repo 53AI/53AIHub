@@ -119,7 +119,7 @@ export function Register({ openSMTP = false, onSuccess, onClose }: RegisterProps
 
         message.success(t('action.register') + t('status.success'))
         onSuccess?.()
-      } catch (err) {
+      } catch (_err) {
       }
     } catch (formError: any) {
       // 表单验证错误，antd 会自动显示

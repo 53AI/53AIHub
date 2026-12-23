@@ -141,11 +141,12 @@ type WikiPageEditService interface {
 }
 
 type wikiPageEditService struct {
-	db *gorm.DB
+	db                    *gorm.DB
+	pageUpdateBatchAcquire wikiPageUpdateBatchAcquire
 }
 
 func NewWikiPageEditService(db *gorm.DB) WikiPageEditService {
-	return &wikiPageEditService{db: db}
+	return &wikiPageEditService{db: db, pageUpdateBatchAcquire: acquireWikiPageUpdateBatchLease}
 }
 
 func (s *wikiPageEditService) CreatePage(ctx context.Context, req WikiCreatePageRequest) (*WikiPageWriteResult, error) {
@@ -198,7 +199,7 @@ func (s *wikiPageEditService) CreatePage(ctx context.Context, req WikiCreatePage
 	}
 
 	var result *WikiPageWriteResult
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = runWikiPageWriteTx(ctx, s.db, s.pageUpdateBatchAcquire, req.Eid, req.LibraryID, page.Slug, func(tx *gorm.DB) error {
 		if err := ensureWikiPageSlugAvailable(tx, req.Eid, req.LibraryID, page.Slug, 0); err != nil {
 			return err
 		}
@@ -266,7 +267,7 @@ func (s *wikiPageEditService) UpdatePage(ctx context.Context, req WikiUpdatePage
 	}
 
 	var result *WikiPageWriteResult
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = runWikiPageWriteTx(ctx, s.db, s.pageUpdateBatchAcquire, req.Eid, req.LibraryID, req.Slug, func(tx *gorm.DB) error {
 		page, err := loadWikiPageForEdit(tx, req.Eid, req.LibraryID, req.Slug)
 		if err != nil {
 			return err
@@ -362,7 +363,7 @@ func (s *wikiPageEditService) RenamePage(ctx context.Context, req WikiRenamePage
 	}
 
 	var result *WikiPageWriteResult
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := runWikiPageWriteTx(ctx, s.db, s.pageUpdateBatchAcquire, req.Eid, req.LibraryID, req.Slug, func(tx *gorm.DB) error {
 		page, err := loadWikiPageForEdit(tx, req.Eid, req.LibraryID, req.Slug)
 		if err != nil {
 			return err
@@ -430,7 +431,7 @@ func (s *wikiPageEditService) MovePage(ctx context.Context, req WikiMovePageRequ
 	}
 
 	var result *WikiPageWriteResult
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := runWikiPageWriteTx(ctx, s.db, s.pageUpdateBatchAcquire, req.Eid, req.LibraryID, req.Slug, func(tx *gorm.DB) error {
 		page, err := loadWikiPageForEdit(tx, req.Eid, req.LibraryID, req.Slug)
 		if err != nil {
 			return err
@@ -488,7 +489,7 @@ func (s *wikiPageEditService) archiveOrDeletePage(ctx context.Context, eid, libr
 	}
 
 	var result *WikiPageWriteResult
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := runWikiPageWriteTx(ctx, s.db, s.pageUpdateBatchAcquire, eid, libraryID, slug, func(tx *gorm.DB) error {
 		page, err := loadWikiPageForEdit(tx, eid, libraryID, slug)
 		if err != nil {
 			return err
@@ -879,6 +880,7 @@ func (s *wikiPageEditService) PublishVersion(ctx context.Context, req WikiPublis
 	if _, enqueueErr := createWikiPageVectorizationJob(ctx, s.db, common.RDB, req.Eid, page.ID, version.ID, false, "manual_publish"); enqueueErr != nil {
 		logger.Errorf(ctx, "【Wiki生成】 手动发布后创建任务失败: eid=%d page_id=%d version_id=%d err=%v", req.Eid, page.ID, version.ID, enqueueErr)
 	}
+	_ = model.RefreshWikiQueueStateForPage(ctx, s.db, req.Eid, page.ID)
 	syncWikiESPage(ctx, s.db, req.Eid, page.ID)
 	return &dto, nil
 }

@@ -56,7 +56,6 @@ const MapAssistant = forwardRef<MapRef, MapProps>(
       handleCloseFeedback,
       handleSubmitFeedback,
       loadMessageFeedback,
-      resetFeedbackSuccessState,
     } = useChatFeedback();
 
     const countRef = useRef(count);

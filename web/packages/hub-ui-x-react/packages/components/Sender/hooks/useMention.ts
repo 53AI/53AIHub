@@ -20,9 +20,9 @@
  * 长期方案:抽 `useChipTrigger` 高阶 hook 统一这两处。详见 OpenSpec 记录。
  */
 
-import { useRef, useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import type { MentionDocItem, MentionLinkItem } from '../types';
-import { getCursor, hasClassName, findParent, moveCursorToEnd, createSpace, insertToTextNode, getPureText, dissolveChip } from './useEditor';
+import { getCursor, hasClassName, findParent, moveCursorToEnd, createSpace, dissolveChip } from './useEditor';
 
 export interface UseMentionOptions {
   editorRef: React.RefObject<HTMLDivElement>;
@@ -79,7 +79,6 @@ export const useMention = (options: UseMentionOptions) => {
     editorRef,
     enabled = false,
     triggerCode = '@',
-    maxCount = 20,
     placeholder = '指定文档',
     createLinkInEditor = false,
     list: externalList = [],
@@ -90,8 +89,6 @@ export const useMention = (options: UseMentionOptions) => {
     onSearch,
     onSelect,
     onRemove,
-    onOpenLibrary,
-    onSelectFiles,
     onInput,
     onClickOutside,
     onBeforeActivate,
@@ -235,7 +232,10 @@ export const useMention = (options: UseMentionOptions) => {
       (onInsertInput as any)(input, cursor);
     } else {
       // Fallback:直接 DOM 操作,placeholder 不会自动更新,可能换行
-      if (typeof console !== 'undefined' && process.env.NODE_ENV !== 'production') {
+      // 不判断开发/生产环境：本包源码会被其他包的 tsconfig 连带编译，
+      // 那些上下文既无 @types/node（process）也无 vite/client（import.meta.env），
+      // 任何环境读取都会产生类型错误；而该告警本身值得在任何环境出现。
+      if (typeof console !== 'undefined') {
         // eslint-disable-next-line no-console
         console.warn('[Sender] useMention.activateMentionInput: onInsertInput 未提供,placeholder 与 chip 布局可能异常');
       }
@@ -505,7 +505,7 @@ export const useMention = (options: UseMentionOptions) => {
    * 处理输入（检查 @ 触发）
    * // SYNC: useSkill.handleInputCheck
    */
-  const handleInputCheck = useCallback((event?: React.KeyboardEvent) => {
+  const handleInputCheck = useCallback(() => {
     if (!enabled) return;
 
     const cursor = getCursor();

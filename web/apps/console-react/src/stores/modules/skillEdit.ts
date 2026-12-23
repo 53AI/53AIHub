@@ -256,7 +256,7 @@ export const useSkillEditStore = create<SkillEditState>((set, get) => ({
   },
 
   saveCurrentToPending() {
-    const { currentFile, currentFileContent, currentFileOriginalContent, pendingChanges, hasAnyChanges } = get()
+    const { currentFile, currentFileContent, currentFileOriginalContent, pendingChanges } = get()
     if (!currentFile) return
 
     // 如果当前内容与原始内容相同，则从暂存区移除

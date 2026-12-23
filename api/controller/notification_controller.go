@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service"
@@ -515,6 +516,7 @@ func (nc *NotificationController) MarkAllRead(c *gin.Context) {
 	affected, err := nc.Svc.MarkAllRead(c, eid, userID)
 	if err != nil {
 		logger.Errorf(c, "notifications.MarkAllRead error: %v", err)
+		tracing.RecordError(c.Request.Context(), err)
 		respErr(c, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -551,6 +553,7 @@ func (nc *NotificationController) MarkOneRead(c *gin.Context) {
 	affected, err := nc.Svc.MarkOneRead(c, eid, userID, id)
 	if err != nil {
 		logger.Errorf(c, "notifications.MarkOneRead error: %v", err)
+		tracing.RecordError(c.Request.Context(), err)
 		respErr(c, http.StatusInternalServerError, "internal error")
 		return
 	}

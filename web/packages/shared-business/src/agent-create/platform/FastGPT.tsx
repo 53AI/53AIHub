@@ -20,7 +20,6 @@ export const FastGPT = forwardRef<FastGPTRef, FastGPTProps>(
   ({ showChannelConfig, className }, ref) => {
     // 使用 usePlatformChannel hook 获取基础功能
     const {
-      channelConfig,
       channelForm,
       agentForm,
       onChannelSave,

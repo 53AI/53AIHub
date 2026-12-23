@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo, forwardRef, useImperativeHandle } from 'react'
-import { Button, Tree, message, Modal, Tooltip } from 'antd'
+import { Button, Tree, message, Modal, Tooltip, Typography } from 'antd'
 import {
   CloseOutlined,
   DownOutlined,
@@ -119,7 +119,6 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
   onComplete,
   onView
 }, ref) => {
-  const navigate = useNavigate()
   const libraryStore = useLibraryStore()
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -465,30 +464,6 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
   )
 
   // ==================== 上传进度管理 ====================
-  /**
-   * 批量更新进度 - 触发 React 重新渲染
-   */
-  /**
-   * 批量更新进度 - 触发 React 重新渲染
-   */
-  const batchUpdateProgress = useCallback(() => {
-    const currentQueue = libraryStore.uploadQueue
-    let hasChanges = false
-
-    currentQueue.forEach(item => {
-      if (item.pendingProgress !== undefined) {
-        item.progress = item.pendingProgress
-        item.pendingProgress = undefined
-        hasChanges = true
-      }
-    })
-
-    // 触发 React 重新渲染
-    if (hasChanges) {
-      libraryStore.setUploadQueue([...currentQueue])
-    }
-  }, [libraryStore])
-
   /**
    * 加载文件上传进度（优化版本）
    * 关键：需要触发 React 状态更新才能重新渲染
@@ -904,26 +879,6 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
   )
 
   /**
-   * 暂停上传
-   */
-  const pauseUpload = useCallback(
-    (id: string) => {
-      const queueItem = uploadQueue.find(item => item.id === id)
-      if (queueItem && queueItem.status === UPLOAD_STATUS.UPLOADING) {
-        queueItem.status = UPLOAD_STATUS.PAUSED
-        queueItem.abortController?.abort()
-
-        // 同步更新 ref 和 state
-        activeUploadsRef.current--
-        setActiveUploads(prev => prev - 1)
-        // 触发状态更新
-        libraryStore.setUploadQueue([...uploadQueue])
-      }
-    },
-    [uploadQueue, libraryStore]
-  )
-
-  /**
    * 取消上传请求（节流处理）
    */
   const cancelRequest = useMemo(
@@ -993,30 +948,6 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
   )
 
   // ==================== 批量操作 ====================
-  /** 暂停所有正在上传的文件 */
-  const pauseAll = useCallback(() => {
-    uploadQueue.forEach(uploadItem => {
-      if (uploadItem.status === UPLOAD_STATUS.UPLOADING) {
-        pauseUpload(uploadItem.id)
-      }
-    })
-  }, [uploadQueue, pauseUpload])
-
-  /** 继续所有暂停的文件上传 */
-  const resumeAll = useCallback(() => {
-    let updated = false
-    uploadQueue.forEach(uploadItem => {
-      if (uploadItem.status === UPLOAD_STATUS.PAUSED) {
-        uploadItem.status = UPLOAD_STATUS.WAITING
-        updated = true
-      }
-    })
-    if (updated) {
-      setUploadStarted(true)
-      libraryStore.setUploadQueue([...uploadQueue])
-    }
-  }, [uploadQueue, libraryStore])
-
   /**
    * 取消所有未完成的文件上传
    */
@@ -1190,7 +1121,9 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
       }
 
       if (validFiles.length > 0) {
-        addToQueue(validFiles)
+        // addToQueue 内部 createBatchTask 在容量超限时会被 handleError 提示并 reject，
+        // 这里显式吞掉 rejection，避免未处理的 Promise 异常（用户已看到明确提示）。
+        addToQueue(validFiles).catch(() => {})
       }
     },
     [validationOptions, hasQueueCapacity, addToQueue]
@@ -1267,7 +1200,9 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
 
   useEffect(() => {
     return () => {
-      progressTimersRef.current.forEach(timer => clearTimeout(timer))
+      progressTimersRef.current.forEach(timer => {
+        clearTimeout(timer)
+      })
       progressTimersRef.current.clear()
 
       uploadQueue.forEach(item => {
@@ -1301,9 +1236,12 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
             <SafeImage className="size-6" src={node.icon} alt="" />
           </div>
           <div className="flex-1 overflow-hidden">
-            <div className="text-sm font-medium text-[#1D1E1F] truncate" title={node.name}>
+            <Typography.Text
+              ellipsis={{ tooltip: node.name }}
+              className="!block text-sm font-medium text-[#1D1E1F]"
+            >
               {node.name}
-            </div>
+            </Typography.Text>
             <div className="text-xs text-[#4F5052]"></div>
           </div>
           <div className="flex items-center gap-1">
@@ -1330,9 +1268,12 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
           <SafeImage className="size-6" src={node.icon} alt="" />
         </div>
         <div className="flex-1 overflow-hidden">
-          <div className="text-sm font-medium text-[#1D1E1F] truncate" title={node.file?.name}>
+          <Typography.Text
+            ellipsis={{ tooltip: node.file?.name }}
+            className="!block text-sm font-medium text-[#1D1E1F]"
+          >
             {node.file?.name}
-          </div>
+          </Typography.Text>
           <div className="text-xs text-[#4F5052]">
             {node.file &&
               (isOversizeFile(node.file)
@@ -1535,9 +1476,7 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
           {duplicateFiles.map(item => (
             <div key={item.existing_id} className="flex items-center gap-2">
               <SafeImage className="size-5" src={item.icon} alt="" />
-              <Tooltip title={item.relative_path}>
-                <div className="flex-1 text-sm text-[#1D1E1F] truncate">{item.relative_path}</div>
-              </Tooltip>
+              <Typography.Text ellipsis={{ tooltip: item.relative_path }} className="!block flex-1 text-sm text-[#1D1E1F]">{item.relative_path}</Typography.Text>
             </div>
           ))}
         </div>
@@ -1561,9 +1500,7 @@ export const FileUpload = forwardRef<FileUploadRef, FileUploadProps>(({
             return (
               <div key={`${displayName}-${index}`} className="flex items-center gap-2">
                 <SafeImage className="size-5" src={item.icon} alt="" />
-                <Tooltip title={displayName}>
-                  <div className="flex-1 text-sm text-[#1D1E1F] truncate">{displayName}</div>
-                </Tooltip>
+                <Typography.Text ellipsis={{ tooltip: displayName }} className="!block flex-1 text-sm text-[#1D1E1F]">{displayName}</Typography.Text>
                 <div className="text-sm text-[#999999]">
                   {formatFileSize(item.file.size)} / 上限
                   {formatFileSize(resolveMaxSizeBytes(item.file.name, validationOptions))}

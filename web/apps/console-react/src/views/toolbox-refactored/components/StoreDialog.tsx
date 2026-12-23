@@ -60,7 +60,7 @@ const StoreDialog = forwardRef<StoreDialogRef, StoreDialogProps>(
           links: [],
         });
         setCategoryList(list);
-      } catch (error) {
+      } catch (_error) {
         // 静默处理错误，不影响用户体验
         // 商店列表加载失败时显示空状态
         setCategoryList([]);

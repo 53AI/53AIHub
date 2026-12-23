@@ -210,9 +210,11 @@ func loadRecordingCurrentViewRows(ctx context.Context, eid, ownerID int64, entit
 	}
 	facts := make([]model.RecordingMemoryFact, 0)
 	for _, fact := range allFacts {
-		if fact.EntityID == entity.ID {
-			facts = append(facts, fact)
+		if fact.EntityID != entity.ID || fact.FactKind == recordingEntityMemoryFactBelongsTo ||
+			(fact.FactKind == recordingEntityMemoryFactCorrection && fact.SourceType == recordingEntityMemorySourceManual && fact.FileID == 0 && fact.RelatedEntityID > 0 && fact.Content == "") {
+			continue
 		}
+		facts = append(facts, fact)
 	}
 	var claims []model.RecordingMemoryClaim
 	if err := model.DB.WithContext(ctx).Where("eid = ? AND owner_id = ?", eid, ownerID).

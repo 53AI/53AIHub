@@ -1,7 +1,7 @@
 package controller
 
 import (
-	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -63,7 +63,7 @@ func GetChatDebugTraceDetail(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("request_id 参数不能为空"))
 		return
 	}
-	trace, err := chatdebug.GetTraceDetail(context.Background(), eid, requestID)
+	trace, err := chatdebug.GetTraceDetail(c.Request.Context(), eid, requestID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
 		return
@@ -73,6 +73,71 @@ func GetChatDebugTraceDetail(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, model.Success.ToResponse(trace))
+}
+
+type ChatDebugTraceShareResponse struct {
+	URL       string `json:"url"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+// CreateChatDebugTraceShare godoc
+// @Summary 创建 Chat 调试链路临时分享链接
+// @Description 为单条 Trace 创建 1 小时有效的只读 JSON 分享链接
+// @Tags SystemLog
+// @Produce json
+// @Param request_id path string true "请求ID"
+// @Param eid query int true "企业ID"
+// @Param X-Access-Token header string true "日志查看 Token"
+// @Success 200 {object} model.CommonResponse{data=ChatDebugTraceShareResponse}
+// @Router /api/system_logs/chat_debug/traces/{request_id}/share [post]
+func CreateChatDebugTraceShare(c *gin.Context) {
+	eid, ok := parseChatDebugEID(c)
+	if !ok {
+		return
+	}
+	requestID := c.Param("request_id")
+	if requestID == "" {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("request_id 参数不能为空"))
+		return
+	}
+	token, expiresAt, err := chatdebug.CreateTraceShare(c.Request.Context(), eid, requestID)
+	if errors.Is(err, chatdebug.ErrTraceNotFound) {
+		c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("未找到该 Trace 或已超过 1 小时过期"))
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(nil))
+		return
+	}
+	c.JSON(http.StatusOK, model.Success.ToResponse(ChatDebugTraceShareResponse{
+		URL:       "/api/system_logs/chat_debug/shared?token=" + token,
+		ExpiresAt: expiresAt,
+	}))
+}
+
+// GetChatDebugSharedTrace godoc
+// @Summary 获取分享的 Chat 调试链路 JSON
+// @Description 使用临时分享令牌读取单条完整 Trace，成功时直接返回原始 JSON
+// @Tags SystemLog
+// @Produce json
+// @Param token query string true "临时分享令牌"
+// @Success 200 {object} chatdebug.ChatTrace
+// @Router /api/system_logs/chat_debug/shared [get]
+func GetChatDebugSharedTrace(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Robots-Tag", "noindex, nofollow")
+	token := c.Query("token")
+	c.Request.URL.RawQuery = ""
+	payload, err := chatdebug.GetTraceShare(c.Request.Context(), token)
+	if errors.Is(err, chatdebug.ErrTraceShareNotFound) {
+		c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("分享链接无效或已过期"))
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(nil))
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", payload)
 }
 
 func parseChatDebugEID(c *gin.Context) (int64, bool) {
@@ -143,6 +208,8 @@ body {
 }
 .toolbar button.secondary { background: #263752; }
 .toolbar button:hover { opacity: 0.9; }
+.share-actions { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.share-actions button { background: #315b91; color: #fff; border: 1px solid #4676b3; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
 .layout { display: grid; grid-template-columns: 380px 1fr; gap: 16px; align-items: start; }
 .panel { padding: 18px; }
 .panel h2 { margin: 0 0 14px 0; font-size: 17px; display: flex; justify-content: space-between; align-items: center; }
@@ -395,9 +462,42 @@ async function loadDetail(reqID) {
   }
 }
 
+async function copyTraceShareLink() {
+  const status = document.getElementById('shareStatus');
+  try {
+    const eid = eidInput.value.trim();
+    const url = '/api/system_logs/chat_debug/traces/' + encodeURIComponent(selectedID) + '/share?eid=' + encodeURIComponent(eid);
+    const res = await fetch(url, { method: 'POST', headers: getHeaders() });
+    const data = await res.json();
+    if (!res.ok || (data && data.success === false)) {
+      throw new Error((data && (data.message || data.error && data.error.message)) || ('HTTP ' + res.status));
+    }
+    const shareURL = new URL(data.data.url, window.location.origin).toString();
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(shareURL);
+    } else {
+      const input = document.createElement('textarea');
+      input.value = shareURL;
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.appendChild(input);
+      input.select();
+      const copied = document.execCommand('copy');
+      input.remove();
+      if (!copied) throw new Error('浏览器不支持自动复制，请检查剪贴板权限');
+    }
+    if (status) status.textContent = '已复制，1 小时内有效';
+  } catch (err) {
+    if (status) status.textContent = '复制失败：' + err.message;
+  }
+}
+
 function renderDetail(t) {
   const container = document.getElementById('traceDetail');
   let html = '';
+
+  html += '<div class="share-actions"><button onclick="copyTraceShareLink()">复制 AI 诊断链接</button>' +
+    '<span id="shareStatus" class="muted">链接持有者可读取完整链路 JSON，有效期 1 小时</span></div>';
 
   // 1. 顶部指标看板
   html += '<div class="metrics">' +
@@ -677,6 +777,73 @@ function renderStageCard(st, idx, t) {
           '</div>' +
         '</div></div>';
       }
+    }
+
+    const evidenceJudgeTraces = Array.isArray(d.evidence_judge) ? d.evidence_judge : [];
+    if (evidenceJudgeTraces.length) {
+      const statusLabels = {
+        success: ['成功', 'green'],
+        fallback: ['失败，已回退原始召回', 'failed'],
+        disabled: ['未启用', 'tag'],
+        skipped: ['跳过', 'tag']
+      };
+      body += '<div style="margin-top:14px;border:1px solid #334155;border-radius:10px;padding:12px;background:rgba(15,23,42,0.55);">' +
+        '<div style="font-weight:700;color:#e2e8f0;font-size:13px;margin-bottom:10px;">SAG2 证据判断（Evidence Judge）</div>';
+      evidenceJudgeTraces.forEach((trace, traceIndex) => {
+        const statusInfo = trace.round === 2 && trace.status === 'fallback' ? ['已保留首轮证据', 'failed'] : statusLabels[trace.status] || ['未知状态', 'tag'];
+        const provider = trace.provider || ((trace.status === 'disabled' || trace.status === 'skipped') ? '未调用' : '未返回');
+        const selectedStageLabel = trace.status === 'success' ? 'Judge TopK' : 'TopK 保留';
+        const modelName = trace.model || '未返回模型名';
+        body += '<div style="padding:9px 0;border-top:1px solid #263449;">' +
+          '<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:6px;">' +
+            '<strong style="color:#cbd5e1;">' + (trace.round ? '第 ' + Number(trace.round) + ' 轮' : 'Q' + (traceIndex + 1)) + ' · ' + esc(trace.query || '-') + '</strong>' +
+            '<span class="badge ' + statusInfo[1] + '">' + statusInfo[0] + '</span>' +
+          '</div>' +
+          '<div style="font-size:12px;color:#94a3b8;display:flex;gap:12px;flex-wrap:wrap;">' +
+            '<span>模型：<strong style="color:#cbd5e1;">' + esc(provider) + ' / ' + esc(modelName) + '</strong></span>' +
+            '<span>候选：' + (trace.candidate_count || 0) + '</span>' +
+            '<span>评分：' + (trace.judged_count || 0) + '</span>' +
+            '<span>' + selectedStageLabel + '：' + (trace.selected_count || 0) + '</span>' +
+            '<span>评分耗时 ' + (trace.elapsed_ms || 0) + ' ms</span>' +
+            (trace.pool_count ? '<span>去重后 ' + Number(trace.pool_count) + ' 片</span>' : '') +
+            (trace.round ? '<span>排队 ' + Number(trace.queue_ms || 0) + ' ms · 模型 ' + Number(trace.model_ms || 0) + ' ms</span>' : '') +
+            (trace.round === 2 ? '<span>扩展词 ' + Number(trace.expansion_terms || 0) + ' · 新候选 ' + Number(trace.new_candidates || 0) + ' · ES 补查 ' + Number(trace.expansion_ms || 0) + ' ms</span>' : '') +
+            (trace.stop_reason ? '<span>阶段结果 ' + esc(trace.stop_reason) + '</span>' : '') +
+          '</div>';
+        if (trace.fallback_reason) {
+          body += '<div style="font-size:12px;color:#fca5a5;margin-top:6px;">回退原因：' + esc(trace.fallback_reason) + '</div>';
+        }
+        const candidates = Array.isArray(trace.candidates) ? trace.candidates : [];
+        if (candidates.length) {
+          body += '<div style="font-size:12px;color:#cbd5e1;font-weight:600;margin:10px 0 6px;">候选排序变化 · Evidence Score</div>';
+          body += candidates.map((candidate, candidateIndex) => {
+            const name = candidate.file_name || ('Chunk #' + candidate.chunk_id);
+            const evidenceScore = candidate.evidence_judged ? Number(candidate.evidence_score || 0).toFixed(3) : '未评分';
+            const initialRank = candidate.initial_rank > 0 ? ('#' + candidate.initial_rank) : '—';
+            const evidenceRank = candidate.evidence_rank > 0 ? ('#' + candidate.evidence_rank) : '—';
+            const fusionRank = candidate.fusion_rank > 0 ? ('#' + candidate.fusion_rank) : '未进入融合';
+            const finalRank = candidate.final_rank > 0 ? ('#' + candidate.final_rank) : '未入选';
+            const judgeSelectedLabel = trace.status === 'success' ? 'Judge TopK' : '原始 TopK';
+            const judgeSelected = candidate.selected ? '<span class="badge green">进入 ' + judgeSelectedLabel + '</span>' : '<span class="badge tag">未进入 ' + judgeSelectedLabel + '</span>';
+            const finalSelected = candidate.final_selected ? '<span class="badge green">最终入选</span>' : '<span class="badge tag">未进入最终上下文</span>';
+            return '<div style="padding:8px 9px;margin-top:6px;border-radius:7px;background:#0b1424;border:1px solid #263449;">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+                '<strong style="color:#e2e8f0;font-size:12px;">' + (candidateIndex + 1) + '. ' + esc(name) + '</strong>' +
+                '<span style="font-size:12px;color:#94a3b8;">Evidence Score: <strong style="color:#f8fafc;">' + evidenceScore + '</strong></span>' +
+              '</div>' +
+              '<div style="font-size:11px;color:#94a3b8;margin-top:5px;display:flex;gap:9px;flex-wrap:wrap;">' +
+                '<span>初始排名 ' + initialRank + '</span>' +
+                '<span>→ 证据排名 ' + evidenceRank + '</span>' +
+                '<span>→ 融合排名 ' + fusionRank + '</span>' +
+                '<span>→ 最终排名 ' + finalRank + '</span>' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' + judgeSelected + finalSelected + '</div>' +
+            '</div>';
+          }).join('');
+        }
+        body += '</div>';
+      });
+      body += '</div>';
     }
 
     const obs = d.retrieval_observability;

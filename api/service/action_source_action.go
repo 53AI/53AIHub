@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/utils/hashids"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/actionsystem"
@@ -44,7 +45,119 @@ func (s *ActionRuntimeService) DetectActionOpportunitiesFromSource(ctx context.C
 	return s.detectActionOpportunitiesFromInput(ctx, eid, userID, input.Input)
 }
 
+// actionOpportunityContextOnly 将已有个人、企业和历史信息明确标为辅助上下文，
+// 不允许将这些信息提升为当前来源的事实证据。
+func actionOpportunityContextOnly(background InsightBackground) string {
+	var parts []string
+	if info := strings.TrimSpace(background.PersonalInfo); info != "" {
+		parts = append(parts, "<personal_background allowed_usage=\"context_only\">\n"+info+"\n</personal_background>")
+	}
+	if info := strings.TrimSpace(background.CompanyInfo); info != "" {
+		parts = append(parts, "<company_background allowed_usage=\"context_only\">\n"+info+"\n</company_background>")
+	}
+	if info := strings.TrimSpace(background.HistoricalContext); info != "" {
+		parts = append(parts, "<historical_background allowed_usage=\"evidence_only_if_source_verified\">\n"+info+"\n</historical_background>")
+	}
+	if info := strings.TrimSpace(background.ExternalConstraints); info != "" {
+		parts = append(parts, "<user_constraints allowed_usage=\"context_only\">\n"+info+"\n</user_constraints>")
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+var actionSmartMemorySectionLabels = map[string]struct{}{
+	"基本信息":       {},
+	"用户喜欢的名字或别名": {},
+	"语言":         {},
+	"一般位置/时区":    {},
+	"工作与教育":      {},
+	"当前和以往的职位":   {},
+	"公司":         {},
+}
+
+// selectActionSmartMemory优先保留已生效的偏好/画像，再有限使用其他长期事实；
+// 过滤被误存为事实的分类标题，并去重；不将智能记忆的归纳内容当作当前会议已验证的证据。
+func selectActionSmartMemory(items []model.MemoryItem) string {
+	var preferences, others []string
+	for _, item := range items {
+		fact := strings.TrimSpace(item.Fact)
+		if fact == "" {
+			continue
+		}
+		if _, isSectionLabel := actionSmartMemorySectionLabels[fact]; isSectionLabel {
+			continue
+		}
+		provenance := "（系统归纳，待核实）"
+		if item.Source == "user_input" || item.Source == "user_edit" {
+			provenance = "（用户提供）"
+		}
+		entry := "- " + provenance + fact
+		if item.Category == model.CategoryPreference || item.MemoryType == model.MemoryTypePreference || item.MemoryType == model.MemoryTypeProfile {
+			preferences = append(preferences, entry)
+		} else {
+			others = append(others, entry)
+		}
+	}
+	selected := make([]string, 0, len(preferences)+len(others))
+	seen := make(map[string]struct{}, len(preferences)+len(others))
+	for _, entry := range append(preferences, others...) {
+		fact := strings.TrimPrefix(entry, "- ")
+		fact = strings.TrimPrefix(fact, "（用户提供）")
+		fact = strings.TrimPrefix(fact, "（系统归纳，待核实）")
+		key := strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(fact)), " "))
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		selected = append(selected, entry)
+	}
+	if len(selected) > 16 {
+		selected = selected[:16]
+	}
+	return truncateActionText(strings.Join(selected, "\n"), 2800)
+}
+
+func loadActionSmartMemory(ctx context.Context, eid, userID int64) string {
+	if eid <= 0 || userID <= 0 {
+		return ""
+	}
+	memory, err := model.GetUserMemory(eid, userID)
+	if err != nil {
+		logger.Warnf(ctx, "【行动上下文】加载当前用户智能记忆失败 eid=%d userID=%d err=%v", eid, userID, err)
+		return ""
+	}
+	if memory == nil {
+		return ""
+	}
+	items, err := memory.GetSmartMemoryItems()
+	if err != nil {
+		logger.Warnf(ctx, "【行动上下文】解析用户智能记忆失败 eid=%d userID=%d err=%v", eid, userID, err)
+		return ""
+	}
+	return selectActionSmartMemory(items)
+}
+
+func actionOpportunityPersonalizationContext(ctx context.Context, eid, userID int64, background InsightBackground) string {
+	base := actionOpportunityContextOnly(background)
+	memory := loadActionSmartMemory(ctx, eid, userID)
+	if memory == "" {
+		return base
+	}
+	if base != "" {
+		base += "\n\n"
+	}
+	return base + "<user_long_term_memory allowed_usage=\"context_only\">\n来源为用户全局智能记忆，可能含模型归纳，不能冒充本次会议的事实证据：\n" + memory + "\n</user_long_term_memory>"
+}
+
+func actionOpportunityStableUserContext(ctx context.Context, eid, userID int64) string {
+	personal := loadInsightPersonalContext(ctx, eid, userID, 0).formatted()
+	enterprise, _ := model.GetEnterpriseByID(eid)
+	return actionOpportunityPersonalizationContext(ctx, eid, userID, InsightBackground{PersonalInfo: personal, CompanyInfo: formatCompanyBackground(enterprise)})
+}
+
 func (s *ActionRuntimeService) detectActionOpportunitiesFromInput(ctx context.Context, eid, userID int64, input actionsystem.DetectionInput) ([]*ActionOpportunityView, error) {
+	if strings.TrimSpace(input.ContextOnly) == "" {
+		input.ContextOnly = actionOpportunityStableUserContext(ctx, eid, userID)
+	}
 	registry := actionCapabilityRegistry()
 	config, err := model.ValidateOrCreateRecordingConfig(eid)
 	if err != nil {
@@ -215,6 +328,49 @@ func formatConversationActionContext(title string, messages []*model.Message) st
 	return strings.TrimSpace(builder.String())
 }
 
+// appendActionSpeakerBindingContext 只标注转写中已经确认绑定的人员身份；
+// 它不改变原始纪要，也不推断此人就是行动受益者或负责人。
+
+func appendActionSpeakerBindingContext(material string, participants []RecordingParticipant, selfContactID ...string) string {
+	if len(participants) == 0 {
+		return material
+	}
+	var builder strings.Builder
+	builder.WriteString(strings.TrimSpace(material))
+	builder.WriteString("\n\n<speaker_bindings usage=\"identity_only\" source=\"transcript_binding\">\n")
+	builder.WriteString("当前录音转写已绑定的发言人（不代表行动负责人、受益人或上传者）：\n")
+	for _, participant := range participants {
+		if name := strings.TrimSpace(participant.Name); name != "" {
+			if len(selfContactID) != 0 && selfContactID[0] != "" && participant.ContactID == selfContactID[0] {
+				builder.WriteString("- " + name + "（本人，已确认人物身份）\n")
+			} else {
+				builder.WriteString("- " + name + "\n")
+			}
+		}
+	}
+	builder.WriteString("</speaker_bindings>")
+	return builder.String()
+}
+
+func recordingActionMaterialContext(ctx context.Context, eid, userID int64, file *model.File, material string, writeSnapshots bool) (string, error) {
+	participants, err := listFileParticipants(ctx, eid, []model.File{*file}, writeSnapshots)
+	if err != nil {
+		return "", err
+	}
+	self, err := GetRecordingSelfPerson(ctx, eid, userID)
+	if err != nil {
+		return "", err
+	}
+	selfHash := ""
+	if self.EntityID > 0 {
+		selfHash, err = hashids.Encode(self.EntityID)
+		if err != nil {
+			return "", err
+		}
+	}
+	return appendActionSpeakerBindingContext(material, participants[file.ID], selfHash), nil
+}
+
 func (s *ActionRuntimeService) sourceContextForOpportunity(ctx context.Context, eid, userID int64, opportunity *model.ActionOpportunityAggregate) (*actionSourceContext, error) {
 	if opportunity == nil || opportunity.Record == nil {
 		return nil, ErrActionOpportunityNotFound
@@ -241,6 +397,11 @@ func (s *ActionRuntimeService) sourceContextForOpportunity(ctx context.Context, 
 		return nil, ErrActionInsightNotReady
 	}
 	background, err := GetInsightBackground(ctx, eid, userID, fileID)
+	if err != nil {
+		return nil, err
+	}
+
+	background.MaterialContext, err = recordingActionMaterialContext(ctx, eid, userID, file, background.MaterialContext, true)
 	if err != nil {
 		return nil, err
 	}

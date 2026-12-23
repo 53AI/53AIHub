@@ -642,7 +642,7 @@ export const Completion = forwardRef<CompletionRef, CompletionProps>(({ classNam
         )
 
       case 'image':
-      case 'array_image':
+      case 'array_image': {
         const images = Array.isArray(item.value) ? item.value : [item.value]
         return (
           <div className="overflow-hidden flex flex-col gap-5">
@@ -651,9 +651,10 @@ export const Completion = forwardRef<CompletionRef, CompletionProps>(({ classNam
             ))}
           </div>
         )
+      }
 
       case 'video':
-      case 'array_video':
+      case 'array_video': {
         const videos = Array.isArray(item.value) ? item.value : [item.value]
         return (
           <div className="overflow-hidden flex flex-col gap-5">
@@ -662,9 +663,10 @@ export const Completion = forwardRef<CompletionRef, CompletionProps>(({ classNam
             ))}
           </div>
         )
+      }
 
       case 'audio':
-      case 'array_audio':
+      case 'array_audio': {
         const audios = Array.isArray(item.value) ? item.value : [item.value]
         return (
           <div className="overflow-hidden flex flex-col gap-5">
@@ -673,10 +675,11 @@ export const Completion = forwardRef<CompletionRef, CompletionProps>(({ classNam
             ))}
           </div>
         )
+      }
 
       case 'text':
       case 'textarea':
-      case 'array_text':
+      case 'array_text': {
         const texts = Array.isArray(item.value) ? item.value : [item.value]
         return (
           <div>
@@ -687,8 +690,9 @@ export const Completion = forwardRef<CompletionRef, CompletionProps>(({ classNam
             ))}
           </div>
         )
+      }
 
-      default:
+      default: {
         const defaultTexts = Array.isArray(item.value) ? item.value : [item.value]
         return (
           <div>
@@ -699,6 +703,7 @@ export const Completion = forwardRef<CompletionRef, CompletionProps>(({ classNam
             ))}
           </div>
         )
+      }
     }
   }
 

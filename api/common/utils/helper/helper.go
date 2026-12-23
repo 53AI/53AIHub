@@ -62,28 +62,22 @@ func Bytes2Size(num int64) string {
 
 func ParseSize(sizeStr string) (int64, error) {
 	sizeStr = strings.TrimSpace(sizeStr)
-	unitIndex := strings.IndexAny(sizeStr, "kKmMgG")
-	if unitIndex == -1 {
-		return strconv.ParseInt(sizeStr, 10, 64)
+	match := regexp.MustCompile("^([0-9]+(?:[.][0-9]+)?)\\s*([a-zA-Z]*)$").FindStringSubmatch(sizeStr)
+	if match == nil {
+		return 0, fmt.Errorf("invalid size: %q", sizeStr)
 	}
-
-	numStr := sizeStr[:unitIndex]
-	num, err := strconv.ParseInt(numStr, 10, 64)
+	value, err := strconv.ParseFloat(match[1], 64)
 	if err != nil {
 		return 0, err
 	}
-
-	unit := strings.ToUpper(sizeStr[unitIndex:])
-	switch unit {
-	case "K", "KB":
-		return num * 1024, nil
-	case "M", "MB":
-		return num * 1024 * 1024, nil
-	case "G", "GB":
-		return num * 1024 * 1024 * 1024, nil
-	default:
-		return 0, nil
+	units := map[string]float64{"": 1, "B": 1, "K": 1 << 10, "KB": 1 << 10, "KIB": 1 << 10,
+		"M": 1 << 20, "MB": 1 << 20, "MIB": 1 << 20, "G": 1 << 30, "GB": 1 << 30, "GIB": 1 << 30,
+		"T": 1 << 40, "TB": 1 << 40, "TIB": 1 << 40}
+	unit, ok := units[strings.ToUpper(match[2])]
+	if !ok || value*unit >= float64(1<<63) {
+		return 0, fmt.Errorf("invalid size: %q", sizeStr)
 	}
+	return int64(value * unit), nil
 }
 
 func CalcElapsedTime(start time.Time) int64 {

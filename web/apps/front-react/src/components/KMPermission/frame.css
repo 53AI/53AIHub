@@ -4,3 +4,13 @@
   justify-content: center;
   height: 100%;
 }
+
+.permission-frame-timeout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  color: var(--color-text-secondary, #86909c);
+}

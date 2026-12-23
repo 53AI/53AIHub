@@ -24,7 +24,7 @@ export const PaymentQrcode = forwardRef<PaymentQrcodeRef, PaymentQrcodeProps>(
     const { activeSubscriptionInfo, activeTimeInfo, activePayment } = useSubscriptionContext()
 
     const [visible, setVisible] = useState(false)
-    const [loading, setLoading] = useState(false)
+    const [, setLoading] = useState(false)
     const [payUrl, setPayUrl] = useState('')
     const [payDesc, setPayDesc] = useState('')
     const [successVisible, setSuccessVisible] = useState(false)

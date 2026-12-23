@@ -26,7 +26,7 @@ export function shouldBubbleAssistantSkipRender(
   // 当两侧都为空时视为相等，避免 memo 在父组件频繁重渲染时失效。
   const suggestionsEqual =
     prev.suggestions === next.suggestions ||
-    (prev.suggestions.length === 0 && next.suggestions.length === 0);
+    ((prev.suggestions ?? []).length === 0 && (next.suggestions ?? []).length === 0);
 
   return (
     prev.content === next.content &&

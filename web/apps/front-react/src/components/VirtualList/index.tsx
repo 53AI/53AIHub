@@ -595,9 +595,13 @@ function VirtualListInner<T>(
         userScrollTimeoutRef.current = null
       }
 
-      resizeTimeoutsRef.current.forEach((timeout) => clearTimeout(timeout))
+      resizeTimeoutsRef.current.forEach((timeout) => {
+        clearTimeout(timeout)
+      })
       resizeTimeoutsRef.current.clear()
-      renderTimeoutsRef.current.forEach((timeout) => clearTimeout(timeout))
+      renderTimeoutsRef.current.forEach((timeout) => {
+        clearTimeout(timeout)
+      })
       renderTimeoutsRef.current.clear()
       if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current)
 

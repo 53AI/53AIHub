@@ -54,7 +54,13 @@ export function appendJsonTokenToUrl(url: string, value: unknown, paramName = 't
     u.searchParams.set(paramName, token)
     return u.toString()
   } catch {
-    const sep = url.includes('?') ? '&' : '?'
-    return `${url}${sep}${paramName}=${token}`
+    const hashIndex = url.indexOf('#')
+    const hash = hashIndex < 0 ? '' : url.slice(hashIndex)
+    const beforeHash = hashIndex < 0 ? url : url.slice(0, hashIndex)
+    const queryIndex = beforeHash.indexOf('?')
+    const path = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex)
+    const query = new URLSearchParams(queryIndex < 0 ? '' : beforeHash.slice(queryIndex + 1))
+    query.set(paramName, token)
+    return path + '?' + query.toString() + hash
   }
 }

@@ -2,7 +2,7 @@
  * Toolbox 工具箱页面（重构版）
  * 使用 Zustand 状态管理 + useListState URL持久化
  */
-import { Modal, message, Button, Spin, Empty } from "antd";
+import { Modal, message, Button, Spin, Empty, Typography } from "antd";
 import { HolderOutlined } from "@ant-design/icons";
 import { SvgIcon, Search, SafeImage } from "@km/shared-components-react";
 import { useEffect, useRef, useCallback, useMemo } from "react";
@@ -264,17 +264,22 @@ export function ToolboxRefactoredPage() {
           </div>
         ) : null}
         <SafeImage
-          className="w-10 h-10 object-cover rounded-full overflow-hidden"
+          className="flex-none w-10 h-10 object-cover rounded-full overflow-hidden"
           src={item.logo}
           alt={item.name}
         />
-        <div className="flex-1 w-0">
-          <div className="text-sm text-primary font-semibold line-clamp-1">
-            {item.name}
-          </div>
-          <div className="text-sm text-primary text-opacity-60 line-clamp-1">
-            {item.description}
-          </div>
+        <div className="flex-1 w-0 text-sm flex flex-col">
+          <Typography.Text ellipsis={{ tooltip: item.name }} className="!block text-primary font-semibold">
+            {item.name || "--"}
+          </Typography.Text>
+          {item.description && (
+            <Typography.Text
+              ellipsis={{ tooltip: item.description }}
+              className="!block text-xs text-placeholder"
+            >
+              {item.description}
+            </Typography.Text>
+          )}
         </div>
         {isSort && handleProps && (
           <div

@@ -1,4 +1,4 @@
-import type { ReactNode, ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import type { KnowledgeSourceConfig } from '../hooks/useAgentPreviewSender'
 
 // ==================== 添加弹框类型 ====================
@@ -23,7 +23,7 @@ export interface AgentPlatformOption {
   channel_type: number
   agent_type: number
   agent_mode: string
-  agent_usage?: number  // 新增可选字段
+  agent_usage?: number // 新增可选字段
   hidden?: boolean
 }
 
@@ -54,6 +54,8 @@ export interface CreateAgentDialogProps {
   groupValue?: number
   onGroupChange?: (value: number) => void
   groupOptions?: Array<{ label: string; value: number }>
+  /** 无平台头像时使用的业务默认图标；平台自带图标仍优先。 */
+  defaultLogo?: string
   avatarSlot?: (props: AvatarSlotProps) => React.ReactNode
   t?: (key: string, params?: Record<string, any>) => string
 }
@@ -86,8 +88,8 @@ export interface GroupOption {
 
 /** 可见范围项 */
 export interface ScopeItem {
-  scope_type: 'company' | 'department' | 'user' | 'group';
-  target_id: number;
+  scope_type: 'company' | 'department' | 'user' | 'group'
+  target_id: number
 }
 
 // ==================== 模型选择器相关类型 ====================
@@ -179,6 +181,24 @@ export interface RelateAgent {
   is_workflow?: boolean
 }
 
+/** 关联知识库/空间配置（Prompt 对话型智能体） */
+export type KnowledgeScopeSetting = {
+  enable: boolean
+  space_ids: string[]
+  library_ids: string[]
+  public_access?: boolean
+}
+
+/** 知识范围树节点（空间 / 知识库） */
+export type KnowledgeScopeTreeNode = {
+  id: string
+  name: string
+  type: 'space' | 'library'
+  space_id?: string
+  icon?: string
+  children?: KnowledgeScopeTreeNode[]
+}
+
 /** Settings 配置 */
 export interface Settings {
   opening_statement: string
@@ -186,6 +206,7 @@ export interface Settings {
   file_parse: FileParseConfig
   image_parse: ImageParseConfig
   relate_agents: RelateAgent[]
+  knowledge_scope_setting?: KnowledgeScopeSetting
   input_fields: FieldItem[]
   output_fields: FieldItem[]
   [key: string]: any
@@ -221,7 +242,7 @@ export interface AgentFormData {
   prompt: string
   user_group_ids: number[]
   subscription_group_ids: number[]
-  scopes?: ScopeItem[]  // 新增：可见范围
+  scopes?: ScopeItem[] // 新增：可见范围
   tools: any[]
   use_cases: any[]
   configs: Record<string, any>
@@ -364,13 +385,15 @@ export interface IAgentCreateAdapter {
    * 对齐 apps/front-react/src/views/knowledge/chat.tsx 行 435 的
    * `modelId = currentModel?.id` 语义。
    */
-  getAgentModels?: (agentId: string | number) => Promise<Array<{
-    id: string | number
-    channel_id: number
-    channel_type: number
-    model: string
-    [key: string]: any
-  }>>
+  getAgentModels?: (agentId: string | number) => Promise<
+    Array<{
+      id: string | number
+      channel_id: number
+      channel_type: number
+      model: string
+      [key: string]: any
+    }>
+  >
 
   /** 加载模型列表（供 ModelSelect 使用） */
   loadModels?: () => Promise<ChannelOption[]>
@@ -438,13 +461,6 @@ export interface IAgentCreateAdapter {
    */
   hideKnowledgeGraph?: boolean
 
-  /**
-   * 是否隐藏动态知识（Wiki）入口（设置面板中的开关 + 预览下拉项），隐藏时强制关闭其设置。
-   * 本地版（VITE_PLATFORM=op-local）与私有化版（VITE_PRIVATE_PREM=true）需要隐藏。
-   * 由消费方根据环境变量在 adapter 中设置。
-   */
-  hideWiki?: boolean
-
   // ========== 分组类型常量 ==========
 
   /** 分组类型常量 */
@@ -492,17 +508,22 @@ export interface IAgentCreateAdapter {
   // ========== Agent 内置技能绑定 API ==========
 
   /** 获取 Agent 内置技能列表 */
-  getAgentBuiltinSkills?: (agentId: string | number) => Promise<Array<{
-    skill_id: string
-    skill_library_id: number
-    display_name: string
-    skill_name?: string
-    logo?: string
-    description?: string
-  }>>
+  getAgentBuiltinSkills?: (agentId: string | number) => Promise<
+    Array<{
+      skill_id: string
+      skill_library_id: number
+      display_name: string
+      skill_name?: string
+      logo?: string
+      description?: string
+    }>
+  >
 
   /** 添加内置技能绑定 */
-  addAgentBuiltinSkill?: (agentId: string | number, skillLibraryId: number) => Promise<{
+  addAgentBuiltinSkill?: (
+    agentId: string | number,
+    skillLibraryId: number
+  ) => Promise<{
     skill_id: string
     skill_library_id: number
     display_name: string
@@ -514,13 +535,20 @@ export interface IAgentCreateAdapter {
   /** 删除内置技能绑定 */
   deleteAgentBuiltinSkill?: (agentId: string | number, bindingId: number) => Promise<void>
 
+  /** 加载可关联的知识空间与知识库树（Prompt 对话型智能体关联知识库） */
+  loadKnowledgeScopeTree?: () => Promise<KnowledgeScopeTreeNode[]>
+
   // ========== 会话/预览相关 API ==========
 
   /** AGENT_TYPES 常量 */
   AGENT_TYPES?: Record<string, string>
 
   /** 创建会话 */
-  createConversation?: (data: { agent_id: string | number; title?: string; conversation_type?: number }) => Promise<{ conversation_id: string | number }>
+  createConversation?: (data: {
+    agent_id: string | number
+    title?: string
+    conversation_type?: number
+  }) => Promise<{ conversation_id: string | number }>
 
   /** 发送聊天消息 */
   sendChatMessage?: (params: {
@@ -576,12 +604,15 @@ export interface IAgentCreateAdapter {
   }) => Promise<void>
 
   /** 运行工作流 */
-  runWorkflow?: (data: {
-    conversation_id: string | number
-    model: string
-    parameters: Record<string, any>
-    stream: boolean
-  }, options?: { responseType?: string; signal?: AbortSignal }) => Promise<any>
+  runWorkflow?: (
+    data: {
+      conversation_id: string | number
+      model: string
+      parameters: Record<string, any>
+      stream: boolean
+    },
+    options?: { responseType?: string; signal?: AbortSignal }
+  ) => Promise<any>
 
   /** 上传文件 */
   uploadFile?: (file: File) => Promise<{

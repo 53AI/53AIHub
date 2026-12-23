@@ -87,7 +87,12 @@ export async function loadMessagesData(
 
         // uploaded_files: 没有 library_id 的文件
         uploaded_files = userContent
-          .filter((item: any) => item != null && item.type === "file" && !item.library_id)
+          .filter(
+            (item: any) =>
+              item != null &&
+              (item.type === "file" || item.type === "image") &&
+              !item.library_id
+          )
           .map((fileItem: any) => {
             const fileId = fileItem.content?.replace("file_id:", "") || fileItem.file_id || "";
             return {
@@ -1079,7 +1084,7 @@ export function useChatMessages(options?: UseChatMessagesOptions) {
             }));
           });
         }
-      } catch (err) {
+      } catch (_err) {
         if (
           requestSeq !== loadMoreRequestSeqRef.current ||
           messageListRequestSeq !== loadMessageListRequestSeqRef.current

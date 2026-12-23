@@ -399,7 +399,6 @@ export function OrderPage() {
                 Math.floor(
                   filterFormRef.current.offset / filterFormRef.current.limit,
                 ) + 1,
-              showSizeChanger: true,
               showTotal: (total) => t("table_footer_text", { total }),
               onChange: (page, pageSize) => {
                 if (pageSize !== filterFormRef.current.limit) {
@@ -413,12 +412,6 @@ export function OrderPage() {
               header: {
                 row: (props: any) => (
                   <tr {...props} className="rounded overflow-hidden" />
-                ),
-                cell: (props: any) => (
-                  <th
-                    {...props}
-                    className={`${props.className || ""} !bg-[#F6F7F8] !border-none`}
-                  />
                 ),
               },
             }}

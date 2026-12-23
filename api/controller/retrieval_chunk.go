@@ -260,6 +260,7 @@ func CreateRetrievalChunk(c *gin.Context) {
 		// 但应该记录日志
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, retrievalChunk.FileID, "retrieval_created")
 	c.JSON(http.StatusOK, model.Success.ToResponse(retrievalChunk))
 }
 
@@ -361,6 +362,7 @@ func UpdateRetrievalChunk(c *gin.Context) {
 		updatedChunk.Update()
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, updatedChunk.FileID, "retrieval_updated")
 	c.JSON(http.StatusOK, model.Success.ToResponse(updatedChunk))
 }
 
@@ -434,6 +436,7 @@ func DeleteRetrievalChunk(c *gin.Context) {
 		return
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, retrievalChunk.FileID, "retrieval_deleted")
 	c.JSON(http.StatusOK, model.Success.ToResponse("检索块已成功删除"))
 }
 
@@ -540,6 +543,7 @@ func MergeRetrievalChunks(c *gin.Context) {
 		rag.EnqueueRetrievalChunk(eid, mergedChunk.FileID, mergedChunk.LibraryID, mergedChunk.ID)
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, mergedChunk.FileID, "retrieval_merged")
 	c.JSON(http.StatusOK, model.Success.ToResponse(mergedChunk))
 }
 
@@ -634,6 +638,7 @@ func SplitRetrievalChunk(c *gin.Context) {
 		}
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, retrievalChunk.FileID, "retrieval_split")
 	c.JSON(http.StatusOK, model.Success.ToResponse(newChunks))
 }
 

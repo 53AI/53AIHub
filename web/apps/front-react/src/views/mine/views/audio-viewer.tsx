@@ -6,6 +6,7 @@ import { Dropdown } from '@km/shared-components-react'
 import type { MenuProps } from 'antd'
 import { FileItem } from '@/api/modules/files/types'
 import { SvgIcon } from '@km/shared-components-react'
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl'
 import { ReloadOutlined } from '@ant-design/icons'
 
 interface AudioViewProps {
@@ -13,6 +14,7 @@ interface AudioViewProps {
 }
 
 export function AudioView({ currentFile }: AudioViewProps) {
+  const audioUrl = useFilePreviewUrl(currentFile?.id, currentFile?.file_url)
   const audioRef = useRef<HTMLAudioElement>(null)
 
   // Audio state
@@ -110,7 +112,7 @@ export function AudioView({ currentFile }: AudioViewProps) {
   return (
     <div className="flex-1 flex flex-col bg-white h-full">
       {/* Hidden Audio Element */}
-      <audio ref={audioRef} className="hidden" src={currentFile?.file_url ?? ''} />
+      <audio ref={audioRef} className="hidden" src={audioUrl ?? ''} />
 
       {/* Center Icon */}
       <div className="flex-1 flex items-center justify-center">

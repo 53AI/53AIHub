@@ -162,7 +162,7 @@ const EditMode: React.FC<EditModeProps> = ({ detail, selectedItemId, onExit }) =
         // 刷新失败不影响退出编辑（页面已保存成功）
       }
       onExit();
-    } catch (error) {
+    } catch (_error) {
     } finally {
       setSaving(false);
     }

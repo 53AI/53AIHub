@@ -3,6 +3,7 @@ import { Button, message, Modal, Spin } from "antd";
 import { useSearchParams, useBlocker } from "react-router-dom";
 import { useEditConflict } from "@/hooks/useEditConflict";
 import { useFileLock } from "../hooks/useFileLock";
+import { resolveFilePreviewUrl } from "@/hooks/useFilePreviewUrl";
 import { fileBodiesApi } from "@/api/modules/file-bodies";
 import filesApi from "@/api/modules/files";
 import { formatFile } from "@/api/modules/files/transform";
@@ -229,7 +230,8 @@ export function ChunksEditView({ onBack, onRefresh, onRename }: ChunksEditViewPr
           setInitialContent(res.content);
         } else if (!isNewFile && previewFile.file_url) {
           try {
-            const previewRes = await fetch(previewFile.file_url);
+            const previewUrl = await resolveFilePreviewUrl(previewFile.id, previewFile.file_url);
+            const previewRes = await fetch(previewUrl || previewFile.file_url);
             const text = await previewRes.text();
             setEditContent(text);
             setInitialContent(text);

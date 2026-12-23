@@ -132,6 +132,11 @@ func SyncFileSpeakerSnapshots(ctx context.Context, eid, fileID int64, markdown s
 // ListFileParticipants 批量返回每条录音「已关联人员」的发言人（列表与详情共用，保证两处绝对一致）。
 // 快照缺失时按转写回填一次并标记，覆盖「本能力上线前已绑定」的少量历史数据。
 func ListFileParticipants(ctx context.Context, eid int64, files []model.File) (map[int64][]RecordingParticipant, error) {
+	return listFileParticipants(ctx, eid, files, true)
+}
+
+// 只读预览使用同一批解析逻辑，但不将历史快照回填写入数据库。
+func listFileParticipants(ctx context.Context, eid int64, files []model.File, writeSnapshots bool) (map[int64][]RecordingParticipant, error) {
 	result := make(map[int64][]RecordingParticipant, len(files))
 	if len(files) == 0 {
 		return result, nil
@@ -150,9 +155,12 @@ func ListFileParticipants(ctx context.Context, eid int64, files []model.File) (m
 				markdown, contentErr := body.GetContent()
 				if contentErr == nil {
 					snapshots = BuildSpeakerSnapshotsFromMarkdown(markdown)
-					if syncErr := model.SetFileSpeakerSnapshots(file.ID, snapshots); syncErr != nil {
-						logger.Warnf(ctx, "【参会人员】发言人快照回填失败，本次按转写即时返回: fileID=%d err=%v", file.ID, syncErr)
+					if writeSnapshots {
+						if syncErr := model.SetFileSpeakerSnapshots(file.ID, snapshots); syncErr != nil {
+							logger.Warnf(ctx, "【参会人员】发言人快照回填失败，本次按转写即时返回: fileID=%d err=%v", file.ID, syncErr)
+						}
 					}
+
 				}
 			}
 		}

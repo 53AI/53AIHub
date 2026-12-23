@@ -10,6 +10,8 @@ import (
 	"mime/multipart"
 	"path/filepath"
 	"strings"
+
+	"github.com/53AI/53AIHub/common/logger"
 	"sync"
 	"time"
 
@@ -94,30 +96,30 @@ type Chunk struct {
 
 // UploadTask 上传任务
 type UploadTask struct {
-	BatchID       string
-	FileID        string
-	RelativePath  string
-	FileHeader    *multipart.FileHeader
-	UserID        int64
-	EID           int64
-	LibraryID     int64
-	IsChunked     bool
-	ChunkIndex    int
-	TotalChunks   int
-	ChunkData     []byte
-	DatabaseID    int64
-	FileIDRef     int64
-	BasePath      string
-	OriginType    string
-	OriginSource  string
-	OriginRefID   int64
-	GroupID       int64
-	Nickname      string
-	IP            string
-	DuplicateMode DuplicateMode
-	ParseType     string
-	// RecordingStartTime 开始录音时间（毫秒），来自批次逐文件元数据
-	RecordingStartTime int64
+	BatchID              string
+	FileID               string
+	RelativePath         string
+	FileHeader           *multipart.FileHeader
+	UserID               int64
+	EID                  int64
+	LibraryID            int64
+	IsChunked            bool
+	ChunkIndex           int
+	TotalChunks          int
+	ChunkData            []byte
+	DatabaseID           int64
+	FileIDRef            int64
+	BasePath             string
+	OriginType           string
+	OriginSource         string
+	OriginRefID          int64
+	GroupID              int64
+	Nickname             string
+	IP                   string
+	DuplicateMode        DuplicateMode
+	ParseType            string
+	RecordingStartTime   int64
+	ClientTranscriptJSON string
 }
 
 // DuplicateMode 同名文件处理模式
@@ -577,7 +579,36 @@ func (m *BatchUploadManager) HandleInstantUpload(task *UploadTask, existingUploa
 	if err != nil {
 		return fmt.Errorf("创建文件记录失败: %v", err)
 	}
-
+	if library.IsPersonalLibrary() {
+		ext := strings.ToLower(filepath.Ext(task.RelativePath))
+		isRecordingAudio := false
+		for _, supportedExt := range RecordingAudioFormats {
+			if ext == supportedExt {
+				isRecordingAudio = true
+				break
+			}
+		}
+		if isRecordingAudio {
+			if strings.TrimSpace(task.ClientTranscriptJSON) != "" {
+				if err := model.SaveRecordingClientTranscriptCandidate(context.Background(), task.EID, fileID, task.ClientTranscriptJSON); err != nil {
+					logger.SysWarnf("【录音】秒传文件保存客户端转写候选失败，继续使用服务端解析: file_id=%d err=%v", fileID, err)
+					task.ClientTranscriptJSON = ""
+				}
+			}
+			recordingConfig, cfgErr := model.ValidateOrCreateRecordingConfig(task.EID)
+			if cfgErr == nil && recordingConfig != nil && recordingConfig.Enabled && recordingConfig.ParserPlatform != "" {
+				task.ParseType = recordingConfig.ParserPlatform
+			} else if strings.TrimSpace(task.ClientTranscriptJSON) != "" {
+				task.ParseType = model.RecordingParseTypeClientFallback
+			}
+			if task.ParseType != "" {
+				// 与其他 parse_type 更新点一致，按 eid + id 限定，避免跨租户越权更新。
+				if err := model.DB.Model(&model.File{}).Where("eid = ? AND id = ?", task.EID, fileID).Update("parse_type", task.ParseType).Error; err != nil {
+					logger.SysWarnf("【录音】秒传文件保存 parse_type 失败: file_id=%d parse_type=%s err=%v", fileID, task.ParseType, err)
+				}
+			}
+		}
+	}
 	fileUpload, exists := batch.GetFileUpload(task.FileID)
 	if exists && fileUpload != nil {
 		updated := *fileUpload
@@ -609,6 +640,8 @@ func (m *BatchUploadManager) HandleInstantUpload(task *UploadTask, existingUploa
 
 	if !library.IsPersonalLibrary() {
 		enqueueRagJobsForUploadedFile(context.Background(), task.EID, fileID, task.UserID, task.LibraryID, existingUploadFile.ID, "")
+	} else if task.ParseType != "" {
+		enqueueRagJobsForUploadedFile(context.Background(), task.EID, fileID, task.UserID, task.LibraryID, existingUploadFile.ID, task.ParseType)
 	}
 
 	return nil

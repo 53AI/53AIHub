@@ -16,8 +16,6 @@ import loadLib from "@/utils/loadLib";
 import "./GraphViewerWidget.css";
 
 // Types
-type GraphNode = Record<string, any>;
-type GraphEdge = Record<string, any>;
 type GraphClickPayload = {
   targetType: "node" | "edge";
   targetId: string;
@@ -117,7 +115,7 @@ export const GraphViewerWidget = forwardRef<GraphViewerWidgetRef, GraphViewerWid
     const graphInstance = useRef<any>(null);
     const [currentZoom, setCurrentZoom] = useState(1);
     const [isReady, setIsReady] = useState(false);
-    const [hiddenEntityTypes, setHiddenEntityTypes] = useState<Set<string>>(new Set());
+    const [hiddenEntityTypes] = useState<Set<string>>(new Set());
     const [keywordValue, setKeywordValue] = useState(keyword);
     const [internalEntities, setInternalEntities] = useState<EntityItem[]>([]);
     const [internalRelations, setInternalRelations] = useState<RelationItem[]>([]);
@@ -143,7 +141,6 @@ export const GraphViewerWidget = forwardRef<GraphViewerWidgetRef, GraphViewerWid
       return Array.from(entityMap.values()).map((entity) => {
         const entityType = entity.type || "未分类";
         const color = typeColorMap.get(entityType) || ENTITY_COLORS[0];
-        const isHidden = hiddenEntityTypes.has(entityType);
 
         const fillColor = color + "1A";
         const strokeColor = color + "4D";

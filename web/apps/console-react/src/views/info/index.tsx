@@ -76,7 +76,6 @@ export function InfoPage() {
   // Watch form fields for reactive updates
   const logo = Form.useWatch("logo", form);
   const ico = Form.useWatch("ico", form);
-  const copyright = Form.useWatch("copyright", form);
   const websiteType = Form.useWatch("website_type", form);
   const termsEnabled = Form.useWatch(["terms_of_service", "enabled"], form);
   const privacyEnabled = Form.useWatch(["privacy_policy", "enabled"], form);

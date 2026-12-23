@@ -99,6 +99,14 @@ export interface MessageActionFeature {
   onSuggestionClick?: (content: string) => void;
   /** 重新生成回调 */
   onRegenerate?: (msg: Message) => void;
+  /** 编辑提问并重新发送回调：删除原消息后按编辑内容重新发起，替换该轮而非追加 */
+  onEditResend?: (msg: Message, newContent: string) => void | Promise<void>;
+  /**
+   * 编辑态切换回调：id 表示进入编辑，null 表示退出编辑。
+   * 注意：当前编辑的消息 id 不放在这个共享对象里（否则开关编辑态会让全部历史消息重渲染），
+   * 而是作为 ChatMessagesProps.editingMessageId 逐条派生 isEditing 传给 UserMessage。
+   */
+  onEditingChange?: (id: string | number | null) => void;
   /** 分享回调 */
   onShare?: () => void;
   /** 添加为文件回调 */
@@ -181,6 +189,12 @@ export interface ChatMessagesProps {
   loadMore?: LoadMoreFeature;
   /** 消息操作 */
   messageAction?: MessageActionFeature;
+  /**
+   * 当前处于编辑态的消息 id（同一时刻最多一个；由 ChatView 受控，与主输入框互斥）。
+   * 单独作为一个 prop，让 ChatMessages 只把 isEditing 派生到对应那一条消息，
+   * 避免把 editingMessageId 塞进共享 messageAction 导致所有历史消息 memo 失效。
+   */
+  editingMessageId?: string | number | null;
   /** 文件操作 */
   fileAction?: FileActionFeature;
   /** 源文件操作 */

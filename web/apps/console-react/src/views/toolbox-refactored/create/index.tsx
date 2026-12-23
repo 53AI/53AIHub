@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Button, Form, Input, Select, Modal, message } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import ImageUpload from "@/components/Upload/image";
+import PresetIconPicker from "@/components/PresetIconPicker";
 import { PageLayoutContent } from "@/components/PageLayout";
 import { GROUP_TYPE } from "@/constants/group";
 import { t } from "@/locales";
@@ -22,6 +22,8 @@ import UseGroup from "./components/UseGroup";
 import SharedAccountDialog from "./components/SharedAccountDialog";
 import SharedAccountTable from "./components/SharedAccountTable";
 import type { ScopeItem } from "@/api/modules/agent";
+
+const DEFAULT_TOOL_LOGO = '/images/default_tool.png'
 
 /** 分组选项 */
 interface GroupOption {
@@ -108,7 +110,7 @@ export function ToolboxCreatePage() {
         setSubscriptionGroup(restoredSubscription);
 
         form.setFieldsValue({
-          logo: data.logo || "",
+          logo: data.logo || DEFAULT_TOOL_LOGO,
           name: data.name || "",
           url: data.url || "",
           description: data.description || "",
@@ -132,7 +134,7 @@ export function ToolboxCreatePage() {
           const found = group.links?.find((link) => link.name === name);
           if (found) {
             form.setFieldsValue({
-              logo: found.logo || "",
+              logo: found.logo || DEFAULT_TOOL_LOGO,
               name: found.name || "",
               url: found.url || "",
               description: found.description || "",
@@ -143,7 +145,7 @@ export function ToolboxCreatePage() {
         }
 
         // 未找到，使用默认值
-        form.setFieldsValue({ group_id: groups[0]?.group_id });
+        form.setFieldsValue({ logo: DEFAULT_TOOL_LOGO, group_id: groups[0]?.group_id });
       } else {
         // 新建
         setTitle(t("action_add"));
@@ -156,7 +158,7 @@ export function ToolboxCreatePage() {
             ? [{ scope_type: 'company', target_id: 0 }]
             : [],
         );
-        form.setFieldsValue({ group_id: groups[0]?.group_id });
+        form.setFieldsValue({ logo: DEFAULT_TOOL_LOGO, group_id: groups[0]?.group_id });
       }
     },
     [loadGroups, enterpriseStore.info, form],
@@ -341,7 +343,7 @@ export function ToolboxCreatePage() {
               valuePropName="value"
               rules={[{ validator: withValidator(imageValidator) }]}
             >
-              <ImageUpload className="w-12 h-12" />
+              <PresetIconPicker defaultIconUrl={DEFAULT_TOOL_LOGO} className="!size-12 rounded-lg" />
             </Form.Item>
           </Form>
         </div>

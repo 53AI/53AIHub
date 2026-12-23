@@ -48,6 +48,8 @@ export interface MessageItemProps {
   selectedMessageIds?: (string | number)[];
   /** 是否被选中（分享模式） */
   isSelected?: boolean;
+  /** 该条用户消息是否处于编辑态（由 ChatMessages 按 editingMessageId 逐条派生） */
+  isEditing?: boolean;
 
   // === 回调分组 ===
   /** 消息操作回调 */
@@ -76,6 +78,7 @@ function MessageItemInner({
   openclaw,
   isShareMode = false,
   isSelected = false,
+  isEditing = false,
   messageAction,
   fileAction,
   sourceAction,
@@ -110,6 +113,8 @@ function MessageItemInner({
         features={features}
         isShareMode={isShareMode}
         isSelected={isSelected}
+        isEditing={isEditing}
+        isLastMessage={isLastMessage}
         fileAction={fileAction}
         messageAction={messageAction}
         slots={slots}

@@ -1,12 +1,17 @@
 import { create } from 'zustand'
 import { agentApi } from '@/api/modules/agent'
-import { CHANNEL_TYPE_VALUE_MAP } from '@/constants/platform/channel'
 import { groupApi } from '@/api/modules/group'
-import { useEnterpriseStore } from '@/stores'
-import { getAgentByAgentType, BACKEND_AGENT_TYPE, AGENT_MODES, AGENT_TYPES } from '@/constants/platform/config'
-import type { AgentType } from '@/constants/platform/config'
 import { GROUP_TYPE } from '@/constants/group'
-import type { FormData, CustomConfig, Settings, AgentFormState, GroupOption } from './types'
+import { CHANNEL_TYPE_VALUE_MAP } from '@/constants/platform/channel'
+import type { AgentType } from '@/constants/platform/config'
+import {
+  AGENT_MODES,
+  AGENT_TYPES,
+  BACKEND_AGENT_TYPE,
+  getAgentByAgentType
+} from '@/constants/platform/config'
+import { useEnterpriseStore } from '@/stores'
+import type { AgentFormState, CustomConfig, FormData, GroupOption, Settings } from './types'
 import { getInitialFormData } from './types'
 
 const enterpriseStore = useEnterpriseStore.getState
@@ -28,7 +33,7 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
   },
 
   getSupportFile: () => {
-    return get().agent_type !== AGENT_TYPES.PROMPT
+    return true
   },
 
   getIsIndependent: () => {
@@ -50,16 +55,22 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
 
       // 并行加载注册用户分组和内部用户分组
       const [subscriptionGroups, internalGroups] = await Promise.all([
-        (enterprise.is_independent || enterprise.is_industry)
-          ? groupApi.list({ params: { group_type: GROUP_TYPE.USER } }).then(list => (list || []).map((item: any) => item.group_id))
+        enterprise.is_independent || enterprise.is_industry
+          ? groupApi
+              .list({ params: { group_type: GROUP_TYPE.USER } })
+              .then((list) => (list || []).map((item: any) => item.group_id))
           : Promise.resolve([]),
-        (enterprise.is_enterprise || enterprise.is_industry)
-          ? groupApi.list({ params: { group_type: GROUP_TYPE.INTERNAL_USER } }).then(list => (list || []).map((item: any) => item.group_id))
-          : Promise.resolve([]),
+        enterprise.is_enterprise || enterprise.is_industry
+          ? groupApi
+              .list({ params: { group_type: GROUP_TYPE.INTERNAL_USER } })
+              .then((list) => (list || []).map((item: any) => item.group_id))
+          : Promise.resolve([])
       ])
 
       // 更新 agent_data 中的分组字段，供 updateFormData 使用
-      agentData.subscription_group_ids = allGroupIds.filter((id: number) => subscriptionGroups.includes(id))
+      agentData.subscription_group_ids = allGroupIds.filter((id: number) =>
+        subscriptionGroups.includes(id)
+      )
       agentData.user_group_ids = allGroupIds.filter((id: number) => internalGroups.includes(id))
 
       get().updateFormData()
@@ -89,7 +100,14 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
       configs:
         agent_data.configs && Object.keys(agent_data.configs).length > 0
           ? agent_data.configs
-          : { completion_params: { temperature: 0.2, top_p: 0.75, presence_penalty: 0.5, frequency_penalty: 0.5 } },
+          : {
+              completion_params: {
+                temperature: 0.2,
+                top_p: 0.75,
+                presence_penalty: 0.5,
+                frequency_penalty: 0.5
+              }
+            },
       enable: !!+agent_data.enable || false,
       custom_config: {
         agent_type: agent_type,
@@ -102,30 +120,37 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
         app_builder_bot_id: '',
         chat53ai_agent_id: '',
         channel_config: {},
-        ...(agent_data.custom_config || {}),
+        ...(agent_data.custom_config || {})
       },
       settings: {
         opening_statement: '',
         suggested_questions: [],
         file_parse: {
-          enable: false,
+          enable: false
         },
         image_parse: {
           vision: false,
-          enable: false,
+          enable: false
         },
         relate_agents: [],
+        knowledge_scope_setting: {
+          enable: false,
+          space_ids: [],
+          library_ids: [],
+          public_access: true
+        },
         input_fields: [],
         output_fields: [],
-        ...(agent_data.settings || {}),
-      },
+        ...(agent_data.settings || {})
+      }
     }
 
     const customConfig = agent_data.custom_config || {}
 
     if (agent_type === AGENT_TYPES.PROMPT) {
       newFormData.model =
-        `${customConfig.channel_id}_53aikm_${agent_data.model}_53aikm_${agent_data.channel_type}` || ''
+        `${customConfig.channel_id}_53aikm_${agent_data.model}_53aikm_${agent_data.channel_type}` ||
+        ''
     }
 
     // Migrate file_parse to settings
@@ -149,7 +174,7 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
     set({
       agent_type: frontendAgentType,
       form_data: newFormData,
-      support_image: supportImage,
+      support_image: supportImage
     })
   },
 
@@ -159,7 +184,7 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
       value: +item.group_id || 0,
       label: item.group_name || '',
       group_id: +item.group_id || 0,
-      group_name: item.group_name || '',
+      group_name: item.group_name || ''
     }))
 
     const { form_data } = get()
@@ -184,7 +209,7 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
       form_data: getInitialFormData(),
       agent_data: {},
       group_options: [],
-      support_image: false,
+      support_image: false
     })
   },
 
@@ -207,7 +232,7 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
       configs = {},
       enable,
       custom_config = {},
-      settings = {},
+      settings = {}
     } = form_data
 
     const data: any = {
@@ -228,7 +253,7 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
       configs,
       enable,
       custom_config,
-      settings,
+      settings
     }
 
     const agentConfig = getAgentByAgentType(agent_type as AgentType)
@@ -245,10 +270,11 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
       case AGENT_TYPES.COZE_AGENT_CN:
         data.model = custom_config.coze_bot_id || ''
         break
-      case AGENT_TYPES.COZE_WORKFLOW_CN:
+      case AGENT_TYPES.COZE_WORKFLOW_CN: {
         const params = new URLSearchParams(custom_config.coze_bot_url.split('?')[1])
         data.model = `workflow-${params.get('workflow_id')}` || ''
         break
+      }
       case AGENT_TYPES.APP_BUILDER:
         data.model = custom_config.app_builder_bot_id || ''
         break
@@ -286,64 +312,64 @@ export const useAgentFormStore = create<AgentFormState>((set, get) => ({
 
   // 新增：统一状态更新方法
   updateSettings: (updates: Partial<Settings>) => {
-    set(state => ({
+    set((state) => ({
       form_data: {
         ...state.form_data,
         settings: {
           ...state.form_data.settings,
-          ...updates,
-        },
-      },
+          ...updates
+        }
+      }
     }))
   },
 
   updateCustomConfig: (updates: Partial<CustomConfig>) => {
-    set(state => ({
+    set((state) => ({
       form_data: {
         ...state.form_data,
         custom_config: {
           ...state.form_data.custom_config,
-          ...updates,
-        },
-      },
+          ...updates
+        }
+      }
     }))
   },
 
   updateInputFields: (fields: any[]) => {
-    set(state => ({
+    set((state) => ({
       form_data: {
         ...state.form_data,
         settings: {
           ...state.form_data.settings,
-          input_fields: fields,
-        },
-      },
+          input_fields: fields
+        }
+      }
     }))
   },
 
   updateOutputFields: (fields: any[]) => {
-    set(state => ({
+    set((state) => ({
       form_data: {
         ...state.form_data,
         settings: {
           ...state.form_data.settings,
-          output_fields: fields,
-        },
-      },
+          output_fields: fields
+        }
+      }
     }))
   },
 
   updateRelateAgents: (agents: any[]) => {
-    set(state => ({
+    set((state) => ({
       form_data: {
         ...state.form_data,
         settings: {
           ...state.form_data.settings,
-          relate_agents: agents,
-        },
-      },
+          relate_agents: agents
+        }
+      }
     }))
-  },
+  }
 }))
 
 export default useAgentFormStore

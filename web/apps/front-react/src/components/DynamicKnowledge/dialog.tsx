@@ -1,5 +1,5 @@
 import { useState, forwardRef, useImperativeHandle, useMemo, useCallback, useEffect } from "react";
-import { Modal, Button, Input, Spin, Empty } from "antd";
+import { Modal, Button, Input, Spin, Empty, Typography } from "antd";
 import { SearchOutlined, RightOutlined, CheckCircleFilled } from "@ant-design/icons";
 import { useSpaceStore } from "@/stores/modules/space";
 import { useWikiStore } from "@/stores/modules/wiki";
@@ -325,7 +325,7 @@ export const DynamicKnowledgeDialog = forwardRef<DynamicKnowledgeDialogRef, Dyna
                     {spaceIcon && (
                       <SafeImage src={spaceIcon} kind="space" className="size-5" alt="" />
                     )}
-                    <span className="flex-1 text-sm truncate">{spaceName}</span>
+                    <Typography.Text ellipsis={{ tooltip: spaceName }} className="flex-1 text-sm">{spaceName}</Typography.Text>
                     <RightOutlined className="text-xs text-[#999]" />
                   </div>
                 </div>

@@ -74,8 +74,8 @@ export const NodeDetailDrawer = forwardRef<
 >(({ onClose }, ref) => {
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [currentFile, setCurrentFile] = useState<any>(null);
-  const [selectedNode, setSelectedNode] = useState<SelectedNode | null>(null);
+  const [, setCurrentFile] = useState<any>(null);
+  const [, setSelectedNode] = useState<SelectedNode | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
   const [selectedRelations, setSelectedRelations] = useState<Relation[] | null>(
     null,

@@ -72,7 +72,7 @@ const AgentApp = forwardRef<AgentAppRef, AgentAppProps>(
     const [messageList, setMessageList] = useState<any[]>([]);
     const [workflowResult, setWorkflowResult] = useState<WorkflowOutput[]>([]);
     const [workflowResultStr, setWorkflowResultStr] = useState("");
-    const [curConversationId, setCurConversationId] = useState("");
+    const [, setCurConversationId] = useState("");
     const [fullContent, setFullContent] = useState("");
     const [loading, setLoading] = useState(false);
     const [isStreaming, setIsStreaming] = useState(false);
@@ -245,7 +245,7 @@ const AgentApp = forwardRef<AgentAppRef, AgentAppProps>(
         (acc: any, item: any) => {
           let result = replaceVariable(agentInfo?.field_mapping?.[item.id]);
           if (isWorkflow) {
-            let value;
+            let value: string | string[];
             if (
               [
                 "tag",

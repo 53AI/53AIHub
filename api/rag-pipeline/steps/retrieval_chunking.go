@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"context"
 	"fmt"
 	"log"
 
@@ -139,6 +140,8 @@ func (s *RetrievalChunkingStep) Execute(parameters any) error {
 		s.Step.CompleteWithError(errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
+
+	rag.NotifyRAGChunkChange(context.Background(), params.Eid, params.FileID, "legacy_retrieval_chunking")
 
 	// 统计检索块数量
 	var count int64

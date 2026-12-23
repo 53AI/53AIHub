@@ -60,8 +60,14 @@ const (
 )
 
 func routeSelectedSourcesAsRAG(ctx context.Context, request *ChatRequest, agent *model.Agent, result *rag.IntentClassificationResult) {
-	if result.Intent == "CHITCHAT" && (request.DatasetIsWebSearch() || request.DatasetIsKnowledgeBase() || shouldRunWikiSearch(ctx, request, agent)) {
-		logger.Infof(ctx, "【意图路由】用户已选择联网或知识来源，闲聊分类已转为检索回答")
+	if result.Intent != "CHITCHAT" {
+		return
+	}
+	explicitWebSearch := request != nil && request.DatasetIsWebSearch()
+	explicitEnhanced := request != nil && result.EnhancedRetrieval &&
+		(request.DatasetIsWebSearch() || request.DatasetIsKnowledgeBase() || shouldRunWikiSearch(ctx, request, agent))
+	if explicitWebSearch || explicitEnhanced {
+		logger.Infof(ctx, "【意图路由】用户已选择联网搜索或明确要求加强检索，闲聊分类已转为检索回答")
 		result.Intent = "SIMPLE_RAG"
 		result.Answer = ""
 	}
@@ -170,7 +176,7 @@ func applyConversationDocumentScope(chatRequest *ChatRequest, conversation *mode
 }
 
 // extractUploadedFilesFromMessages 从消息中提取用户上传的文件
-func extractUploadedFilesFromMessages(messages []relay_model.Message) []*model.UploadFile {
+func extractUploadedFilesFromMessages(messages []relay_model.Message, eid int64) []*model.UploadFile {
 	var uploadedFiles []*model.UploadFile
 
 	// 找最后一条用户消息
@@ -201,7 +207,7 @@ func extractUploadedFilesFromMessages(messages []relay_model.Message) []*model.U
 	// 提取文件对象
 	for _, obj := range contentObjs {
 		if obj.Type == "file" || obj.Type == "image" {
-			uploadFile := obj.GetUploadFile()
+			uploadFile := obj.GetUploadFile(eid)
 			if uploadFile != nil {
 				uploadedFiles = append(uploadedFiles, uploadFile)
 			}
@@ -286,6 +292,16 @@ func pickAutoMatchSkill(matches []*skill.SkillMatchResult, minScore float64) *sk
 }
 
 const skillUnavailableMessage = "当前技能已停用，请重新选择技能"
+
+// parseManualSkillName 从 /skillname 开头的用户输入中解析技能名。
+// 用 strings.Fields 按任意空白切分，兼容斜杠后紧跟换行（研究任务触发格式）而非空格的情况。
+func parseManualSkillName(question string) string {
+	fields := strings.Fields(question)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.TrimPrefix(fields[0], "/")
+}
 
 const runnableSkillPathSetContextKey = "agent_runnable_skill_path_set"
 
@@ -563,6 +579,9 @@ func findBlockedReasons(snapshot *skill.SkillSnapshot, skillName string) []strin
 const (
 	maxInjectedHistoryTurns    = 4
 	maxInjectedHistoryChars    = 12000
+	maxResearchReportHistory   = 3
+	maxResearchReportChars     = 30000
+	minResearchReportChars     = 200
 	maxHistoryMessageRuneLimit = 2000
 	maxIntentConversationItems = 2
 	maxIntentMessageRuneLimit  = 200
@@ -932,6 +951,20 @@ func buildHistoryMessagesWithExtrasFromStored(stored []*model.Message, maxTurns 
 	return historyMessages, assistantExtras
 }
 
+// isInjectableResearchReport 判断研究消息是否为有效报告。上游故障会产生
+// "line 1089" 之类的极短垃圾答案，若喂回下一次运行会被模型照抄形成恶性循环。
+// 有效报告要么含研究结果 JSON 标记，要么篇幅足够长（Markdown 报告）。
+func isInjectableResearchReport(answer string) bool {
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		return false
+	}
+	if strings.Contains(answer, `"executive_summary"`) || strings.Contains(answer, `"report_markdown"`) {
+		return true
+	}
+	return runeCount(answer) >= minResearchReportChars
+}
+
 func injectRecentConversationHistory(ctx context.Context, chatRequest *ChatRequest, eid int64, userID int64) (map[int]map[string]interface{}, int) {
 	if chatRequest == nil || chatRequest.ConversationID <= 0 || userID <= 0 {
 		return nil, 0
@@ -940,7 +973,8 @@ func injectRecentConversationHistory(ctx context.Context, chatRequest *ChatReque
 		return nil, 0
 	}
 
-	if _, err := model.GetConversationByID(eid, userID, chatRequest.ConversationID); err != nil {
+	conversation, err := model.GetConversationByID(eid, userID, chatRequest.ConversationID)
+	if err != nil {
 		logger.Warnf(ctx, "Skip history injection: conversation not accessible, eid=%d user_id=%d conversation_id=%d err=%v",
 			eid, userID, chatRequest.ConversationID, err)
 		return nil, 0
@@ -951,6 +985,29 @@ func injectRecentConversationHistory(ctx context.Context, chatRequest *ChatReque
 	if err != nil {
 		logger.Warnf(ctx, "Load conversation history failed, conversation_id=%d err=%v", chatRequest.ConversationID, err)
 		return nil, 0
+	}
+	var reportMessages []*model.Message
+	if conversation.Source == "research" {
+		result := model.DB.WithContext(ctx).
+			Where("eid = ? AND conversation_id = ? AND original_question LIKE ?", eid, chatRequest.ConversationID, "/continuous-research%").
+			Order("id ASC").Find(&reportMessages)
+		if result.Error != nil {
+			logger.Warnf(ctx, "读取研究报告对话原始消息失败，conversation_id=%d err=%v", chatRequest.ConversationID, result.Error)
+			return nil, 0
+		}
+		if len(reportMessages) > 0 {
+			reportMessageIDs := make(map[int64]struct{}, len(reportMessages))
+			for _, reportMessage := range reportMessages {
+				reportMessageIDs[reportMessage.ID] = struct{}{}
+			}
+			filtered := stored[:0]
+			for _, item := range stored {
+				if _, isReport := reportMessageIDs[item.ID]; !isReport {
+					filtered = append(filtered, item)
+				}
+			}
+			stored = filtered
+		}
 	}
 
 	// 摘要生成是异步的。若摘要滞后于最近四轮，保留未被摘要覆盖的原始消息，
@@ -968,6 +1025,38 @@ func injectRecentConversationHistory(ctx context.Context, chatRequest *ChatReque
 		}
 	}
 	historyMessages, historyAssistantExtras := buildHistoryMessagesWithExtrasFromStored(stored, historyTurns, maxInjectedHistoryChars)
+	if len(reportMessages) > 0 {
+		// 只把有效报告按 id 升序注入，跳过上游故障产生的垃圾答案。
+		validReports := make([]*model.Message, 0, len(reportMessages))
+		for _, reportMessage := range reportMessages {
+			if isInjectableResearchReport(reportMessage.Answer) {
+				validReports = append(validReports, reportMessage)
+			}
+		}
+		// 只取最近若干次报告并套字符预算，避免 prompt 无限膨胀。
+		if len(validReports) > maxResearchReportHistory {
+			validReports = validReports[len(validReports)-maxResearchReportHistory:]
+		}
+		reportChars := 0
+		injectable := make([]*model.Message, 0, len(validReports))
+		for i := len(validReports) - 1; i >= 0; i-- {
+			answerRunes := runeCount(strings.TrimSpace(validReports[i].Answer))
+			if reportChars+answerRunes > maxResearchReportChars && len(injectable) > 0 {
+				break
+			}
+			injectable = append(injectable, validReports[i])
+			reportChars += answerRunes
+		}
+		reportHistory := make([]relay_model.Message, 0, len(injectable)*2)
+		for i := len(injectable) - 1; i >= 0; i-- {
+			reportMessage := injectable[i]
+			reportHistory = append(reportHistory,
+				relay_model.Message{Role: "user", Content: reportMessage.OriginalQuestion},
+				relay_model.Message{Role: "assistant", Content: reportMessage.Answer},
+			)
+		}
+		historyMessages = append(reportHistory, historyMessages...)
+	}
 	if len(historyMessages) == 0 {
 		return nil, 0
 	}
@@ -1287,7 +1376,7 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 	// 托管对话直接转发当前轮用户消息；不执行本地意图路由、技能或 Agent Loop。
 	if shouldBypassLocalAgentLoop(agent) {
 		messageStatus := newSkillMessageStatsInfo(agent, relayMode, requestID, originalQuestion, "",
-			nil, extractUploadedFilesFromMessages(chatRequest.Messages), normalizeRequestSource(chatRequest.Source))
+			nil, extractUploadedFilesFromMessages(chatRequest.Messages, agent.Eid), normalizeRequestSource(chatRequest.Source))
 		messageStatus.StepSender = NewProcessSender(c, requestID, &chatRequest, messageStatus)
 		logger.Infof(ctx, "【外接智能体】Dify 对话直接执行，跳过本地 Agent Loop：agent_id=%d", agent.AgentID)
 		processChatRequestV2(c, &chatRequest, ctx, messageStatus)
@@ -1327,13 +1416,21 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		}
 	}
 
-	if shouldDisableKnowledgeSearchForUser(agent, currentUser) {
+	workAIKnowledgeDisabled := shouldDisableKnowledgeSearchForUser(agent, currentUser)
+	c.Set("workai_knowledge_disabled", workAIKnowledgeDisabled)
+	if workAIKnowledgeDisabled {
 		clearKnowledgeSearchScope(&chatRequest)
 		logger.Infof(c.Request.Context(), "【知识库限制】WorkAI 注册用户禁用知识库检索: userID=%d, eid=%d, agentID=%d", currentUserID, agent.Eid, agent.AgentID)
 	}
 
 	// 探讨/录音应用自由探讨模式：若无显式指定单文件或知识库，自动挂载当前老板独立个人知识库 (Slice 2)
 	autoAttachPersonalLibraryIfFreeDiscussion(c.Request.Context(), agent, currentUserID, &chatRequest)
+	// 对话型(Prompt/Hub)智能体关联知识库：服务端硬锁管理员配置的空间/知识库范围，阻断客户端篡改越权
+	boundHubKB := applyAgentBoundKnowledgeScope(c, agent, &chatRequest)
+	if boundHubKB {
+		logger.Infof(c.Request.Context(), "【知识范围】对话型智能体已锁定管理员配置的知识库范围：agent_id=%d，空间数=%d，知识库数=%d，公开免鉴权=%t",
+			agent.AgentID, len(chatRequest.SpaceIDs), len(chatRequest.KnowledgeBaseIDs), shouldSkipKBUserPermission(c, agent))
+	}
 	// 兼容前端只传当前轮消息：按 conversation_id 自动补最近几轮历史，并做长度预算裁剪，避免上下文超限。
 	historyAssistantExtras, historyAssistantCount := injectRecentConversationHistory(c.Request.Context(), &chatRequest, agent.Eid, currentUserID)
 
@@ -1354,7 +1451,7 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 	// 处理手动触发技能 (/skillname)
 	// 如果用户问题以 / 开头，尝试直接匹配技能
 	if strings.HasPrefix(originalQuestion, "/") {
-		skillName := strings.TrimPrefix(strings.Split(originalQuestion, " ")[0], "/")
+		skillName := parseManualSkillName(originalQuestion)
 		blockedRequestID := helper.GetRequestID(c.Request.Context())
 		if blockedRequestID == "" {
 			blockedRequestID = fmt.Sprintf("req-%d", time.Now().UnixNano())
@@ -1375,7 +1472,7 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		// 直接进入技能执行流程
 		requestId := requestID
 
-		messageStatus := newSkillMessageStatsInfo(agent, relayMode, requestId, originalQuestion, "", &scope, extractUploadedFilesFromMessages(chatRequest.Messages), normalizeRequestSource(chatRequest.Source))
+		messageStatus := newSkillMessageStatsInfo(agent, relayMode, requestId, originalQuestion, "", &scope, extractUploadedFilesFromMessages(chatRequest.Messages, agent.Eid), normalizeRequestSource(chatRequest.Source))
 		messageStatus.SkillSnapshot = skill.GetManager().CreateRunSnapshot(agent.Eid, requestId, scope)
 		stepSender := NewProcessSender(c, requestId, &chatRequest, messageStatus)
 		messageStatus.StepSender = stepSender
@@ -1400,7 +1497,7 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 
 	runScope := buildSkillRunScope(ctx, agent, agent.Eid, ".", requestId)
 
-	messageStatus := newSkillMessageStatsInfo(agent, relayMode, requestId, originalQuestion, rewrittenQuestion, &runScope, extractUploadedFilesFromMessages(chatRequest.Messages), normalizeRequestSource(chatRequest.Source))
+	messageStatus := newSkillMessageStatsInfo(agent, relayMode, requestId, originalQuestion, rewrittenQuestion, &runScope, extractUploadedFilesFromMessages(chatRequest.Messages, agent.Eid), normalizeRequestSource(chatRequest.Source))
 	stepSender := NewProcessSender(c, requestId, &chatRequest, messageStatus)
 	messageStatus.StepSender = stepSender
 	runnableSkillPathSet, skillSnapshot := prepareIntentRoutingPrerequisites(
@@ -1450,9 +1547,39 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		return
 	}
 
+	var resolvedTrackChannel *model.Channel
+	var resolvedTrackModel string
+	var resolvedModelCaps rag.ModelCapabilities
+	var multimodalOutcome multimodalPreparationOutcome
+	var preSourcePlan ragSourcePlan
+	if agentSupportsKnowledgeRAG(agent) && (agenticRAGEnabled(agent.Eid) || multimodalEarlyFusionEnabled(agent.Eid) || boundHubKB) {
+		if ch, mdl, resolveErr := resolveExecutionChannel(ctx, agent, chatRequest.Model); resolveErr == nil {
+			resolvedTrackChannel = ch
+			resolvedTrackModel = mdl
+			resolvedModelCaps = rag.ResolveModelCapabilities(agent.Eid, ch, mdl)
+			if messageStatus.ThinkingMode == 0 {
+				messageStatus.ThinkingMode = resolveThinkingModeForRequest(agent, mdl, chatRequest.ThinkingMode)
+			}
+		} else {
+			logger.Warnf(ctx, "【模型能力】预解析执行渠道失败，将沿用默认能力：%v", resolveErr)
+		}
+		preSourcePlan = buildRAGSourcePlan(ctx, c, &chatRequest, agent)
+		multimodalOutcome = prepareMultimodalRetrievalContext(ctx, agent, &chatRequest, messageStatus, resolvedModelCaps, preSourcePlan, nil)
+	}
+
+	// 临时文档附件解析注入（支持 Prompt 对话型智能体直接阅读合同/PDF/Word 并结合关联知识库对照审核）
+	prepareChatDocumentAttachments(ctx, c, agent, &chatRequest, messageStatus, resolvedTrackChannel, resolvedTrackModel, nil)
+
+	// Track 3：超大规模批量独立多题分治轨（如 20-50+ 题库核对），在灰度开启时跳过单意图3子问改写。
+	if tryHandleBatchQAMapReduce(c, &chatRequest, ctx, agent, messageStatus, resolvedTrackChannel, resolvedTrackModel, requestId) {
+		return
+	}
+
 	// 意图识别与路由 (Intent Classification & Routing)
-	// 单文档普通问答先消解检索指代；规范探讨 Agent 继续走完整意图识别。
-	skipIntent := shouldSkipIntentClassification(&chatRequest, agent)
+	// 单文档普通问答先消解检索指代；原生视觉驱动 Agentic 轨跳过纯文本意图分类，
+	// 防止模型看到截图前就被纯文本指令（如“帮我核对一下”）误判为 CHITCHAT 或提前拒答。
+	boundHubOnDemand := boundHubKB && resolvedModelCaps.SupportsToolCalls
+	skipIntent := shouldSkipIntentClassification(&chatRequest, agent) || multimodalOutcome.UseNativeVisionTrack || boundHubOnDemand
 	if skipIntent && chatRequest.DatasetIsSoloDocument() {
 		normalizeSoloDocumentFollowUp(ctx, agent, &chatRequest, messageStatus, currentAttachmentTypes)
 	}
@@ -1475,10 +1602,15 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		intentConversation := buildIntentConversationFromMessages(chatRequest.Messages, query, maxIntentConversationItems)
 		skillCandidateQuery := buildIntentSkillCandidateQuery(query, intentConversation)
 		autoMatchSkills := buildIntentSkillCandidates(agent, &chatRequest, skillCandidateQuery, runScope, runnableSkillPathSet)
+		scopedMultiDoc := preSourcePlan.HasDirectories || len(chatRequest.FileIDs) > 1
+		if !scopedMultiDoc && len(chatRequest.FileIDs) == 1 && hasDirectoryFileIDsFunc(ctx, agent.Eid, chatRequest.FileIDs) {
+			scopedMultiDoc = true
+		}
 		intentReq := &rag.IntentClassificationRequest{
 			Query:           query,
 			Conversation:    intentConversation,
 			AttachmentTypes: currentAttachmentTypes,
+			ScopedMultiDoc:  scopedMultiDoc,
 		}
 		logger.Debugf(ctx, "Intent classification conversation injected: items=%d", len(intentConversation))
 
@@ -1560,11 +1692,19 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		// 处理意图分支
 		switch classificationResult.Intent {
 		case "CHITCHAT":
+			// 绑定知识库的 Prompt 智能体在闲聊时直接交主模型按原角色指令生成，避免分类器默认答复破坏人设。
+			if isBoundKnowledgeHubAgent(agent) {
+				messageStatus.RouterResult = &RouterResult{
+					IntentClassificationResult: classificationResult,
+				}
+				processChatRequestV2(c, &chatRequest, ctx, messageStatus)
+				return
+			}
 			// 修复 BUG #1133244388001005148: 如果闲聊回答为空，使用拒答文案。
 			// 仅在固定回复模式下直接返回固定文案；continue 模式交给模型继续生成（带兜底提示词）。
 			// Decision models classify without generating an Answer. Let the answer
 			// model respond instead of treating that as an out-of-range rejection.
-			if classificationResult.Answer == "" && classificationResult.Reasoning != "decision:jev" {
+			if classificationResult.Answer == "" && !classificationResult.FromDecisionModel {
 				outOfRangeConfig, _ := agent.GetOutOfRangeReplyConfig()
 				if outOfRangeConfig != nil && outOfRangeConfig.Enable && outOfRangeConfig.Mode != "continue" && outOfRangeConfig.Reply != "" {
 					stepSender.SendOutOfRangeReply()
@@ -1690,10 +1830,121 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		}
 	}
 
+	if agentSupportsKnowledgeRAG(agent) {
+		sourcePlan := buildRAGSourcePlan(ctx, c, &chatRequest, agent)
+		messageStatus.knowledgeQA = !isDiscussionAgentAuthorized(agent) && (sourcePlan.KnowledgeBase || sourcePlan.SoloFile || sourcePlan.WikiSearch || sourcePlan.SoloWiki)
+		workAIOnDemand := agent.AgentUsage == model.AgentUsageWorkAI &&
+			!workAIKnowledgeDisabled &&
+			!sourcePlan.KnowledgeBase && !sourcePlan.WikiSearch && !sourcePlan.SoloFile && !sourcePlan.SoloWiki &&
+			agenticRAGEnabled(agent.Eid) &&
+			resolvedModelCaps.SupportsToolCalls
+		promptBoundOnDemand := boundHubOnDemand && sourcePlan.KnowledgeBase
+		onDemandMode := workAIOnDemand || promptBoundOnDemand
+		useAgenticTrack := onDemandMode ||
+			selectRAGExecutionTrack(agent.Eid, agent, &chatRequest, messageStatus, resolvedModelCaps, sourcePlan, multimodalOutcome.HasImages) == ragTrackAgentic
+		if useAgenticTrack {
+			execChannel, execModel, chanErr := resolvedTrackChannel, resolvedTrackModel, error(nil)
+			if execChannel == nil || execModel == "" {
+				execChannel, execModel, chanErr = resolveExecutionChannel(ctx, agent, chatRequest.Model)
+			}
+			if chanErr == nil && execChannel != nil && execModel != "" {
+				origMessages := append([]relay_model.Message(nil), chatRequest.Messages...)
+				origTools := append([]relay_model.Tool(nil), chatRequest.Tools...)
+
+				registry := getOrCreateRequestSourceRegistry(c)
+				var knowledgeRuntime *relayKnowledgeToolRuntime
+				effectivePlan := sourcePlan
+				if workAIOnDemand {
+					knowledgeRuntime, effectivePlan = buildWorkAIOnDemandKnowledgeRuntime(c, ctx, agent, &chatRequest, messageStatus, registry)
+				} else {
+					knowledgeRuntime = newRelayKnowledgeToolRuntime(c, agent, &chatRequest, messageStatus, sourcePlan, registry)
+				}
+				knowledgeRuntime.SetExecutionTarget(execChannel, execModel)
+				addedKnowledgeTools := injectKnowledgeToolsForAgenticRAG(&chatRequest, effectivePlan)
+				injectGlobalToolsToChatRequest(&chatRequest, ctx)
+				injectDiscussionContextToolsIfEnabled(&chatRequest.Tools, agent, ctx)
+				if workAIOnDemand {
+					appendStableSystemPrompt(&chatRequest.Messages, buildWorkAIOnDemandRAGSystemPrompt(agenticRAGMaxSearchTurns(), multimodalOutcome.HasImages))
+				} else if promptBoundOnDemand {
+					appendStableSystemPrompt(&chatRequest.Messages, buildBoundPromptRAGSystemPrompt(agenticRAGMaxSearchTurns(), multimodalOutcome.HasImages))
+				} else {
+					appendStableSystemPrompt(&chatRequest.Messages, buildAgenticRAGSystemPrompt(agenticRAGMaxSearchTurns(), multimodalOutcome.HasImages))
+				}
+
+				agenticStart := time.Now()
+				c.Set(agenticRAGModeContextKey, true)
+				c.Set(agenticRAGOptionalModeContextKey, onDemandMode)
+				c.Set(agenticRAGRuntimeContextKey, knowledgeRuntime)
+				c.Set(agenticRAGFallbackToFastContextKey, false)
+				c.Set(agenticRAGFallbackReasonContextKey, "")
+				c.Set(agenticRAGAttachmentTypesContextKey, currentAttachmentTypes)
+				c.Set(agentInitialStreamPhaseContextKey, agentStreamPhasePlanning)
+				logger.Infof(ctx, "【Agentic检索】进入边思考边检索深度轨：企业%d，模型=%s，工具数=%d，带图=%t，按需模式=%t",
+					agent.Eid, execModel, len(chatRequest.Tools), multimodalOutcome.HasImages, onDemandMode)
+
+				runAgentLoop(c, requestCtx, agent, &chatRequest, messageStatus, execModel, relayMode, int(config.CHANNEL_RETRY_TIMES), execChannel)
+
+				fallbackToFast := c.GetBool(agenticRAGFallbackToFastContextKey)
+				fallbackReason := c.GetString(agenticRAGFallbackReasonContextKey)
+				c.Set(agenticRAGModeContextKey, false)
+				c.Set(agenticRAGOptionalModeContextKey, false)
+				c.Set(agenticRAGRuntimeContextKey, nil)
+				c.Set(agenticRAGFallbackToFastContextKey, false)
+				c.Set(agenticRAGFallbackReasonContextKey, "")
+				c.Set(agenticRAGAttachmentTypesContextKey, nil)
+				if !fallbackToFast {
+					if !onDemandMode || knowledgeRuntime.SearchRounds() > 0 {
+						obsQuery := messageStatus.RewrittenQuestion
+						if obsQuery == "" {
+							obsQuery = messageStatus.OriginalQuestion
+						}
+						agenticObs := map[string]interface{}{
+							"track":              string(ragTrackAgentic),
+							"model_capabilities": resolvedModelCaps,
+							"search_rounds":      knowledgeRuntime.SearchRounds(),
+							"fallback_triggered": false,
+							"native_vision":      multimodalOutcome.UseNativeVisionTrack,
+							"on_demand_mode":     onDemandMode,
+						}
+						if visible, ok := c.Get("agentic_model_evidence"); ok {
+							agenticObs["answer_context"] = visible
+						}
+						if evidenceTraces, ok := c.Get("rag_evidence_judge_traces"); ok {
+							agenticObs["evidence_judge"] = evidenceTraces
+						}
+						if droppedSources, ok := c.Get("rag_dropped_sources"); ok {
+							agenticObs["dropped_sources"] = droppedSources
+						}
+						chatdebug.RecordRAG(ctx, obsQuery, registry.Snapshot(), nil, time.Since(agenticStart).Milliseconds(), agenticObs, nil)
+					}
+					return
+				}
+				logger.Warnf(ctx, "【Agentic检索】首轮协议不兼容（原因=%s），已无缝回退至标准检索链路：企业%d，模型=%s", fallbackReason, agent.Eid, execModel)
+				chatRequest.Messages = origMessages
+				chatRequest.Tools = removeToolsByName(origTools, addedKnowledgeTools)
+				c.Set(agentInitialStreamPhaseContextKey, "")
+				if fallbackReason == "vision_unsupported" && multimodalOutcome.HasImages {
+					// 回退为策略 M2：先抽取图片内容用于检索，并剥离不兼容的图片部件防止下游快轨再次 400。
+					fallbackCaps := resolvedModelCaps
+					fallbackCaps.SupportsVision = false
+					prepareMultimodalRetrievalContext(ctx, agent, &chatRequest, messageStatus, fallbackCaps, sourcePlan, nil)
+					chatRequest.Messages = stripImagePartsFromLastUserMessage(chatRequest.Messages)
+				}
+				c.Set("agentic_rag_fallback_obs", map[string]interface{}{
+					"fallback_triggered": true,
+					"fallback_reason":    fallbackReason,
+					"model_capabilities": resolvedModelCaps,
+				})
+			} else if chanErr != nil {
+				logger.Warnf(ctx, "【Agentic检索】解析执行渠道失败，降级走标准检索链路：%v", chanErr)
+			}
+		}
+	}
+
 	var sources []rag.SourceReference
 	var err error
 	ragCompleted := false
-	if agent.AgentUsage != model.AgentUsageHub {
+	if agentSupportsKnowledgeRAG(agent) {
 		logger.Infof(ctx, "【网络搜索】智能体允许进入 RAG：agent_usage=%d，开始判定知识库与网络搜索分支", agent.AgentUsage)
 		retrievalSpan := requestExecutionContext.BeginStage(agentexec.StageRetrieval, nil)
 		ragStartTime := time.Now()
@@ -1727,9 +1978,21 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		if retrievalObsMap == nil {
 			retrievalObsMap = make(map[string]interface{})
 		}
+		if evidenceTraces, ok := c.Get("rag_evidence_judge_traces"); ok {
+			retrievalObsMap["evidence_judge"] = evidenceTraces
+		}
+		if droppedSources, ok := c.Get("rag_dropped_sources"); ok {
+			retrievalObsMap["dropped_sources"] = droppedSources
+		}
 		if cfg, ok := c.Get("rag_search_config_snapshot"); ok {
 			retrievalObsMap["search_config"] = cfg
 		}
+		if fallbackObs, ok := c.Get("agentic_rag_fallback_obs"); ok {
+			retrievalObsMap["agentic_fallback"] = fallbackObs
+		}
+		retrievalObsMap["track"] = string(ragTrackFast)
+		retrievalObsMap["agentic_enabled"] = agenticRAGEnabled(agent.Eid)
+		retrievalObsMap["batch_qa_enabled"] = batchQAMapReduceEnabled(agent.Eid)
 		chatdebug.RecordRAG(ctx, messageStatus.RewrittenQuestion, sources, nil, ragDuration, retrievalObsMap, err)
 		if err != nil {
 			if chatRequest.Stream {
@@ -1750,7 +2013,8 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 	if enhancedRetrieval {
 		appendStableSystemPrompt(&chatRequest.Messages, "请只依据检索来源回答。需要字段值时，确认同一份资料中对象和字段的对应关系；证据不足时说明本次未找到可核验证据，不得推断文档不存在该信息，也不得拼接不同资料中的内容。")
 	}
-	if enhancedRetrieval && ragCompleted && len(sources) == 0 && shouldApplyOutOfRangeReply(currentAttachmentTypes) {
+	if enhancedRetrieval && ragCompleted && len(sources) == 0 && shouldApplyOutOfRangeReply(currentAttachmentTypes) &&
+		!(agent.AgentUsage == model.AgentUsageWorkAI && !chatRequest.DatasetIsKnowledgeBase()) {
 		stepSender.SendOutOfRangeReply()
 		handleOutOfRangeReply(c, &chatRequest, agent, "本次未找到可核验证据。", requestId, relayMode, messageStatus)
 		return
@@ -1815,6 +2079,11 @@ func handleChatRequest(c *gin.Context, body []byte, agent *model.Agent, relayMod
 		chatRequest.Tools = withoutWebFetchTool(chatRequest.Tools)
 	}
 	if len(chatRequest.Tools) > 0 {
+		// 快速检索后仍允许调用全局工具。没有显式工具或技能时，首轮可能已经是终答。
+		if len(sources) > 0 && !hadRequestToolsBeforeGlobalInjection &&
+			(messageStatus.RouterResult == nil || messageStatus.RouterResult.Skill == nil) {
+			c.Set(fastRAGAnswerContextKey, true)
+		}
 		if shouldUseRAGAnsweringInitialPhase(messageStatus, ragCompleted, hadRequestToolsBeforeGlobalInjection, chatRequest.Tools) {
 			c.Set(agentInitialStreamPhaseContextKey, agentStreamPhaseAnswering)
 			logger.Debugf(ctx, "【网络搜索】RAG 后仅注入全局工具，Agent Loop 初始流式阶段设为 answering")
@@ -1961,8 +2230,53 @@ func executeSkill(c *gin.Context, chatRequest *ChatRequest, requestCtx context.C
 		return
 	}
 
+	// WorkAI（小助理）在执行技能时按需融合企业知识库只读检索工具：
+	// 权限不限制（受限于用户自身可读权限与注册用户禁用策略），流程上由模型按需决定是否调用。
+	var skillKnowledgeRuntime *relayKnowledgeToolRuntime
+	var skillKnowledgeRegistry *RequestSourceRegistry
+	skillKnowledgeStart := time.Now()
+	if agent != nil && agent.AgentUsage == model.AgentUsageWorkAI && !c.GetBool("workai_knowledge_disabled") {
+		skillKnowledgeRegistry = getOrCreateRequestSourceRegistry(c)
+		rt, plan := buildWorkAIOnDemandKnowledgeRuntime(c, ctx, agent, chatRequest, messageStatus, skillKnowledgeRegistry)
+		if rt != nil {
+			rt.SetExecutionTarget(executionChannel, executionModel)
+			addedKBTools := injectKnowledgeToolsForAgenticRAG(chatRequest, plan)
+			if len(addedKBTools) > 0 {
+				skillKnowledgeRuntime = rt
+				c.Set(agenticRAGRuntimeContextKey, rt)
+				c.Set(agenticRAGOptionalModeContextKey, true)
+				appendStableSystemPrompt(&chatRequest.Messages, buildWorkAISkillKnowledgePrompt())
+				logger.Infof(ctx, "【技能运行】已为小助理技能 %s 挂载按需知识库检索工具: tools=%v", matchedSkill.Name, addedKBTools)
+			}
+		}
+	}
+
 	retryTimes := config.CHANNEL_RETRY_TIMES
 	runAgentLoop(c, requestCtx, messageStatus.AgentModel, chatRequest, messageStatus, executionModel, messageStatus.RelayMode, int(retryTimes), executionChannel)
+
+	if skillKnowledgeRuntime != nil {
+		c.Set(agenticRAGRuntimeContextKey, nil)
+		c.Set(agenticRAGOptionalModeContextKey, false)
+		if skillKnowledgeRuntime.SearchRounds() > 0 && skillKnowledgeRegistry != nil {
+			obsQuery := messageStatus.RewrittenQuestion
+			if obsQuery == "" {
+				obsQuery = messageStatus.OriginalQuestion
+			}
+			skillObs := map[string]interface{}{
+				"track":          "workai_skill_on_demand",
+				"skill_name":     matchedSkill.Name,
+				"search_rounds":  skillKnowledgeRuntime.SearchRounds(),
+				"on_demand_mode": true,
+			}
+			if evidenceTraces, ok := c.Get("rag_evidence_judge_traces"); ok {
+				skillObs["evidence_judge"] = evidenceTraces
+			}
+			if droppedSources, ok := c.Get("rag_dropped_sources"); ok {
+				skillObs["dropped_sources"] = droppedSources
+			}
+			chatdebug.RecordRAG(ctx, obsQuery, skillKnowledgeRegistry.Snapshot(), nil, time.Since(skillKnowledgeStart).Milliseconds(), skillObs, nil)
+		}
+	}
 }
 
 func buildSystemControlPrompt() string {
@@ -2293,11 +2607,15 @@ func buildFinalRerankItems(sources []rag.SourceReference) ([]rag.SearchResultIte
 		usedIDs[candidateID] = struct{}{}
 		originals[candidateID] = source
 		items = append(items, rag.SearchResultItem{
-			ChunkID:   candidateID,
-			FileID:    source.FileID,
-			LibraryID: source.KnowledgeBaseID,
-			Content:   source.Content,
-			Score:     source.Score,
+			ChunkID:             candidateID,
+			FileID:              source.FileID,
+			LibraryID:           source.KnowledgeBaseID,
+			Content:             source.Content,
+			Score:               source.Score,
+			EvidenceScore:       source.EvidenceScore,
+			EvidenceJudged:      source.EvidenceJudged,
+			EvidenceInitialRank: source.EvidenceInitialRank,
+			EvidenceRank:        source.EvidenceRank,
 		})
 	}
 	return items, originals
@@ -2862,12 +3180,16 @@ func prepareMessagesForStorage(messages []relay_model.Message) []relay_model.Mes
 		}
 	}
 
-	// 从末尾向前查找最后一条 user 消息
+	// 从末尾向前查找最后一条 user 消息，并剥离运行时注入的临时附件正文块避免污染数据库
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == "user" {
+			userMsg := messages[i]
+			userMsg.Content = rewriteMessageText(userMsg.Content, func(text string, _, _ int) string {
+				return stripInjectedChatAttachmentBlock(text)
+			})
 			result := make([]relay_model.Message, 0, len(infoMessages)+1)
 			result = append(result, infoMessages...)
-			result = append(result, messages[i])
+			result = append(result, userMsg)
 			return result
 		}
 	}
@@ -3312,8 +3634,8 @@ func RelayTextHelper(c *gin.Context, messageStatus *MessageStatsInfo) (result *r
 		return openai.ErrorWrapper(err, "invalid_text_request", http.StatusBadRequest)
 	}
 
-	// Inject global tools for skill path
-	if messageStatus.RouterResult != nil && messageStatus.RouterResult.Skill != nil {
+	// Inject global tools for skill path (skip when already in final answering phase)
+	if messageStatus.RouterResult != nil && messageStatus.RouterResult.Skill != nil && getAgentStreamPhase(c) != agentStreamPhaseAnswering {
 		injectedTools := buildToolSetForSkill(ctx, messageStatus.RouterResult.Skill)
 		textRequest.Tools = mergeToolsByName(textRequest.Tools, injectedTools)
 		injectGlobalToolsToGeneralRequest(textRequest, ctx)
@@ -3371,9 +3693,12 @@ func RelayTextHelper(c *gin.Context, messageStatus *MessageStatsInfo) (result *r
 	systemPromptReset := false
 	if supportsSystemRole(agent.ChannelType) {
 		memSvc := service.NewAgentMemoryService()
-
-		// 从用户最新消息中提取 Query，用于筛选相关的 Agent 记忆
-		userQuery := getLastUserMessage(textRequest.Messages)
+		userQuery := messageStatus.OriginalQuestion
+		if messageStatus.knowledgeQA {
+			memSvc = service.NewKnowledgeQAMemoryService()
+		} else {
+			userQuery = getLastUserMessage(textRequest.Messages)
+		}
 
 		// 提取当前请求的工具名列表，用于筛选相关的工具教训
 		var toolNames []string
@@ -3396,6 +3721,9 @@ func RelayTextHelper(c *gin.Context, messageStatus *MessageStatsInfo) (result *r
 		prependContextToLastUserMessage(textRequest.Messages, dynamicMemory)
 		promptChanged := systemPromptReset || userMemory != "" || dynamicMemory != ""
 		if userMemory != "" || dynamicMemory != "" {
+			if messageStatus.knowledgeQA {
+				appendStableSystemPrompt(&textRequest.Messages, "记忆仅用于个性化和理解用户要求，不能作为本轮事实、判定或引用的依据。")
+			}
 			logger.Infof(ctx, "【记忆注入】已按稳定与请求相关内容注入记忆: eid=%d, agent_id=%d, user_id=%d", agent.Eid, agent.AgentID, user_id)
 		}
 		if promptChanged {
@@ -3710,6 +4038,9 @@ func RelayTextHelper(c *gin.Context, messageStatus *MessageStatsInfo) (result *r
 		if usage == nil {
 			return
 		}
+		if c.GetBool(agenticRAGModeContextKey) && chatdebug.GetTrace(ctx) != nil {
+			c.Set("agentic_model_evidence", agenticModelEvidence(textRequest.Messages, getRequestSourceRegistryIfPresent(c)))
+		}
 		chatdebug.RecordLLMWithCacheUsage(ctx, textRequest.Model, textRequest.Messages, response,
 			int64(usage.PromptTokens), int64(usage.CompletionTokens), time.Since(startTime).Milliseconds(), err, cacheUsage, llmParams)
 	}
@@ -3750,7 +4081,9 @@ func RelayTextHelper(c *gin.Context, messageStatus *MessageStatsInfo) (result *r
 	}
 
 	// ⭐ 统一处理引用分析步骤（使用 StepSender）
-	if originalChatRequest.EnableProcessSteps && textRequest.Stream {
+	// Agent Loop 内部轮次绝不能提前发送 ref_analysis（否则会在工具调用前误报“未引用检索来源”）；
+	// Agent Loop 统一在最终答复完成后发送一次 ref_analysis。
+	if originalChatRequest.EnableProcessSteps && textRequest.Stream && !isInternalAgentStreamTurn(c) {
 		sendReferenceAnalysisStep(c, ctx, messageStatus, responseContent)
 	}
 	markDeferredStreamDone(c)

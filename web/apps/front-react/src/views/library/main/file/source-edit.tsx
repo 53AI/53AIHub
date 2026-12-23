@@ -13,6 +13,7 @@ import { t } from "@/locales";
 import { useFileMode } from "@/hooks/useFileMode";
 import { useEditConflict } from "@/hooks/useEditConflict";
 import chunksApi, { type KnowledgeChunk } from "@/api/modules/chunks";
+import { resolveFilePreviewUrl } from "@/hooks/useFilePreviewUrl";
 import filesApi from "@/api/modules/files";
 import { debounce, isOfficeFile } from "@km/shared-utils";
 import { api_host } from "@/utils/config";
@@ -36,9 +37,9 @@ export function SourceEditView() {
   // State
   const [editContent, setEditContent] = useState("");
   const [initialContent, setInitialContent] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
+  const [isSaving] = useState(false);
   const [isInit, setIsInit] = useState(false);
-  const [chunks, setChunks] = useState<KnowledgeChunk[]>([]);
+  const [, setChunks] = useState<KnowledgeChunk[]>([]);
 
   const lockTimerRef = useRef<NodeJS.Timeout | null>(null);
   const ueditorRef = useRef<{
@@ -53,10 +54,8 @@ export function SourceEditView() {
   const hasWpsChangesRef = useRef(false);
 
   // Subscribe to store state correctly using selectors
-  const files = useLibraryStore((state) => state.files);
-  const currentFileId = useLibraryStore((state) => state.currentFileId);
-  const currentFile = files.find((item) => item.id === currentFileId);
-  const libraryId = params.id;
+  // 走 store getter，兼容深链接直达（文件不在按层加载的 files 中）
+  const currentFile = useLibraryStore((state) => state.currentFile());
   const fileId = params.fid;
 
   // Check for unsaved changes
@@ -160,7 +159,8 @@ export function SourceEditView() {
     if (!currentFile || !fileId) return;
 
     if (currentFile.file_ext === "html") {
-      const res = await fetch(currentFile.file_url);
+      const previewUrl = await resolveFilePreviewUrl(currentFile.id, currentFile.file_url);
+      const res = await fetch(previewUrl || currentFile.file_url);
       const text = await res.text();
       setEditContent(text);
       setInitialContent(text);

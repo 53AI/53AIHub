@@ -59,7 +59,7 @@ export function AddSkillModal({
         setWorkAiAgents(
           list.filter((a) => a.agent_usage === AGENT_USAGES.WORK_AI),
         );
-      } catch (error) {
+      } catch (_error) {
         if (!cancelled) setWorkAiAgents([]);
       }
     })();

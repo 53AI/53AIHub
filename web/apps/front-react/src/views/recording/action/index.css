@@ -1,0 +1,41 @@
+/* 内容区启用容器查询：软模式下页面左侧有应用侧栏 + 模块侧栏两列侧边栏，
+   视口断点（md/lg）无法反映实际可用宽度，工具栏改按内容区实际宽度响应。
+   与 memory/index.css 同一套思路，但类名独立（.action-*），
+   避免将来改记忆页的断点时悄悄改掉行动页。 */
+.action-content-container {
+  container-type: inline-size;
+}
+
+/* 工具栏：阶段 tab 在左，状态 / 场景筛选与批量操作靠右成组，三者同一行；
+   极窄内容放不下时换行。 */
+.action-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+/* 右侧成组：状态 → 场景 → 多选依次紧邻，不散在两端 */
+.action-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.action-toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+/* 阶段 tab：按内容收缩，右侧留给筛选与批量操作 */
+.action-stage-tabs {
+  width: fit-content;
+  min-width: 0;
+}

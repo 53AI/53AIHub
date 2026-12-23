@@ -37,7 +37,6 @@ export const CozeCN = forwardRef<CozeCNRef, CozeCNProps>(
       updateFields,
       updateInputFields,
       updateOutputFields,
-      setAgentType,
     } = useAgentForm()
     const customConfig = formData.custom_config
     const inputFields = formData.settings.input_fields

@@ -103,7 +103,6 @@ export function transformToFormData(data: any): AgentFormData {
 function transformToSaveData(formData: AgentFormData): any {
   const {
     agent_id,
-    bot_id,
     logo,
     name,
     group_id,
@@ -165,10 +164,11 @@ function transformToSaveData(formData: AgentFormData): any {
     case AGENT_TYPES.COZE_AGENT_CN:
       data.model = custom_config.coze_bot_id || ''
       break
-    case AGENT_TYPES.COZE_WORKFLOW_CN:
+    case AGENT_TYPES.COZE_WORKFLOW_CN: {
       const params = new URLSearchParams(custom_config.coze_bot_url?.split('?')[1] || '')
       data.model = `workflow-${params.get('workflow_id')}` || ''
       break
+    }
     case AGENT_TYPES.APP_BUILDER:
       data.model = custom_config.app_builder_bot_id || ''
       break
@@ -287,7 +287,7 @@ export const frontAgentAdapter: IAgentCreateAdapter = {
   },
 
   async getPlatformConfig(params) {
-    const { platform, provider_id, workspace_id, bot_id, agent_id, type } = params
+    const { platform, provider_id, workspace_id, agent_id, type } = params
     switch (platform) {
       case AGENT_TYPES.COZE_AGENT_CN:
       case AGENT_TYPES.COZE_WORKFLOW_CN:
@@ -426,9 +426,6 @@ export const frontAgentAdapter: IAgentCreateAdapter = {
 
   // 本地版（op-local）与私有化版（VITE_PRIVATE_PREM=true）隐藏知识图谱入口
   get hideKnowledgeGraph() { return isOpLocalEnv || isPrivatePrem },
-
-  // 本地版（op-local）与私有化版（VITE_PRIVATE_PREM=true）隐藏动态知识（Wiki）入口，并强制关闭
-  get hideWiki() { return isOpLocalEnv || isPrivatePrem },
 
   // ========== 分组类型常量 ==========
 

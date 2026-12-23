@@ -16,8 +16,9 @@ type syncTask struct {
 }
 
 var (
-	syncQueue    = make(chan syncTask, 1000)
-	initSyncOnce sync.Once
+	syncQueue       = make(chan syncTask, 1000)
+	initSyncOnce    sync.Once
+	ragFileObserver func(*model.File, string)
 )
 
 func initSyncWorker() {
@@ -60,6 +61,11 @@ func processSyncTask(t syncTask) {
 	}
 }
 
+// RegisterRAGFileObserver attaches a file-level RAG index reconciliation
+// notification without changing the existing files index write semantics.
+// Register once at application startup before serving requests.
+func RegisterRAGFileObserver(observer func(*model.File, string)) { ragFileObserver = observer }
+
 // SyncFileToES 统一的文件索引同步函数（异步，带重试）
 func SyncFileToES(file *model.File, operation string) {
 	initSyncOnce.Do(initSyncWorker)
@@ -76,5 +82,8 @@ func SyncFileToES(file *model.File, operation string) {
 	case syncQueue <- t:
 	default:
 		logger.SysLogf("ES sync 队列已满, 丢弃: fileID=%d, operation=%s", file.ID, operation)
+	}
+	if ragFileObserver != nil && file != nil && file.Eid > 0 {
+		ragFileObserver(file, operation)
 	}
 }

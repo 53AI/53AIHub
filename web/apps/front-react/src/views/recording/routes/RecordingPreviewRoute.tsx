@@ -9,6 +9,7 @@ import { buildUrl } from '@/utils/router'
 import { t } from '@/locales'
 import { extractFileName } from '@/views/mine/useInlineEditLite'
 import { useFullscreen } from '@/hooks/useFullscreen'
+import { ExpandSidebarButton } from '@/components/Layout/ExpandSidebarButton'
 import { useRecordingStore } from '@/stores/modules/recording'
 import { useLibraryStore } from '@/stores/modules/library'
 import { useRecordingTemplates } from '../hooks/useRecordingTemplates'
@@ -48,8 +49,8 @@ export function RecordingPreviewRoute() {
   // Flutter 面板（右侧 iframe）里的写操作同步到本预览页：
   // - 添加总结模块（create）→ RecordingPreview 重拉 fileSummaries（sum-* tab /
   //   导出菜单 / 分享 chip 跟着更新）；
-  // - 重写转写（update，如关联发言人）→ RecordingPreview 重拉转写 markdown，
-  //   转写列表的说话人 / 头像同步；
+  // - 关联发言人（update）→ RecordingPreview 重拉转写 markdown 和纪要，
+  //   转写列表与参会人员同步；
   // - 删除录音（delete）→ 退回列表首页（列表由布局层 RecordingView 监听同一
   //   消息移除该项，这里只负责导航）。
   const [panelMutation, setPanelMutation] = useState<PanelMutationEvent | null>(null)
@@ -191,21 +192,37 @@ export function RecordingPreviewRoute() {
     }
   }
 
+  // 加载 / 错误态也要有标题栏和主菜单入口：预览页的标题栏在 RecordingPreview
+  // 内部（LibraryHeader），数据没回来时它还渲染不出来，这段时间里如果不给入口，
+  // 移动端就彻底回不到主菜单。
+  const placeholderHeader = (
+    <div className="flex-none h-[52px] px-5 max-md:px-3 flex items-center gap-2 bg-white">
+      <ExpandSidebarButton />
+      <p className="text-xs text-[#9A9A9A] px-1">录音</p>
+    </div>
+  )
+
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center flex-col gap-3 text-secondary">
-        <div>{error}</div>
-        <Button type="primary" onClick={() => navigate('/recording')}>
-          返回录音列表
-        </Button>
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        {placeholderHeader}
+        <div className="flex-1 flex items-center justify-center flex-col gap-3 text-secondary">
+          <div>{error}</div>
+          <Button type="primary" onClick={() => navigate('/recording')}>
+            返回录音列表
+          </Button>
+        </div>
       </div>
     )
   }
 
   if (!file) {
     return (
-      <div className="flex-1 flex items-center justify-center">
-        <Spin size="large" description="加载中..." />
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        {placeholderHeader}
+        <div className="flex-1 flex items-center justify-center">
+          <Spin size="large" description="加载中..." />
+        </div>
       </div>
     )
   }

@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/53AI/53AIHub/model"
@@ -25,6 +27,11 @@ func recordingMemoryAmbiguousTitle(name string) bool {
 
 func recordingMemoryMentionKey(fileID int64, item recordingEntityMemoryItem) string {
 	name := item.canonicalName
+	if item.entityType == "person" && (item.identityStatus == "confirmed" || item.identityStatus == "manual_confirmed") {
+		if discriminator := strings.TrimSpace(item.attributes[recordingEntityIdentityDiscriminator]); strings.HasPrefix(discriminator, "contact:") {
+			return normalizeRecordingMemoryEntityName(discriminator)
+		}
+	}
 	if item.mentionOnlyName || item.entityType == "person" && recordingMemoryAmbiguousTitle(name) {
 		name = fmt.Sprintf("mention:%d:%s", fileID, name)
 		if discriminator := strings.TrimSpace(item.attributes[recordingEntityIdentityDiscriminator]); discriminator != "" {
@@ -32,6 +39,225 @@ func recordingMemoryMentionKey(fileID int64, item recordingEntityMemoryItem) str
 		}
 	}
 	return normalizeRecordingMemoryEntityName(name)
+}
+
+func recordingMemorySegmentIDMatchesBinding(segmentID string, segment recordingSpeakerBindingSegment) bool {
+	segmentID = strings.TrimSpace(segmentID)
+	if segmentID == "" {
+		return false
+	}
+	if start := strings.TrimSpace(segment.StartTime); start != "" && segmentID == start {
+		return true
+	}
+	if segment.SegmentIndex <= 0 {
+		return false
+	}
+	index := strconv.Itoa(segment.SegmentIndex)
+	switch segmentID {
+	case index, "segment_" + index, "segment-" + index, "seg_" + index, "seg-" + index:
+		return true
+	default:
+		return false
+	}
+}
+
+func recordingMemoryPersonNameMatchesBinding(name string, contact model.RecordingMemoryEntity, speakerLabels []string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	if isGeneratedSpeakerLabel(name) {
+		return true
+	}
+	normalized := normalizeRecordingMemoryEntityName(name)
+	if normalized == normalizeRecordingMemoryEntityName(contact.CanonicalName) {
+		return true
+	}
+	for _, alias := range decodeStringSlice(contact.AliasesJSON) {
+		if strings.TrimSpace(alias) != "" && normalized == normalizeRecordingMemoryEntityName(alias) {
+			return true
+		}
+	}
+	for _, label := range speakerLabels {
+		if strings.TrimSpace(label) != "" && normalized == normalizeRecordingMemoryEntityName(label) {
+			return true
+		}
+	}
+	return false
+}
+
+// bindRecordingEntityMemoryPeopleFromTranscript only binds a person when every
+// identity-evidence segment maps to the same explicit contact. It never infers
+// identity from speaker_id alone and preserves a user-confirmed meeting binding.
+func bindRecordingEntityMemoryPeopleFromTranscript(ctx context.Context, eid, ownerID, fileID int64, raw string, items []recordingEntityMemoryItem) ([]recordingEntityMemoryItem, error) {
+	if len(items) == 0 || eid <= 0 || ownerID <= 0 || strings.TrimSpace(raw) == "" {
+		return items, nil
+	}
+	refs := recordingSpeakerBindingRefs(raw)
+	if len(refs) == 0 {
+		return items, nil
+	}
+	contactIDs := make([]int64, 0, len(refs))
+	seenContacts := make(map[int64]struct{}, len(refs))
+	for _, ref := range refs {
+		if ref.ContactID <= 0 {
+			continue
+		}
+		if _, exists := seenContacts[ref.ContactID]; exists {
+			continue
+		}
+		seenContacts[ref.ContactID] = struct{}{}
+		contactIDs = append(contactIDs, ref.ContactID)
+	}
+	if len(contactIDs) == 0 {
+		return items, nil
+	}
+
+	db := model.DB.WithContext(ctx)
+	var contacts []model.RecordingMemoryEntity
+	if err := db.
+		Where("eid = ? AND id IN ? AND entity_type = ?", eid, contactIDs, "person").
+		Find(&contacts).Error; err != nil {
+		return nil, fmt.Errorf("query explicitly bound recording people: %w", err)
+	}
+	if len(contacts) == 0 {
+		return items, nil
+	}
+
+	byID := make(map[int64]model.RecordingMemoryEntity, len(contacts))
+	mergedIDs := make([]int64, 0)
+	for _, contact := range contacts {
+		if contact.MergedIntoID > 0 {
+			mergedIDs = append(mergedIDs, contact.MergedIntoID)
+		}
+	}
+	mergedTargets := make(map[int64]model.RecordingMemoryEntity)
+	if len(mergedIDs) > 0 {
+		var targets []model.RecordingMemoryEntity
+		if err := db.
+			Where("eid = ? AND id IN ? AND entity_type = ? AND is_deleted = ? AND merged_into_id = ?", eid, mergedIDs, "person", false, 0).
+			Find(&targets).Error; err != nil {
+			return nil, fmt.Errorf("resolve merged recording people: %w", err)
+		}
+		for _, target := range targets {
+			mergedTargets[target.ID] = target
+		}
+	}
+	for _, contact := range contacts {
+		switch {
+		case contact.MergedIntoID > 0:
+			if target, ok := mergedTargets[contact.MergedIntoID]; ok {
+				byID[contact.ID] = target
+				byID[target.ID] = target
+			}
+		case !contact.IsDeleted:
+			byID[contact.ID] = contact
+		}
+	}
+
+	for index := range items {
+		item := &items[index]
+		if item.entityType != "person" {
+			continue
+		}
+		evidence := mergeRecordingMemorySourceIDs(nil, item.identityEvidenceSegmentIDs)
+		if len(evidence) == 0 {
+			continue
+		}
+		// A manual same-meeting decision has higher priority than automatic
+		// transcript binding. Check the pre-binding key before changing identity.
+		if fileID > 0 {
+			confirmed, err := isRecordingMemoryBindingConfirmed(db, eid, ownerID, fileID, item.entityType, recordingMemoryMentionKey(fileID, *item))
+			if err != nil {
+				return nil, fmt.Errorf("check confirmed recording person binding: %w", err)
+			}
+			if confirmed {
+				continue
+			}
+		}
+
+		matchedContactID := int64(0)
+		var matchedContact model.RecordingMemoryEntity
+		covered := make(map[string]struct{}, len(evidence))
+		matchedSpeakerLabels := make([]string, 0, len(evidence))
+		seenSpeakerLabels := make(map[string]struct{}, len(evidence))
+		ambiguous := false
+		for _, ref := range refs {
+			contact, ok := byID[ref.ContactID]
+			if !ok {
+				continue
+			}
+			for _, segmentID := range evidence {
+				if !recordingMemorySegmentIDMatchesBinding(segmentID, ref.Segment) {
+					continue
+				}
+				if matchedContactID == 0 {
+					matchedContactID = contact.ID
+					matchedContact = contact
+				} else if matchedContactID != contact.ID {
+					ambiguous = true
+				}
+				covered[segmentID] = struct{}{}
+				label := strings.TrimSpace(ref.SpeakerLabel)
+				if label != "" {
+					if _, exists := seenSpeakerLabels[label]; !exists {
+						seenSpeakerLabels[label] = struct{}{}
+						matchedSpeakerLabels = append(matchedSpeakerLabels, label)
+					}
+				}
+			}
+		}
+		if ambiguous || matchedContactID <= 0 || len(covered) != len(evidence) {
+			continue
+		}
+		contact := matchedContact
+		if strings.TrimSpace(contact.CanonicalName) == "" {
+			continue
+		}
+
+		originalName := strings.TrimSpace(item.canonicalName)
+		canonicalName := strings.TrimSpace(contact.CanonicalName)
+		// Segment evidence alone is insufficient: the extracted person must
+		// also match the bound profile, one of its aliases, or that segment's
+		// explicitly bound speaker label. This prevents binding a mentioned
+		// third person to the speaker who happened to mention them.
+		if !recordingMemoryPersonNameMatchesBinding(originalName, contact, matchedSpeakerLabels) {
+			continue
+		}
+
+		aliases := append([]string{}, item.aliases...)
+		if originalName != "" && !isGeneratedSpeakerLabel(originalName) &&
+			normalizeRecordingMemoryEntityName(originalName) != normalizeRecordingMemoryEntityName(canonicalName) {
+			aliases = append(aliases, originalName)
+		}
+		for _, label := range matchedSpeakerLabels {
+			if label != "" && !isGeneratedSpeakerLabel(label) &&
+				normalizeRecordingMemoryEntityName(label) != normalizeRecordingMemoryEntityName(canonicalName) {
+				aliases = append(aliases, label)
+			}
+		}
+
+		item.canonicalName = canonicalName
+		item.mentionOnlyName = false
+		item.identityClass = "person"
+		item.identityConfidence = 1
+		item.identityStatus = "confirmed"
+		item.boundEntityID = 0
+		if contact.OwnerID == ownerID {
+			item.boundEntityID = contact.ID
+		}
+		if item.attributes == nil {
+			item.attributes = make(map[string]string)
+		}
+		item.attributes[recordingEntityIdentityPolicyKey] = "person"
+		item.attributes[recordingEntityIdentityConfidenceKey] = "1.0000"
+		item.attributes[recordingEntityIdentityStatusKey] = "confirmed"
+		item.attributes[recordingEntityIdentityDiscriminator] = fmt.Sprintf("contact:%d", contact.ID)
+		item.attributes[recordingEntityIdentityEvidenceKey] = strings.Join(evidence, ",")
+		item.identityEvidenceSegmentIDs = evidence
+		item.aliases = CleanRecordingMemoryAliases("person", canonicalName, mergeRecordingMemoryAliases(nil, aliases))
+	}
+	return items, nil
 }
 
 // 在同会议人工确认过的绑定只能复用现有活跃主体，不能因失效而重新造出来源卡。

@@ -24,7 +24,7 @@ export const AppBuilder = forwardRef<AppBuilderRef, AppBuilderProps>(
     const t = adapter.t || ((key: string) => key);
 
     // 使用 hook 获取状态和方法
-    const { agentId, formData, updateCustomConfig, updateFields } = useAgentForm();
+    const { formData, updateCustomConfig } = useAgentForm();
     const customConfig = formData.custom_config;
 
     const loadBots = async () => {

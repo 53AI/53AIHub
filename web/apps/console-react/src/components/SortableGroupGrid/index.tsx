@@ -46,7 +46,7 @@ const getGroupById = <T,>(
   groupId: number | string,
 ) => groups.find((group) => group.id === groupId);
 
-const SortableItemCard = <T,>({
+const SortableItemCard = ({
   id,
   children,
   disabled,
@@ -191,7 +191,6 @@ export const SortableGroupGrid = <T,>({
 
     // Save current internal state
     const finalInternalGroups = internalGroups;
-    const finalActiveId = activeId;
 
     // Clear internal state
     setActiveId(null);

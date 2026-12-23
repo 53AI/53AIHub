@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/53AI/53AIHub/common/logger"
@@ -8,6 +9,7 @@ import (
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // ResourceScopeQuery 查询 resource scopes 的请求参数
@@ -97,6 +99,10 @@ func ReplaceResourceScopes(c *gin.Context) {
 
 	if err := service.ReplaceResourceScopes(tx, q.ResourceID, q.ResourceType, scopes, eid); err != nil {
 		tx.Rollback()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+			return
+		}
 		logger.SysErrorf("替换资源范围失败: resource_id=%d, resource_type=%s, err=%v", q.ResourceID, q.ResourceType, err)
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
 		return

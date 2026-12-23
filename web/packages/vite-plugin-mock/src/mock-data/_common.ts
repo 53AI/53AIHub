@@ -21,16 +21,17 @@ export const mockEnterprisesCurrent = () =>
       description: 'Mock enterprise for development',
       copyright: '© 2025 Mock Enterprise',
       keywords: 'AI,Knowledge,Agent',
-      language: 'Zh',
+      // 前端 locale 约定：zh-cn / zh-tw / en / ja（见 front-react src/locales/index.ts）
+      language: 'zh-cn',
       timezone: 'UTC+8',
       template_type: 'default',
       layout_type: '1',
       type: 'enterprise',
       status: 1,
       created_time: now,
-      updated_time: now,
+      updated_time: now
     },
-    version: 1,
+    version: 1
   })
 
 export const mockEnterpriseFeatures = () =>
@@ -38,34 +39,76 @@ export const mockEnterpriseFeatures = () =>
     { feature_key: 'knowledge_base', value: true },
     { feature_key: 'agent', value: true },
     { feature_key: 'workflow', value: true },
-    { feature_key: 'prompt_management', value: true },
+    { feature_key: 'prompt_management', value: true }
   ])
 
 export const mockIsSaas = () => ok({ is_saas: false })
 
-export const mockCheckAccount = () => ok({
-  exists: true,
-  related_id: 1,
-  source: 'enterprise',
-  type: 'username',
-})
+/** mock 里「已存在的账号」，其余账号都按未注册处理（注册/忘记密码据此走通） */
+const MOCK_EXISTING_ACCOUNTS = new Set([
+  'admin',
+  'admin@mock.com',
+  '13800138000',
+  'user1',
+  'user1@mock.com'
+])
 
-export const mockLogin = () => ok({
-  access_token: 'mock-access-token-' + Date.now(),
-  user_id: 1,
-})
+export const mockCheckAccount = (_req: unknown, _params: unknown, body: unknown) => {
+  const payload = (body ?? {}) as { account?: unknown; username?: unknown }
+  const account = String(payload.account ?? payload.username ?? '').trim()
+  const exists = MOCK_EXISTING_ACCOUNTS.has(account)
+  return ok({
+    exists,
+    related_id: exists ? 1 : 0,
+    source: 'enterprise',
+    type: account.includes('@') ? 'email' : 'username'
+  })
+}
 
-export const mockSaasLogin = () => ok({
-  access_token: 'mock-access-token-' + Date.now(),
-  user_id: 1,
-  username: 'admin',
-  nickname: 'Admin',
-  is_new_user: false,
-})
+/**
+ * 密码登录
+ *
+ * 默认任意账号密码都能登录；密码填 `wrong-password` 时返回后端的
+ * 「用户名或密码错误」，账号以 `unknown` 开头时返回「record not found」，
+ * 用于 E2E 覆盖登录失败分支。
+ */
+export const mockLogin = (_req: unknown, _params: unknown, body: unknown) => {
+  const payload = (body ?? {}) as { username?: unknown; password?: unknown }
+  const username = String(payload.username ?? '')
+  const password = String(payload.password ?? '')
+
+  if (password === 'wrong-password') {
+    return {
+      __status: 400,
+      __body: { code: 5, message: 'unauthorized: username or password is incorrect', data: null }
+    }
+  }
+  if (username.startsWith('unknown')) {
+    return { __status: 404, __body: { code: 6, message: 'record not found', data: null } }
+  }
+
+  return ok({
+    access_token: 'mock-access-token-' + Date.now(),
+    user_id: 1
+  })
+}
+
+export const mockSaasLogin = () =>
+  ok({
+    access_token: 'mock-access-token-' + Date.now(),
+    user_id: 1,
+    username: 'admin',
+    nickname: 'Admin',
+    is_new_user: false
+  })
 
 export const mockLogout = () => ok(null)
 
-export const mockRegister = () => ok({ user_id: 1 })
+export const mockRegister = () =>
+  ok({
+    user_id: 1,
+    access_token: 'mock-access-token-' + Date.now()
+  })
 
 export const mockResetPassword = () => ok(null)
 
@@ -121,9 +164,14 @@ export const mockSmsSendcode = (_req: unknown, _params: unknown, body: any) => {
     const record = captchaStore.get(captchaId)
     captchaStore.delete(captchaId)
 
-    const answer = String(body?.captcha_answer ?? '').trim().toLowerCase()
+    const answer = String(body?.captcha_answer ?? '')
+      .trim()
+      .toLowerCase()
     if (!record || record.expire <= Date.now() || record.code.toLowerCase() !== answer) {
-      return { __status: 400, __body: { code: 400, message: 'invalid or expired captcha', data: null } }
+      return {
+        __status: 400,
+        __body: { code: 400, message: 'invalid or expired captcha', data: null }
+      }
     }
   }
 
@@ -136,15 +184,16 @@ export const mockSmsVerify = () => ok({ verified: true })
 
 export const mockEmailSendVerification = () => ok({})
 
-export const mockResponseCodes = () => ok({
-  codes: [
-    { code: 0, message: 'ok' },
-    { code: 1, message: 'ParamError' },
-    { code: 2, message: 'DBError' },
-    { code: 5, message: 'AuthFailed' },
-    { code: 7, message: 'UnauthorizedError' },
-  ],
-})
+export const mockResponseCodes = () =>
+  ok({
+    codes: [
+      { code: 0, message: 'ok' },
+      { code: 1, message: 'ParamError' },
+      { code: 2, message: 'DBError' },
+      { code: 5, message: 'AuthFailed' },
+      { code: 7, message: 'UnauthorizedError' }
+    ]
+  })
 
 export const commonRoutes: MockRoute[] = [
   { method: 'GET', path: '/api/version', handler: mockVersion },
@@ -171,5 +220,5 @@ export const commonRoutes: MockRoute[] = [
   { method: 'POST', path: '/api/email/send_verification', handler: mockEmailSendVerification },
   { method: 'POST', path: '/api/email/send_test', handler: mockEmailSendVerification },
   { method: 'GET', path: '/api/response_codes', handler: mockResponseCodes },
-  { method: 'POST', path: '/api/auth/sso_login', handler: mockSaasLogin },
+  { method: 'POST', path: '/api/auth/sso_login', handler: mockSaasLogin }
 ]

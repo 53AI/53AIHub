@@ -1,28 +1,12 @@
-import { useState } from 'react'
 import { useEnterpriseStore, useIsSoftStyle } from '@/stores/modules/enterprise'
 import { getPublicPath } from '@/utils/config'
-import { t } from '@/locales'
 
 import { SafeImage } from "@km/shared-components-react";import './Footer.css'
-
-interface FooterItem {
-  name: string
-  title: string
-  icon: string
-  stroke?: boolean
-}
 
 export function Footer({ fixed = true }: { fixed?: boolean }) {
 
   const enterpriseStore = useEnterpriseStore()
   const isSoftStyle = useIsSoftStyle()
-
-  // 移动端底部导航栏
-  const [footerList] = useState<FooterItem[]>([
-    { name: 'Agent', title: t('module.agent'), icon: 'agent', stroke: true },
-    { name: 'Prompt', title: t('module.prompt'), icon: 'prompt', stroke: true },
-    { name: 'Toolkit', title: t('module.toolbox'), icon: 'toolkit', stroke: true }
-  ])
 
   const copyright = enterpriseStore.copyright?.toLowerCase()
   const icpLicense = enterpriseStore.template_style_info?.icp_license

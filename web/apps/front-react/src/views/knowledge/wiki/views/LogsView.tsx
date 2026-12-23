@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
-import { Spin } from "antd";
+import { Typography,  Spin } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSpaceStore } from "@/stores/modules/space";
 import wikiApi from "@/api/modules/wiki";
@@ -16,7 +16,6 @@ const PAGE_SIZE = 20;
  * 日志视图：支持滚动加载
  */
 const LogsView: React.FC = () => {
-  const navigate = useNavigate();
   const spaceId = useSpaceStore((state) => state.spaceId);
   const [items, setItems] = useState<WikiLogItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -135,7 +134,7 @@ const LogCard: React.FC<{ log: WikiLogItem }> = ({ log }) => {
           </span>
         )}
         <OverflowTooltip>
-          <h3 className="text-sm text-main flex-1 truncate">{docTitle || action}</h3>
+          <Typography.Text ellipsis={{ tooltip: docTitle || action }} className="!block text-sm text-main flex-1">{docTitle || action}</Typography.Text>
         </OverflowTooltip>
         {timeText && (
           <span className="text-[#9CA3AF] text-xs shrink-0">{timeText}</span>

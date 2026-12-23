@@ -53,7 +53,7 @@
  * - 可选接口（transcriptionExport / summaries / insightPage）失败 → 对应 tab 内容为空，tab 仍展示
  * - 401/403/404 全部归 share.link_expired 文案
  */
-import { useEffect, useMemo, useState, lazy } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Spin, Empty, Button } from 'antd';
 import recordingApi from '@/api/modules/recording';
@@ -74,8 +74,6 @@ import {
   SnapshotTabContent,
 } from './recording';
 import { type TabState, buildTabState, stripLastExtension, sumTabKey } from './recording/buildTabState';
-
-const MarkdownViewer = lazy(() => import('@/components/FileViewer/MarkdownViewer'));
 
 /**
  * 实时分支的 5 个接口结果容器 —— 失败时该字段为 null（不抛错），
@@ -147,7 +145,7 @@ export function ShareRecordingLiveView() {
     summaries: [],
     insightPage: null,
   });
-  const [errors, setErrors] = useState<LiveErrors>({});
+  const [, setErrors] = useState<LiveErrors>({});
 
   // 进入页面就开始预加载 MarkdownViewer。sum-* tab 用它渲染，不预加载的话
   // 首次切到 sum-* tab 时 Suspense fallback（小 Spin）会闪一下。

@@ -1,5 +1,5 @@
 import { useEffect, useState, ReactNode } from 'react'
-import { Button, message } from 'antd'
+import { Button, message, Spin } from 'antd'
 import { useLibraryStore } from '@/stores/modules/library'
 import { PERMISSION_TYPE, RESOURCE_TYPE, type PermissionType } from './constant'
 import { PermissionEmpty } from './empty'
@@ -23,10 +23,21 @@ export function PermissionFrame({
 
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [isSended, setIsSended] = useState(false)
+  const [isTimedOut, setIsTimedOut] = useState(false)
 
   // currentFile is a method in zustand store
   const currentFile = libraryStore.currentFile()
   const permission = typeof currentFile?.permission === 'number' ? currentFile.permission : PERMISSION_TYPE.loading
+
+  // 权限长时间停在 loading（详情接口慢/失败）时给兜底，避免右侧整块空白且无任何反馈
+  useEffect(() => {
+    if (permission !== PERMISSION_TYPE.loading) {
+      setIsTimedOut(false)
+      return
+    }
+    const timer = window.setTimeout(() => setIsTimedOut(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [permission])
 
   useEffect(() => {
     if (permission > required) {
@@ -73,7 +84,17 @@ export function PermissionFrame({
   }, [])
 
   if (permission === PERMISSION_TYPE.loading) {
-    return null
+    // 加载中给可见反馈；长时间停在 loading 则给重试出口，避免右侧整块空白无提示
+    return isTimedOut ? (
+      <div className="permission-frame-timeout">
+        <span>文件权限加载超时，请刷新页面重试</span>
+        <Button onClick={() => window.location.reload()}>刷新重试</Button>
+      </div>
+    ) : (
+      <div className="permission-frame-loading">
+        <Spin size="large" />
+      </div>
+    )
   }
 
   if (permission < required) {

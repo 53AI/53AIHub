@@ -64,6 +64,14 @@ func (s *RecordingMemoryEntityService) MergeMany(ctx context.Context, userID int
 		if source.EntityType != target.EntityType {
 			return nil, ErrRecordingEntityMemoryCrossType
 		}
+		// 在调用 LLM 之前拒绝以本人身份实体为来源，避免无意义的模型消耗。
+		protected, err := isProtectedSelfPerson(model.DB.WithContext(ctx), s.eid, userID, source.ID)
+		if err != nil {
+			return nil, err
+		}
+		if protected {
+			return nil, ErrRecordingSelfPersonProtected
+		}
 		sources = append(sources, source)
 	}
 
@@ -180,7 +188,7 @@ func migrateRecordingMemoryFact(tx *gorm.DB, eid, userID, targetID int64, fact m
 		Update("entity_id", targetID).Error
 }
 
-// migrateRecordingMemoryEntityRelations 把来源实体的关联迁移到基底，并按 (低ID, 高ID) 去重。
+// migrateRecordingMemoryEntityRelations 把来源实体的关联迁移到基底；手动 related 是双向关系，按 ID 规范化，自动语义关系保留 from → to 方向。
 func migrateRecordingMemoryEntityRelations(tx *gorm.DB, eid, userID, sourceID, targetID int64) error {
 	var sourceRelations []model.RecordingMemoryEntityRelation
 	if err := tx.Where("eid = ? AND owner_id = ? AND (entity_id = ? OR related_entity_id = ?)", eid, userID, sourceID, sourceID).Find(&sourceRelations).Error; err != nil {
@@ -190,19 +198,44 @@ func migrateRecordingMemoryEntityRelations(tx *gorm.DB, eid, userID, sourceID, t
 		return err
 	}
 	for _, relation := range sourceRelations {
-		otherID := relation.EntityID
-		if otherID == sourceID {
-			otherID = relation.RelatedEntityID
+		fromID, toID := relation.EntityID, relation.RelatedEntityID
+		if fromID == sourceID {
+			fromID = targetID
 		}
-		if otherID == targetID || otherID == sourceID {
+		if toID == sourceID {
+			toID = targetID
+		}
+		if fromID == toID {
 			continue
 		}
-		first, second := targetID, otherID
-		if first > second {
-			first, second = second, first
+		if relation.RelationType == "related" && fromID > toID {
+			fromID, toID = toID, fromID
 		}
-		replacement := &model.RecordingMemoryEntityRelation{Eid: eid, OwnerID: userID, EntityID: first, RelatedEntityID: second, RelationType: relation.RelationType}
-		if err := tx.Where("eid = ? AND owner_id = ? AND entity_id = ? AND related_entity_id = ?", eid, userID, first, second).FirstOrCreate(replacement).Error; err != nil {
+		replacement := &model.RecordingMemoryEntityRelation{
+			Eid: eid, OwnerID: userID, EntityID: fromID, RelatedEntityID: toID,
+			RelationType: relation.RelationType, SourceType: relation.SourceType,
+			SourceFileID: relation.SourceFileID, SourceSegmentIDs: relation.SourceSegmentIDs,
+		}
+		var existing model.RecordingMemoryEntityRelation
+		if err := tx.Where("eid = ? AND owner_id = ? AND entity_id = ? AND related_entity_id = ? AND relation_type = ? AND source_type = ? AND source_file_id = ?",
+			eid, userID, fromID, toID, relation.RelationType, relation.SourceType, relation.SourceFileID).
+			First(&existing).Error; err == nil {
+			segments := mergeRecordingMemorySourceIDs(
+				decodeStringSlice(existing.SourceSegmentIDs),
+				decodeStringSlice(relation.SourceSegmentIDs),
+			)
+			encoded, err := json.Marshal(segments)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&existing).Update("source_segment_ids", model.LongText(string(encoded))).Error; err != nil {
+				return err
+			}
+			continue
+		} else if err != gorm.ErrRecordNotFound {
+			return err
+		}
+		if err := tx.Create(replacement).Error; err != nil {
 			return err
 		}
 	}
@@ -216,14 +249,15 @@ func migrateRecordingMemoryEntityRelations(tx *gorm.DB, eid, userID, sourceID, t
 //
 // 仅处理主名，别名不处理（用户确认：别名牵扯太大，本轮不做）。
 func fixMergedEntityReferences(tx *gorm.DB, eid, ownerID int64, sourceID, targetID int64, sourceName, targetName string) error {
-	if sourceName == "" || sourceName == targetName {
-		return nil
-	}
+	// 关联 ID 修正必须与名称无关。同名实体融合时仍要把其他实体的引用指向基底。
 	// 1. 改关联 id
 	if err := tx.Model(&model.RecordingMemoryFact{}).
 		Where("eid = ? AND owner_id = ? AND related_entity_id = ? AND is_deleted = ?", eid, ownerID, sourceID, false).
 		Update("related_entity_id", targetID).Error; err != nil {
 		return err
+	}
+	if sourceName == "" || sourceName == targetName {
+		return nil
 	}
 	// 2. content 替换（Go 侧 ReplaceAll，避免 SQL REPLACE 方言差异）
 	like := "%" + sourceName + "%"
@@ -261,6 +295,15 @@ func fixMergedEntityReferences(tx *gorm.DB, eid, ownerID int64, sourceID, target
 // relation 迁移、source 软删释放名字、stats 刷新。mergedSummary 非空时更新 target.summary。
 // 不校验权限（调用方保证）；不调用 LLM（事务内禁止，LLM 合并由调用方在事务外完成）。
 func mergeRecordingEntitiesTx(tx *gorm.DB, eid, ownerID int64, sourceIDs []int64, targetID int64, mergedSummary, bindingSource string) error {
+	for _, sourceID := range sourceIDs {
+		protected, err := isProtectedSelfPerson(tx, eid, ownerID, sourceID)
+		if err != nil {
+			return err
+		}
+		if protected {
+			return ErrRecordingSelfPersonProtected
+		}
+	}
 	var target model.RecordingMemoryEntity
 	if err := tx.First(&target, targetID).Error; err != nil {
 		return err
@@ -268,6 +311,15 @@ func mergeRecordingEntitiesTx(tx *gorm.DB, eid, ownerID int64, sourceIDs []int64
 	if mergedSummary != "" {
 		if err := tx.Model(&model.RecordingMemoryEntity{}).Where("id = ?", targetID).
 			Updates(map[string]interface{}{"summary": mergedSummary, "summary_source": recordingEntityMemorySourceManual}).Error; err != nil {
+			return err
+		}
+	}
+	// 人员融合优先保留所选基底原有的所属企业，不让来源人员的后写关系覆盖主体。
+	var preferredCompanyIDs []int64
+	if target.EntityType == "person" {
+		if err := tx.Model(&model.RecordingMemoryFact{}).
+			Where("eid = ? AND owner_id = ? AND entity_id = ? AND fact_kind = ? AND is_deleted = ?", eid, ownerID, targetID, recordingEntityMemoryFactBelongsTo, false).
+			Order("id").Limit(1).Pluck("related_entity_id", &preferredCompanyIDs).Error; err != nil {
 			return err
 		}
 	}
@@ -325,6 +377,14 @@ func mergeRecordingEntitiesTx(tx *gorm.DB, eid, ownerID int64, sourceIDs []int64
 			return err
 		}
 	}
+	// 被合并的两张卡如果原本互相关联，改向后会成为基底→自身的旧版占位事实。
+	// 它不是有效事实或关联，合并后应当移除。
+	if err := tx.Model(&model.RecordingMemoryFact{}).
+		Where("eid = ? AND owner_id = ? AND entity_id = ? AND related_entity_id = ? AND fact_kind = ? AND source_type = ? AND file_id = ? AND is_deleted = ?",
+			eid, ownerID, targetID, targetID, recordingEntityMemoryFactCorrection, recordingEntityMemorySourceManual, 0, false).
+		Update("is_deleted", true).Error; err != nil {
+		return err
+	}
 	// 别名统一落库（累积结果；按"仅人员保留、剔除与主名重复"收敛，顺带清理存量脏数据）
 	targetAliases = CleanRecordingMemoryAliases(target.EntityType, target.CanonicalName, targetAliases)
 	if len(targetAliases) > 0 {
@@ -340,6 +400,11 @@ func mergeRecordingEntitiesTx(tx *gorm.DB, eid, ownerID int64, sourceIDs []int64
 	if err := convergeRecordingMemoryEntityCompanyLinks(tx, eid, ownerID); err != nil {
 		return err
 	}
+	if len(preferredCompanyIDs) > 0 {
+		if err := syncRecordingMemoryEntityCompanyLinks(tx, eid, ownerID, targetID, "person", preferredCompanyIDs); err != nil {
+			return err
+		}
+	}
 	return refreshRecordingMemoryEntityStats(tx, eid, ownerID, targetID)
 }
 
@@ -350,11 +415,21 @@ func migrateRecordingSpeakerBaselines(tx *gorm.DB, eid, sourceID, targetID int64
 		return err
 	}
 	for _, baseline := range baselines {
+		// 去重键：来自录音的基准用 (file_id, start_ms, end_ms)；手动样本这三项
+		// 全是 0/常量，**只能靠 storage_key**（每条产物唯一）区分。
+		//
+		// 不这么分的话：两个人各自手动录过一条，合并时会被判成「同一区间重复」
+		// 而软删掉一条 —— 用户看到的是「合并后少了一段声音」，且不可恢复。
 		var duplicated int64
-		if err := tx.Model(&model.RecordingSpeakerBaseline{}).
-			Where("eid = ? AND contact_id = ? AND file_id = ? AND start_ms = ? AND end_ms = ? AND is_deleted = ?",
-				eid, targetID, baseline.FileID, baseline.StartMs, baseline.EndMs, false).
-			Count(&duplicated).Error; err != nil {
+		dupQuery := tx.Model(&model.RecordingSpeakerBaseline{}).
+			Where("eid = ? AND contact_id = ? AND is_deleted = ?", eid, targetID, false)
+		if baseline.FileID > 0 {
+			dupQuery = dupQuery.Where("file_id = ? AND start_ms = ? AND end_ms = ?",
+				baseline.FileID, baseline.StartMs, baseline.EndMs)
+		} else {
+			dupQuery = dupQuery.Where("file_id <= ? AND storage_key = ?", 0, baseline.StorageKey)
+		}
+		if err := dupQuery.Count(&duplicated).Error; err != nil {
 			return err
 		}
 		updates := map[string]interface{}{"contact_id": targetID}
@@ -378,6 +453,10 @@ func AutoMergeSameNameEntities(ctx context.Context, eid, ownerID int64) (int, er
 		Order("last_fact_at DESC, id ASC").Find(&entities).Error; err != nil {
 		return 0, err
 	}
+	self, err := GetRecordingSelfPerson(ctx, eid, ownerID)
+	if err != nil {
+		return 0, err
+	}
 	// 按 (entityType, 规范化 canonical_name) 分组；排除 ASR speaker 标签（跨会议可能不同人，不自动合并）
 	groups := map[string][]model.RecordingMemoryEntity{}
 	for _, e := range entities {
@@ -395,6 +474,17 @@ func AutoMergeSameNameEntities(ctx context.Context, eid, ownerID int64) (int, er
 	merged := 0
 	for _, list := range groups {
 		if len(list) < 2 {
+			continue
+		}
+		// 本人实体不能参与自动同名合并；同名不等于同一个人。
+		protected := false
+		for _, entity := range list {
+			if entity.ID == self.EntityID {
+				protected = true
+				break
+			}
+		}
+		if protected {
 			continue
 		}
 		// list 已按 last_fact_at DESC 排序：第一个为基底（内容最新），其余为 source

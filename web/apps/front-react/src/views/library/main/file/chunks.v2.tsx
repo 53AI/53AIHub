@@ -17,7 +17,7 @@ import FileShare from "./components/share";
 import FileFav from "./components/fav";
 import FileMore from "./components/more";
 import FileStatus from "../components/status/file";
-import { SvgIcon, Tabs } from "@km/shared-components-react";
+import { SvgIcon, SidePanel, Tabs } from "@km/shared-components-react";
 import {
   canEdit,
   getDisplayName,
@@ -25,11 +25,13 @@ import {
 } from "../../composables/useInlineEdit";
 import { FileMetaLine } from "./components/file-meta";
 import { CatalogRefContext } from "../index";
+import { PANEL_OVERLAY_BREAKPOINT } from "../panelBreakpoint";
 
 // Lazy load chunk views
 const MetadataView = lazy(() => import("./chunks/metadata"));
 const DocumentView = lazy(() => import("./chunks/view"));
 const SliceView = lazy(() => import("./chunks/slice"));
+const GraphView = lazy(() => import("./chunks/graph"));
 const ChunksPipeline = lazy(() => import("./chunks/pipeline"));
 
 // Menu items
@@ -37,6 +39,7 @@ const menuItems = [
   { icon: "file-code", label: "元数据", value: "metadata" },
   { icon: "notes", label: "文档解析", value: "view" },
   { icon: "paragraph-round", label: "语料切片", value: "slice" },
+  { icon: "six-points", label: "知识图谱", value: "graph" },
 ];
 
 // Valid view values (for parsing the URL query)
@@ -51,9 +54,8 @@ function ChunksV2View() {
   const catalogRef = useContext(CatalogRefContext);
 
   // Subscribe to store state correctly
-  const files = useLibraryStore((state) => state.files);
-  const currentFileId = useLibraryStore((state) => state.currentFileId);
-  const currentFile = files.find((item) => item.id === currentFileId);
+  // 走 store getter，兼容深链接直达（文件不在按层加载的 files 中）
+  const currentFile = useLibraryStore((state) => state.currentFile());
 
   const [showPermission, setShowPermission] = useState(false);
   const [showPipeline, setShowPipeline] = useState(false);
@@ -135,8 +137,17 @@ function ChunksV2View() {
   } = useInlineEdit();
 
   // Handle toggle pipeline
+  // 窄屏下两个面板都会变成右侧浮层，同时打开会互相遮挡，所以互斥
   const handleTogglePipeline = () => {
-    setShowPipeline((prev) => !prev);
+    const next = !showPipeline;
+    setShowPipeline(next);
+    if (next) setShowPermission(false);
+  };
+
+  // Handle open permission panel
+  const handleOpenPermission = () => {
+    setShowPermission(true);
+    setShowPipeline(false);
   };
 
   // Handle slice status change
@@ -185,7 +196,8 @@ function ChunksV2View() {
         return <DocumentView />;
       case "slice":
         return <SliceView onStatusChange={handleSliceStatusChange} />;
-
+      case "graph":
+        return <GraphView />;
       default:
         return <MetadataView />;
     }
@@ -202,7 +214,7 @@ function ChunksV2View() {
               <FileMore
                 mode="chunk"
                 catalogRef={catalogRef?.current}
-                onPermission={() => setShowPermission(true)}
+                onPermission={handleOpenPermission}
               />
             </>
           ) : null
@@ -279,31 +291,45 @@ function ChunksV2View() {
         </div>
 
         {/* Pipeline Panel */}
-        {showPipeline && currentFile && (
-          <Suspense
-            fallback={
-              <div className="w-[420px] flex-none border-l flex items-center justify-center">
-                <Spin size="large" />
-              </div>
-            }
-          >
-            <ChunksPipeline
-              fileId={currentFile.id}
-              cleaningInfo={currentFile.cleaning_info}
-              permission={currentFile.permission}
-              refreshKey={pipelineRefreshKey}
-              onClose={() => setShowPipeline(false)}
-            />
-          </Suspense>
-        )}
+        <SidePanel
+          side="right"
+          width={420}
+          open={showPipeline && !!currentFile}
+          overlayBreakpoint={PANEL_OVERLAY_BREAKPOINT}
+          onClose={() => setShowPipeline(false)}
+        >
+          {currentFile && (
+            <Suspense
+              fallback={
+                <div className="h-full w-full flex items-center justify-center">
+                  <Spin size="large" />
+                </div>
+              }
+            >
+              <ChunksPipeline
+                fileId={currentFile.id}
+                cleaningInfo={currentFile.cleaning_info}
+                permission={currentFile.permission}
+                refreshKey={pipelineRefreshKey}
+                onClose={() => setShowPipeline(false)}
+              />
+            </Suspense>
+          )}
+        </SidePanel>
 
         {/* Permission Panel */}
-        {showPermission && (
+        <SidePanel
+          side="right"
+          width={320}
+          open={showPermission}
+          overlayBreakpoint={PANEL_OVERLAY_BREAKPOINT}
+          onClose={() => setShowPermission(false)}
+        >
           <PermissionSetting
-            className="w-[320px] flex-none border-l"
+            className="h-full w-full border-l"
             onClose={() => setShowPermission(false)}
           />
-        )}
+        </SidePanel>
       </div>
     </div>
   );

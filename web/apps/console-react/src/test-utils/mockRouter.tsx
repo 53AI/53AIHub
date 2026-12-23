@@ -31,9 +31,13 @@ export function mockUseSearchParams(
     if (typeof newParams === 'string') {
       searchParams.set('search', newParams)
     } else if (newParams instanceof URLSearchParams) {
-      newParams.forEach((value, key) => searchParams.set(key, value))
+      newParams.forEach((value, key) => {
+        searchParams.set(key, value)
+      })
     } else {
-      Object.entries(newParams).forEach(([key, value]) => searchParams.set(key, value))
+      Object.entries(newParams).forEach(([key, value]) => {
+        searchParams.set(key, value)
+      })
     }
   })
   vi.mock('react-router-dom', async (importOriginal) => {

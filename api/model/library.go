@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Library struct {
@@ -26,6 +27,10 @@ type Library struct {
 	Sort        int64  `json:"sort" gorm:"not null;default:0" example:"0"`
 	// 知识库可见性设置: 0=继承空间设置(默认), 1=公开可见, 2=私有不可见
 	Visibility int `json:"visibility" gorm:"not null;default:0" example:"0"`
+	// 置顶：仅空间管理员可操作，全员生效；置顶库在空间知识库列表及其排序中整体排在普通库之前
+	IsPinned bool       `json:"is_pinned" gorm:"not null;default:false"`
+	PinnedAt *time.Time `json:"pinned_at"`
+	PinnedBy int64      `json:"pinned_by" gorm:"not null;default:0"` // 置顶操作人（审计用，不对外展示）
 	// 非持久化：回传用户对该库的权限级别（与KM权限体系一致）
 	Permission int   `json:"permission" gorm:"-"`
 	FileCount  int64 `json:"file_count" gorm:"-"`
@@ -66,6 +71,41 @@ const (
 	LIBRARY_PERMISSION_WRITE = 1
 	LIBRARY_PERMISSION_ADMIN = 2
 )
+
+// 每个空间最多置顶的知识库数量
+const MaxPinnedLibrariesPerSpace = 5
+
+var (
+	// ErrLibraryPinLimitExceeded 空间置顶数量已达上限
+	ErrLibraryPinLimitExceeded = errors.New("library pin limit exceeded")
+	// ErrLibraryNotPinnable 该知识库类型或状态不支持置顶（仅 regular/wiki 且未归档）
+	ErrLibraryNotPinnable = errors.New("library not pinnable")
+)
+
+// isPinnableLibrary 判断知识库是否允许置顶：空间内的常规库/Wiki 库且处于启用状态。
+func isPinnableLibrary(library Library) bool {
+	return isGeneralLibraryKind(library.LibraryKind) && library.Status == LIBRARY_STATUS_ACTIVE
+}
+
+// sortPinnedLibrariesFirst 稳定排序：置顶库整体排在普通库之前（置顶内按 pinned_at 倒序，未置顶保持原有顺序）。
+func sortPinnedLibrariesFirst(libraries []Library) {
+	sort.SliceStable(libraries, func(i, j int) bool {
+		a, b := libraries[i], libraries[j]
+		if a.IsPinned != b.IsPinned {
+			return a.IsPinned
+		}
+		if !a.IsPinned {
+			return false
+		}
+		if a.PinnedAt == nil {
+			return false
+		}
+		if b.PinnedAt == nil {
+			return true
+		}
+		return a.PinnedAt.After(*b.PinnedAt)
+	})
+}
 
 // Save 创建知识库
 func (library *Library) Save() error {
@@ -399,6 +439,8 @@ func GetLibraryListWithIDs(eid int64, name string, status *int, spaceID *int64, 
 	}
 
 	count = int64(len(filtered))
+	// 置顶库整体排到最前（置顶内按 pinned_at 倒序），普通库维持原有顺序
+	sortPinnedLibrariesFirst(filtered)
 	if limit > 0 {
 		if offset >= len(filtered) {
 			return count, []Library{}, nil
@@ -496,6 +538,55 @@ func BatchUpdateLibrarySort(eid int64, sortList []struct {
 	}
 
 	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+	invalidateLibraryCache(eid)
+	return nil
+}
+
+// SetLibraryPinned 置顶/取消置顶知识库。
+// 仅空间管理员（知识库权限 >= PERMISSION_MANAGE）可由上层判定后调用；
+// 每个空间最多置顶 MaxPinnedLibrariesPerSpace 个，仅 regular/wiki 且未归档的库可置顶。
+func SetLibraryPinned(eid, libraryID, operatorID int64, pinned bool) error {
+	var library Library
+	if err := DB.Where("eid = ? AND id = ?", eid, libraryID).First(&library).Error; err != nil {
+		return err
+	}
+	if library.IsPinned == pinned {
+		return nil
+	}
+	if pinned && !isPinnableLibrary(library) {
+		return ErrLibraryNotPinnable
+	}
+
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if !pinned {
+			return tx.Model(&Library{}).Where("eid = ? AND id = ?", eid, libraryID).
+				Updates(map[string]interface{}{"is_pinned": false, "pinned_at": nil, "pinned_by": 0}).Error
+		}
+
+		// 锁住空间行，串行化同一空间内的置顶写入，避免并发绕过数量上限
+		var space Space
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").Where("eid = ? AND id = ?", eid, library.SpaceID).First(&space).Error; err != nil {
+			return err
+		}
+
+		var pinnedCount int64
+		if err := tx.Model(&Library{}).
+			Where("eid = ? AND space_id = ? AND is_pinned = ?", eid, library.SpaceID, true).
+			Count(&pinnedCount).Error; err != nil {
+			return err
+		}
+		if pinnedCount >= MaxPinnedLibrariesPerSpace {
+			return ErrLibraryPinLimitExceeded
+		}
+
+		now := time.Now()
+		return tx.Model(&Library{}).Where("eid = ? AND id = ?", eid, libraryID).
+			Updates(map[string]interface{}{"is_pinned": true, "pinned_at": &now, "pinned_by": operatorID}).Error
+	})
+	if err != nil {
 		return err
 	}
 	invalidateLibraryCache(eid)

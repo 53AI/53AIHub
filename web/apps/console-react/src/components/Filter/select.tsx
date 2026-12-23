@@ -31,7 +31,7 @@ export function SelectFilter({
   showAll = false,
   allOption = { value: null, label: '全部' },
 }: SelectFilterProps) {
-  const t = (window as any).$t || ((key: string) => key)
+
 
   // Merged options with "all" option
   const mergedOptions = useMemo<Option[]>(() => {

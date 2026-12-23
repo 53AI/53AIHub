@@ -22,9 +22,7 @@ import {
 } from "@/components/KMPermission/constant";
 import { permissionsApi, type PermissionItem } from "@/api/modules/permissions";
 import librariesApi, { type LibraryItem } from "@/api/modules/libraries";
-import { getPublicPath } from "@/utils/config";
-import { createIconFileFromStatic } from "@km/shared-utils";
-import UploadService from "@/services/upload";
+import { buildPresetIconUrl } from "@km/shared-utils";
 import "./InfoSaveDialog.css";
 import { SafeImage } from "@km/shared-components-react";
 
@@ -85,7 +83,7 @@ export const InfoSaveDialog = forwardRef<
   const [loading, setLoading] = useState(false);
   const [originalData, setOriginalData] = useState<LibraryItem | undefined>();
   const [icon, setIcon] = useState("");
-  const [iconFile, setIconFile] = useState<File | null>(null);
+  const [iconFile, setIconFile] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<PermissionMember[]>([]);
   const [defaultPermissions, setDefaultPermissions] =
     useState<PermissionItem[]>(getLibraryDefault());
@@ -127,6 +125,7 @@ export const InfoSaveDialog = forwardRef<
         description: data?.description || "",
       });
       setIcon(data?.icon || "");
+      setIconFile(null);
       setPermissions((data as any)?.permissions || []);
       setOriginalData(data);
       setDefaultPermissions(getLibraryDefault());
@@ -185,37 +184,19 @@ export const InfoSaveDialog = forwardRef<
     }
   };
 
-  const handleIconParams = async (data: {
+  const handleIconParams = (data: {
     icon: string;
     bgLight: string;
     bgDark: string;
   }) => {
     try {
       if (data.icon && data.bgLight && data.bgDark) {
-        const file = (await createIconFileFromStatic(
-          data.icon,
-          data.bgLight,
-          data.bgDark
-        )) as File;
-        setIconFile(file);
+        setIconFile(buildPresetIconUrl(data.icon, data.bgLight, data.bgDark));
       } else {
         setIconFile(null);
       }
     } catch (error) {
-      console.error("Failed to create icon file:", error);
-    }
-  };
-
-  const cropperSuccess = async (dataFile: File): Promise<string> => {
-    try {
-      const result = await UploadService.uploadImage(dataFile, {
-        onError: (error: any) => {
-          message.error(`上传失败：${error.message}`);
-        },
-      });
-      return result.url;
-    } catch (error) {
-      return "";
+      console.error("Failed to build preset icon URL:", error);
     }
   };
 
@@ -224,12 +205,7 @@ export const InfoSaveDialog = forwardRef<
       const values = await form.validateFields();
       setLoading(true);
 
-      let iconUrl = icon;
-
-      // Upload icon file if exists
-      if (iconFile) {
-        iconUrl = await cropperSuccess(iconFile);
-      }
+      const iconUrl = iconFile || icon;
 
       const submitData = {
         name: values.name,
@@ -264,7 +240,7 @@ export const InfoSaveDialog = forwardRef<
 
       setVisible(false);
       onSuccess?.();
-    } catch (error: any) {
+    } catch (_error: any) {
     } finally {
       setLoading(false);
     }

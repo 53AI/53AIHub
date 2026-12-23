@@ -18,11 +18,11 @@ import (
 
 const (
 	intentClassificationCachePrefix  = "Cache:rag:intent_classification"
-	intentClassificationCacheVersion = "v5"
+	intentClassificationCacheVersion = "v8"
 	fastIntentRouteCachePrefix       = "Cache:rag:fast_intent_route"
-	fastIntentRouteCacheVersion      = "v4"
+	fastIntentRouteCacheVersion      = "v6"
 	queryExpansionCachePrefix        = "Cache:rag:query_expansion"
-	queryExpansionCacheVersion       = "v1"
+	queryExpansionCacheVersion       = "v2"
 	intentClassificationCacheTTL     = 2 * time.Hour
 )
 
@@ -49,6 +49,7 @@ type intentClassificationCachePayload struct {
 	Query              string                                   `json:"query"`
 	Conversation       []ConversationItem                       `json:"conversation"`
 	AttachmentTypes    []string                                 `json:"attachment_types,omitempty"`
+	ScopedMultiDoc     bool                                     `json:"scoped_multi_doc,omitempty"`
 	Skills             []intentClassificationCacheSkillSnapshot `json:"skills"`
 }
 
@@ -198,6 +199,7 @@ func buildIntentTaskCacheFingerprint(
 		Query:              strings.TrimSpace(request.Query),
 		Conversation:       request.Conversation,
 		AttachmentTypes:    request.AttachmentTypes,
+		ScopedMultiDoc:     request.ScopedMultiDoc,
 		Skills:             skillSnapshots,
 	}
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Steps, Form, Input, Select, Button, Spin } from "antd";
+import { Steps, Form, Input, Select, Button } from "antd";
 import { LoadingOutlined } from "@ant-design/icons";
 import enterpriseApi, { type InitRequest } from "@/api/modules/enterprise";
 import { t } from "@/locales";
@@ -177,7 +177,7 @@ function StepPlatform({ platform, onPlatformChange }: StepPlatformProps) {
             </Form.Item>
           ),
         )}
-      {platform == "skip" && (
+      {platform === "skip" && (
         <SafeImage
           className="w-full max-w-[580px] block mx-auto"
           src={"/images/guide/platform_empty.png"}
@@ -237,26 +237,39 @@ export function GuideView() {
   const [platform, setPlatform] = useState<PlatformKey>("17");
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const step1ValuesRef = useRef<Step1Values | null>(null);
+  const jumpedRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (timerRef.current) {
         clearInterval(timerRef.current);
+        timerRef.current = null;
       }
     };
   }, []);
 
+  // 安装成功后整页跳回入口：hash 路由下仅改 hash 不会重跑 bootstrap，
+  // 内存缓存中的空导航会导致页面停在空壳 /#/
+  const redirectAfterInit = () => {
+    if (jumpedRef.current) return;
+    jumpedRef.current = true;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    window.location.replace(buildUrl("/"));
+    window.location.reload();
+  };
+
   const startJumpCountdown = () => {
     setCountdown(COUNTDOWN_DURATION);
+    let remaining = COUNTDOWN_DURATION;
     timerRef.current = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timerRef.current!);
-          window.location.href = buildUrl("/");
-          return 0;
-        }
-        return prev - 1;
-      });
+      remaining -= 1;
+      setCountdown(remaining);
+      if (remaining <= 0) {
+        redirectAfterInit();
+      }
     }, COUNTDOWN_INTERVAL);
   };
 
@@ -404,7 +417,7 @@ export function GuideView() {
             <StepSuccess
               initializing={initializing}
               countdown={countdown}
-              onJump={() => (window.location.href = buildUrl("/"))}
+              onJump={redirectAfterInit}
             />
           )}
         </Form>

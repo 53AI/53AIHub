@@ -164,10 +164,11 @@ export const useEnterpriseStore = create<EnterpriseState>((set, get) => ({
     data.apply = data.apply || data.apply_info || {}
     data.domains = data.domains || []
     data.enterprise = data.enterprise || {}
-    const d = data = {
+    data = {
       ...data,
       ...data.enterprise,
     }
+    const d = data
     const apply = data.apply as any
     const enterprise = data.enterprise as any
     const domains = data.domains
@@ -180,8 +181,8 @@ export const useEnterpriseStore = create<EnterpriseState>((set, get) => ({
     d.apply_id = apply.apply_id || apply.id || ''
     d.apply_name = apply.enterprise_name || ''
     d.name = d.name || enterprise.display_name || (d as any).apply_name || ''
-    d.is_process = apply.status == 0
-    d.is_reject = apply.status == 2
+    d.is_process = apply.status != null && Number(apply.status) === 0
+    d.is_reject = apply.status != null && Number(apply.status) === 2
     d.reject_reason = apply.reject_reason || apply.reason || ''
     d.expired_time = apply.expired_time || 0
     d.is_expired = (d as any).expired_time ? new Date((d as any).expired_time).getTime() < Date.now() : false
@@ -269,7 +270,7 @@ export const useEnterpriseStore = create<EnterpriseState>((set, get) => ({
 
       eventBus.emit('enterprise-info-loaded', formattedInfo)
     } catch (error) {
-      console.log(error)
+      console.error(error)
     }
 
     return get()

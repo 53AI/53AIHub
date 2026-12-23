@@ -4,21 +4,12 @@
  */
 import React, { ReactElement } from 'react'
 import { render, RenderOptions } from '@testing-library/react'
-import { BrowserRouter, MemoryRouter, MemoryRouterProps } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 
 // 重新导出 testing-library 所有内容
 export * from '@testing-library/react'
 export { render }
-
-/**
- * 路由包装器 Props
- */
-interface RouterWrapperProps {
-  children: React.ReactNode
-  initialEntries?: MemoryRouterProps['initialEntries']
-  initialIndex?: MemoryRouterProps['initialIndex']
-}
 
 /**
  * 创建带路由的包装器组件

@@ -2,8 +2,9 @@ import { forwardRef, useImperativeHandle, useState, useRef, useEffect, useCallba
 import { message, Modal } from 'antd';
 import { PlusOutlined, CloseCircleFilled } from "@ant-design/icons";
 import { FileItem } from '@/api/modules/files/types';
-import { Tabs, SvgIcon } from '@km/shared-components-react';
+import { Tabs } from '@km/shared-components-react';
 import { copyToClip } from '@km/shared-utils';
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl';
 import loadLib from '@/utils/loadLib';
 import { TemplateListModal } from '@km/shared-business/recording-template';
 import type { TemplateItem, TemplateCategory } from '@km/shared-business/recording-template';
@@ -27,6 +28,7 @@ import { InsightTabContent } from '../preview/InsightTabContent';
 import { SummaryTabContent } from '../preview/SummaryTabContent';
 import { TemplateSummaryTabContent } from '../preview/TemplateSummaryTabContent';
 import { TranscriptPanel } from './TranscriptPanel';
+import { TranscriptSpeakerBanner } from './TranscriptSpeakerBanner';
 import { AudioPlayerBar, type AudioPlayerBarHandles } from './AudioPlayerBar';
 import { useLibraryStore } from '@/stores/modules/library';
 import { t } from '@/locales';
@@ -127,6 +129,7 @@ export interface AudioViewRef {
 }
 
 export const AudioView = forwardRef<AudioViewRef, AudioViewProps>(function AudioView({ currentFile, shouldPoll = true, templates, templateCategories, recordingConfig, parseStatus, onDescriptionUpdate, onMeetingMinutesRename, readOnly = false, onInsightStateChange, onOpenSpeakerBind }, ref) {
+  const audioUrl = useFilePreviewUrl(currentFile?.id, currentFile?.file_url);
   const [currentTranscriptId, setCurrentTranscriptId] = useState('')
   const audioPlayerRef = useRef<AudioPlayerBarHandles>(null)
 
@@ -186,6 +189,8 @@ export const AudioView = forwardRef<AudioViewRef, AudioViewProps>(function Audio
     insightsStatus,
     insightPageStatus,
     stageStatuses,
+    speakerStats,
+    transcriptionSource,
     isBeingParsed,
     initialLoadDone,
     resetFailed,
@@ -431,7 +436,9 @@ export const AudioView = forwardRef<AudioViewRef, AudioViewProps>(function Audio
     if (processingIds.length === 0) return
     setPollingSummaryIds((prev) => {
       const next = new Set(prev)
-      processingIds.forEach((id) => next.add(id))
+      processingIds.forEach((id) => {
+        next.add(id)
+      })
       return next
     })
   }, [fileSummaries])
@@ -711,20 +718,18 @@ export const AudioView = forwardRef<AudioViewRef, AudioViewProps>(function Audio
       ) : activeTab === 'transcript' ? (
         <div className="flex-1 min-h-0 flex flex-col py-4 px-8">
 
-          {/* 发言人关联入口：对齐 Flutter 详情页统计卡片视觉（浅灰底、people
-              图标、统计文案），点击在右侧 Flutter 面板打开关联发言人抽屉
-              （两步：声音校验 → 人员绑定）。转写未就绪 / 只读模式不展示。 */}
+          {/* 发言人关联入口：与 KM-Record 详情页统计卡片一致（浅灰底、people
+              图标、统计文案、右侧箭头），整条可点 → 在右侧 Flutter 面板
+              打开关联发言人抽屉。行内不再放「关联」按钮（说话人常散落在
+              几十行里，逐行点没必要也容易点错人）。转写未就绪不展示。 */}
           {transcriptList.length > 0 && (
             <div>
               <div className="max-w-[1200px] mx-auto">
-                <div
-                  className="flex w-full items-center gap-2 rounded-lg bg-[#F8F9FA] px-3.5 py-2.5 transition-colors"
-                >
-                  <SvgIcon name="people" size={18} className="shrink-0 text-[#F97316]" />
-                  <span className="flex-1 text-[13.5px] font-medium text-[#333332]">
-                    识别到 {new Set(transcriptList.map((item) => item.speaker)).size} 位发言人
-                  </span>
-                </div>
+                <TranscriptSpeakerBanner
+                  speakerStats={speakerStats}
+                  fallbackTotal={new Set(transcriptList.map((item) => item.speaker)).size}
+                  onOpen={onOpenSpeakerBind ? () => onOpenSpeakerBind() : undefined}
+                />
               </div>
             </div>
           )}
@@ -741,12 +746,12 @@ export const AudioView = forwardRef<AudioViewRef, AudioViewProps>(function Audio
             showTranscriptPending={showTranscriptPending}
             initialLoadDone={initialLoadDone}
             generating={generating}
+            transcriptionSource={transcriptionSource}
             onStartGenerate={readOnly ? undefined : handleStartGenerate}
-            onOpenSpeakerBind={onOpenSpeakerBind}
           />
-                    <div>
+          <div>
             <div className="max-w-[1200px] mx-auto">
-              <AudioPlayerBar ref={audioPlayerRef} audioSrc={currentFile?.file_url ?? ''} onTimeUpdate={handleAudioTimeUpdate} />
+              <AudioPlayerBar ref={audioPlayerRef} audioSrc={audioUrl ?? ''} onTimeUpdate={handleAudioTimeUpdate} />
             </div>
           </div>
         </div>

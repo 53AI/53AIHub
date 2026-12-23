@@ -3,6 +3,7 @@ import CropperDialog from "@/components/CropperDialog";
 import { PlusOutlined } from "@ant-design/icons";
 import { Button } from "antd";
 import { t } from "@/locales";
+import "./image.css";
 
 const DEFAULT_IMG = "/images/default_agent.png";
 
@@ -139,11 +140,6 @@ export const ImageUpload = forwardRef<ImageUploadRef, ImageUploadProps>(
         allowTypeList={allowTypeList}
         onConfirm={handleConfirm}
       />
-      <style>{`
-        .ant-form-item-has-error .upload-image-placeholder {
-          border-color: #f56c6c;
-        }
-      `}</style>
     </>
   );
   }

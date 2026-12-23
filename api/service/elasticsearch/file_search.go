@@ -295,6 +295,10 @@ func (s *FileNameSearchService) buildSearchQuery(eid int64, req *FileNameSearchR
 	if req.Query != "" {
 		fileNameQuery := s.buildFileNameQuery(req)
 		boolQuery["must"] = append(boolQuery["must"].([]map[string]interface{}), fileNameQuery)
+		// 标题命中叠加固定分，保证标题命中结果一定排在仅内容命中之前（分页前生效）。
+		if strings.TrimSpace(req.Query) != "" {
+			boolQuery["should"] = []map[string]interface{}{titleHitShouldClause(req.Query, "base_name", "file_name")}
+		}
 	}
 
 	query := map[string]interface{}{
@@ -1194,6 +1198,7 @@ func (s *FileNameSearchService) SearchWithRecentAccessSort(eid int64, userID int
 	}
 
 	results = sortRecentAccessResults(results, recentFileIDs)
+	results = sortFileNameResultsByTitleHitThenRank(results, rankMapFromIDs(recentFileIDs), req.Query)
 	results = paginateRecentAccessResults(results, page, size)
 
 	s.enrichWithLibraryInfo(results)

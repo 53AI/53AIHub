@@ -8,6 +8,7 @@ import favoritesApi from '@/api/modules/favorites'
 import filesApi from '@/api/modules/files'
 import { getFormatTimeStamp } from '@km/shared-utils'
 import { buildRenamePath } from '../useInlineEditLite'
+import { stripFileExt, withMarkdownSuffix } from '@/utils/fileExt'
 import type { FileItem, BreadcrumbItem, FetchParams, PreviewFile } from '../types'
 
 const DEFAULT_PAGE_SIZE = 30
@@ -94,7 +95,6 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
   const [dirList, setDirList] = useState<FileItem[]>([])
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [hasMore, setHasMore] = useState(true)
   const [breadcrumb, setBreadcrumb] = useState<BreadcrumbItem[]>([{ name: t('mine.all_files'), path: defaultPath }])
 
   const [fileOffset, setFileOffset] = useState(0)
@@ -107,7 +107,6 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
   const requestIdRef = useRef(0)
   const hasLoadedRef = useRef(false)
   const initialLoadDoneRef = useRef(false)
-  const prevKeywordRef = useRef<string>('')
   const prevRefreshKeyRef = useRef<number | undefined>(undefined)
   const prevFileRefreshKeyRef = useRef<number | undefined>(undefined)
   const prevDirRefreshKeyRef = useRef<number | undefined>(undefined)
@@ -415,7 +414,7 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
           message.success(t('action.delete_success'))
           // 根据删除的是文件夹还是文件，只刷新对应的列表
           loadFiles(true, !item.isfolder, item.isfolder)
-        } catch (error) {
+        } catch (_error) {
           message.error(t('mine.delete_failed'))
         }
       }
@@ -423,8 +422,7 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
   }, [loadFiles])
 
   const handleRename = useCallback((item: FileItem) => {
-    const realExt = item?.file_ext === 'md' ? '' : '.' + (item?.file_ext || '')
-    const currentName = item.isfolder ? item.name : item.name.replace(realExt || '.md', '')
+    const currentName = item.isfolder ? item.name : stripFileExt(item.name, item.file_ext)
     setRenamingFile(item)
     setRenameValue(currentName)
     setRenameModalVisible(true)
@@ -433,19 +431,23 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
   const handleRenameConfirm = useCallback(async () => {
     if (!renamingFile || !renameValue.trim()) return
 
+    // 显示名没变化时不发起重命名，避免扩展名大小写差异产生无意义请求
+    const unchanged = renamingFile.isfolder
+      ? renameValue === renamingFile.name
+      : renameValue === stripFileExt(renamingFile.name, renamingFile.file_ext)
+    if (unchanged) {
+      setRenameModalVisible(false)
+      setRenamingFile(null)
+      return
+    }
+
     let fullName: string
     if (formatFileName) {
       fullName = formatFileName(renamingFile, renameValue)
     } else {
-      const fileExt = renamingFile.file_ext || ''
-      const normalizedExt = fileExt.replace(/^\./, '')
-      if (renamingFile.isfolder) {
-        fullName = renameValue
-      } else if (normalizedExt === 'md' || !normalizedExt) {
-        fullName = `${renameValue}.md`
-      } else {
-        fullName = `${renameValue}.${normalizedExt}.md`
-      }
+      fullName = renamingFile.isfolder
+        ? renameValue
+        : withMarkdownSuffix(renameValue, renamingFile.file_ext)
     }
 
     const newPath = buildRenamePath(renamingFile.rawData.path, fullName)
@@ -457,7 +459,7 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
       loadFiles(true, !renamingFile.isfolder, renamingFile.isfolder)
       setRenameModalVisible(false)
       setRenamingFile(null)
-    } catch (error) {
+    } catch (_error) {
       message.error(t('mine.rename_failed'))
     }
   }, [renamingFile, renameValue, formatFileName, loadFiles])
@@ -482,7 +484,7 @@ export function useFileList<T = any>(config: FileListConfig<T>): UseFileListRetu
       setDirList(prev => prev.map(item =>
         item.id === fileId ? { ...item, isFavorite: !isFavorite } : item
       ))
-    } catch (error) {
+    } catch (_error) {
       message.error(t('action.operation_failed'))
     }
   }, [enableFavorite])

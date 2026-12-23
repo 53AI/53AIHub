@@ -188,7 +188,7 @@ func GetConversation(c *gin.Context) {
 // @Param keyword query string false "搜索关键词"
 // @Param agent_id query int false "智能体ID，按智能体筛选会话"
 // @Param conversation_type query int false "会话类型：0=正式会话（默认），1=调试会话"
-// @Param document_type query string false "文档类型：file=会议文档，wiki=知识库文档"
+// @Param document_type query string false "文档类型：file=会议文档，wiki=知识库文档，free=自由探讨会话（仅查询，不落库）"
 // @Param offset query int false "偏移量" default(0)
 // @Param limit query int false "每页数量" default(10)
 // @Success 200 {object} model.CommonResponse{data=ConversationResponse} "成功返回会话列表"
@@ -337,8 +337,8 @@ func getBatchConversationMessageStats(conversationIDs []int64) (map[int64]int, m
 	return counts, firsts
 }
 
-// @Summary 获取用户会话列表（管理员）
-// @Description 管理员查看指定用户的会话列表，支持时间范围筛选。
+// @Summary 获取用户会话列表
+// @Description 普通用户仅可查看自己的会话，企业管理员可查看本企业用户的会话，支持时间范围筛选。
 // @Tags Conversation
 // @Produce json
 // @Security BearerAuth
@@ -352,6 +352,7 @@ func getBatchConversationMessageStats(conversationIDs []int64) (map[int64]int, m
 // @Success 200 {object} model.CommonResponse{data=ConversationSummaryResponse} "成功返回会话摘要列表"
 // @Failure 400 {object} model.CommonResponse "参数错误"
 // @Failure 401 {object} model.CommonResponse "未授权"
+// @Failure 403 {object} model.CommonResponse "无权查看该用户的会话"
 // @Failure 404 {object} model.CommonResponse "用户不存在"
 // @Failure 500 {object} model.CommonResponse "服务器错误"
 // @Router /api/users/{user_id}/conversations [get]
@@ -365,6 +366,10 @@ func GetUserConversations(c *gin.Context) {
 	user, err := model.GetUserByID(userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+		return
+	}
+	if user.Eid != config.GetEID(c) || (!model.IsAdmin(config.GetUserRole(c)) && config.GetUserId(c) != userID) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 	var req UserConversationListRequest

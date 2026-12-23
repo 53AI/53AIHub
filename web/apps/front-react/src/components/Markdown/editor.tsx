@@ -55,7 +55,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
   ({ value = '', onChange, height = '500px', className, link }, ref) => {
     const vditorRef = useRef<HTMLDivElement>(null)
     const vditorInstance = useRef<any>(null)
-    const [loading, setLoading] = useState(false)
+    const [, setLoading] = useState(false)
     const [type, setType] = useState<string>('wysiwyg')
     const [mode, setMode] = useState<string>('')
     const [previewVisible, setPreviewVisible] = useState(false)

@@ -317,7 +317,7 @@ export const ProviderAuthorizeDialog = forwardRef<ProviderAuthorizeDialogRef, Pr
     // Handle confirm
     const handleConfirm = async () => {
       try {
-        const values = await form.validateFields()
+        await form.validateFields()
         setLoading(true)
 
         const config = currentConfig

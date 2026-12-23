@@ -1,4 +1,5 @@
 import request from '../../index'
+import { handleError } from '../../errorHandler'
 import {
   BatchUploadFileParams,
   BatchUploadFileResponse,
@@ -20,13 +21,60 @@ import type { AxiosRequestConfig } from 'axios'
 
 import { PermissionItem } from '../permissions'
 
+export type RawFileStatusSnapshot = {
+  id: number
+  updated_time: number
+  run_status: string
+  cleaning_rule_info: string
+}
+
 export const filesApi = {
   list(params: FileListParams): Promise<RawFileItem[]> {
     return request.get('/api/files', { params }).then((res) => res.data)
   },
 
-  all(params: { library_id: string; parent_path?: string; type?: string }): Promise<RawFileItem[]> {
+  all(params: { library_id: string; parent_path?: string; type?: string; fields?: 'light' | '' }): Promise<RawFileItem[]> {
     return request.get('/api/files/all', { params }).then((res) => res.data)
+  },
+
+  /** 目录子项（懒加载）：按层拉取，fields=light 时去掉长文本 */
+  children(params: {
+    library_id: string
+    path?: string
+    limit?: number
+    page_token?: string
+    run_status?: string
+    type?: string
+    fields?: 'light' | ''
+    with_total?: 0 | 1
+  }): Promise<{ entries: RawFileItem[]; next_page_token?: string }> {
+    return request.get('/api/files/children', { params }).then((res) => res.data)
+  },
+
+  /** 语料视图服务端分页：只返回当前用户可编辑语料（>=EDIT_ALL），按更新时间倒序 */
+  corpus(params: {
+    library_id: string
+    run_status?: string
+    offset?: number
+    limit?: number
+    fields?: 'light' | ''
+  }): Promise<{ entries: RawFileItem[]; total: number; has_more: boolean }> {
+    return request.get('/api/files/corpus', { params }).then((res) => res.data)
+  },
+
+  /** 跨页全选：只回 id 清单，可按运行状态与最低权限过滤 */
+  ids(params: {
+    library_id: string
+    type?: string
+    run_status?: string
+    permission_min?: number
+  }): Promise<number[]> {
+    return request.get('/api/files/ids', { params }).then((res) => res.data)
+  },
+
+  /** 轮询专用：只取库内文件的轻量状态快照，避免每 5s 重拉整库 */
+  statuses(params: { library_id: string; updated_after?: number }): Promise<RawFileStatusSnapshot[]> {
+    return request.get('/api/files/status', { params }).then((res) => res.data)
   },
 
   allStats(params: { library_id: string }): Promise<{
@@ -97,7 +145,7 @@ export const filesApi = {
 
   // 批量上传相关接口
   batchUploadInit(data: BatchUploadInitParams): Promise<BatchUploadInitResponse> {
-    return request.post('/api/files/upload/batch/init', data).then((res) => res.data)
+    return request.post('/api/files/upload/batch/init', data).then((res) => res.data).catch(handleError)
   },
 
   /**
@@ -133,6 +181,7 @@ export const filesApi = {
         }
       })
       .then((res) => res.data)
+      .catch(handleError)
   },
 
   batchUploadProgress(
@@ -195,6 +244,11 @@ export const filesApi = {
         return null
       })
   },
+  /** 签发文件预览临时令牌：供 iframe / kkfileview / 下载等无法携带请求头的场景使用 */
+  getPreviewToken(id: string | number): Promise<{ token: string; expires_at: number }> {
+    return request.post(`/api/files/${id}/preview-token`).then((res) => res.data)
+  },
+
   downloadFile(id: string | number) {
     return request.get(`/api/sandbox-files/${id}/download`, { requiresAuth: true, responseType: 'blob' })
   },

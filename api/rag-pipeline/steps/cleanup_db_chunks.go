@@ -1,11 +1,13 @@
 package steps
 
 import (
+	"context"
 	"fmt"
 	"log"
 
 	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/model"
+	"github.com/53AI/53AIHub/service/rag"
 	"gorm.io/gorm"
 )
 
@@ -98,6 +100,10 @@ func (s *CleanupDbChunksStep) Execute(parameters any) error {
 		errMsg := fmt.Sprintf("删除现有检索块失败: %v", err)
 		s.Step.CompleteWithError(errMsg)
 		return fmt.Errorf("%s", errMsg)
+	}
+
+	if docChunkCount > 0 || retrievalChunkCount > 0 {
+		rag.NotifyRAGChunkChange(context.Background(), params.Eid, params.FileID, "legacy_chunk_cleanup")
 	}
 
 	// 创建结果

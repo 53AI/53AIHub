@@ -69,7 +69,13 @@ func InitRAGJobEngine() {
 		ragJobEngineV2 = v2engines.NewRagJobEngineV2(common.RDB, model.DB, ragJobFactoryV2)
 
 		ragJobEngineV2.SetPostFinalizeHook(func(ctx context.Context, job model.RagJob, currentIndex int, profile v2model.RuntimeProfile) error {
+			model.RefreshWikiQueueStateForJobBestEffort(ctx, model.DB, &job)
 			fileID := model.ExtractFileIDFromJob(&job)
+			if currentIndex >= 0 && currentIndex < len(profile.Steps) && profile.Steps[currentIndex].StepKey == "document_chunking" && fileID > 0 {
+				if err := EnqueueRAGChunkESReconcile(ctx, job.Eid, fileID, "pipeline_chunk_committed"); err != nil {
+					logger.Warnf(ctx, "【RAG分片索引】分片完成后提交同步任务失败：%v", err)
+				}
+			}
 			logger.Infof(ctx, "【Wiki生成】 步骤完成: job=%d type=%s file_id=%d pipeline_id=%d run_id=%s step_index=%d profile_steps=%d",
 				job.JobID, job.Type, fileID, job.PipelineID, job.RunID, currentIndex, len(profile.Steps))
 			// 独立 Wiki 向量化 Job 不属于 RAG Pipeline，不能在完成后再次触发 Wiki 生成。
@@ -115,6 +121,7 @@ func InitRAGJobEngine() {
 			rag.StartSiteEmbeddingReindexCoordinator(context.Background(), model.DB, 30*time.Second)
 			ragJobEngineV2.StartWorkers()
 			ragJobEngineV2.StartPendingJobReclaimer(context.Background())
+			StartRAGChunkESRetryWorker(context.Background(), model.DB, common.RDB)
 			// 每小时清理一次超过 staleJobCutoff（当前 30 分钟）无心跳的死 job
 			ragJobEngineV2.StartStaleJobCleaner(context.Background(), 1*time.Hour)
 			logger.SysLog("RAG job engine recovery, workers, and stale-job cleaner started (background)")
@@ -205,6 +212,7 @@ func registerRagJobEngineV2Handlers(engine *v2engines.RagJobEngineV2) {
 	engine.RegisterHandler(graphPipelineJobType, v2steps.NewGraphGenerationHandler(model.DB))
 	engine.RegisterHandler("wiki_page_generation", v2steps.NewWikiPageGenerationHandler(NewWikiPageGenerationProcessor(model.DB)))
 	engine.RegisterHandler(wikiPageVectorizationJobType, NewWikiPageVectorizationHandler(NewWikiPageVectorizationProcessor(model.DB)))
+	engine.RegisterHandler(ragChunkESJobType, NewRAGChunkESJobHandler(model.DB, common.RDB))
 
 	// 注册 V2 Recovery Handler
 	engine.RegisterRecoveryHandler("document_parsing", v2steps.RecoverDocumentParsing(model.DB))
@@ -227,6 +235,7 @@ func registerRagJobEngineV2Handlers(engine *v2engines.RagJobEngineV2) {
 	engine.RegisterRecoveryHandler(graphPipelineJobType, v2steps.RecoverGraphGeneration(model.DB))
 	engine.RegisterRecoveryHandler("wiki_page_generation", v2steps.RecoverWikiPageGeneration(model.DB, NewWikiPageGenerationProcessor(model.DB)))
 	engine.RegisterRecoveryHandler(wikiPageVectorizationJobType, RecoverWikiPageVectorization(model.DB, NewWikiPageVectorizationProcessor(model.DB)))
+	engine.RegisterRecoveryHandler(ragChunkESJobType, NewRAGChunkESJobHandler(model.DB, common.RDB))
 }
 
 type RetryJobStepOptionsV2 struct {
@@ -385,6 +394,7 @@ func RetryJobStepV2WithOptions(ctx context.Context, jobID int64, newConfig json.
 	}); err != nil {
 		return err
 	}
+	model.RefreshWikiQueueStateForJobBestEffort(ctx, model.DB, &job)
 
 	wrapper := v2engines.JobWrapper{
 		JobID:      job.JobID,
@@ -1190,7 +1200,7 @@ func GetLatestRunJobsWithStepsByRelatedID(ctx context.Context, eid int64, relate
 	// 独立管线 job（图谱/wiki 独立任务）使用独立 run_id，不参与 RAG 批次聚合：
 	// 排除后 latestJob 始终是 RAG 管线 job，避免以其独立 run_id 为基准导致 RAG 步骤丢失。
 	if err := query.Where("related_id = ?", relatedID).
-		Where("type NOT IN ?", []string{"graph_generation", graphPipelineJobType, wikiAutoTriggerJobType, wikiPageVectorizationJobType, "generate_knowledge_map"}).
+		Where("type NOT IN ?", []string{"graph_generation", graphPipelineJobType, wikiAutoTriggerJobType, wikiPageVectorizationJobType, "generate_knowledge_map", ragChunkESJobType}).
 		Order("created_time DESC, job_id DESC").First(&latestJob).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", nil, map[int64][]model.RagJobStep{}, nil
@@ -1218,7 +1228,7 @@ func GetLatestRunJobsWithStepsByRelatedID(ctx context.Context, eid int64, relate
 	// 历史图谱 job 曾复用 RAG 的 source_run_id，若按 run_id 查回会混入 RAG 批次，
 	// 需在此一并排除，保证 by-related 只返回 RAG 管线 job。
 	jobQuery = jobQuery.Where("related_id = ?", relatedID).
-		Where("type NOT IN ?", []string{"graph_generation", graphPipelineJobType, wikiAutoTriggerJobType, wikiPageVectorizationJobType, "generate_knowledge_map"}).
+		Where("type NOT IN ?", []string{"graph_generation", graphPipelineJobType, wikiAutoTriggerJobType, wikiPageVectorizationJobType, "generate_knowledge_map", ragChunkESJobType}).
 		Order("created_time ASC")
 
 	var jobs []model.RagJob

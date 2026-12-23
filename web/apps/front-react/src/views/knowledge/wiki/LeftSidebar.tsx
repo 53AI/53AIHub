@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
-import { Dropdown, Spin } from "antd";
+import { Typography,  Dropdown, Spin } from "antd";
 import type { MenuProps } from "antd";
 import { Loading3QuartersOutlined, CheckOutlined, OrderedListOutlined } from "@ant-design/icons";
 import { useSearchParams } from "react-router-dom";
@@ -24,6 +24,7 @@ import {
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { usePoll } from '@/hooks/usePoll';
 import { useWikiPageList } from "./useWikiPageList";
+import { useQueueCount } from "./useQueueCount";
 import type { ActiveTab } from "./index";
 import Breadcrumb from "@/components/Breadcrumb";
 import { t } from "@/locales";
@@ -42,6 +43,7 @@ interface LeftSidebarProps {
   setActiveTab: (tab: ActiveTab) => void;
   selectedItemId: string;
   setSelectedItemId: (id: string) => void;
+  onStatsPermissionChange?: (spaceId: string, canViewStats: boolean) => void;
 }
 
 const SORT_I18N_KEY: Record<SortType, string> = {
@@ -76,6 +78,7 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
   setActiveTab,
   selectedItemId,
   setSelectedItemId,
+  onStatsPermissionChange,
 }) => {
   const [searchText, setSearchText] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
@@ -93,11 +96,11 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   // 分类列表（侧栏标签）
   const [categories, setCategories] = useState<WikiCategory[]>([]);
+  const [statsPermission, setStatsPermission] = useState({ spaceId: "", canViewStats: false });
+  const canViewStats = statsPermission.spaceId === spaceId && statsPermission.canViewStats;
 
   // 空间页面生成/向量化队列状态
   const [queueStatusData, setQueueStatusData] = useState<WikiQueueStatusResponse | null>(null);
-  const [failedQueueCount, setFailedQueueCount] = useState(0);
-  const [activeDocumentCount, setActiveDocumentCount] = useState(0);
   const progressRequestId = useRef(0);
 
   // 记录上一次的待处理数量
@@ -146,13 +149,20 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
   // 加载分类列表（侧栏标签）
   const loadCategories = useCallback(async () => {
     if (!spaceId) return;
+    setStatsPermission({ spaceId, canViewStats: false });
+    onStatsPermissionChange?.(spaceId, false);
     try {
       const res: WikiCategoryListResponse = await wikiApi.categories(spaceId);
-      setCategories(Array.isArray(res) ? res : res?.items ?? []);
+      const canView = res.can_view_stats === true;
+      setCategories(res.items ?? []);
+      setStatsPermission({ spaceId, canViewStats: canView });
+      onStatsPermissionChange?.(spaceId, canView);
     } catch (err) {
+      setStatsPermission({ spaceId, canViewStats: false });
+      onStatsPermissionChange?.(spaceId, false);
       console.error("[LeftSidebar] categories error:", err);
     }
-  }, [spaceId]);
+  }, [spaceId, onStatsPermissionChange]);
 
   useEffect(() => {
     loadCategories();
@@ -163,6 +173,22 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
     const category_id = searchParams.get("category_id");
     setActiveCategoryId((prev) => (category_id === prev ? prev : category_id));
   }, [searchParams]);
+
+  // 分类即必选：URL 未带分类、或带的分类不属于当前空间（切换空间后残留）时，
+  // 默认选中第一个分类并写回 URL；已有有效分类则不改写，避免覆盖用户选择
+  useEffect(() => {
+    if (categories.length === 0) return;
+    const urlCategoryId = searchParams.get("category_id");
+    if (urlCategoryId && categories.some((cat) => String(cat.id) === urlCategoryId)) return;
+    const firstCategoryId = String(categories[0].id);
+    setSearchParams(
+      (prev) => {
+        prev.set("category_id", firstCategoryId);
+        return prev;
+      },
+      { replace: true },
+    );
+  }, [categories, searchParams, setSearchParams]);
 
   // 计算待处理任务数量（生成 + 向量化两个队列的 total = queued + running），用于显示和轮询
   const pendingCount = useMemo(() => {
@@ -175,21 +201,20 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   // 加载队列状态的函数
   const loadProgress = useCallback(async () => {
-    if (!spaceId) return;
+    if (!spaceId || !canViewStats) return;
     const currentRequest = ++progressRequestId.current;
     try {
-      const [res, queue] = await Promise.all([
-        wikiApi.queueStatus({ space_id: spaceId }),
-        wikiApi.queueDocuments({ space_id: spaceId, page: 1, size: 1 }),
-      ]);
+      const res = await wikiApi.queueStatus({ space_id: spaceId });
       if (currentRequest !== progressRequestId.current) return;
       setQueueStatusData(res);
-      setFailedQueueCount(queue.status_counts.failed ?? 0);
-      setActiveDocumentCount((queue.status_counts.pending ?? 0) + (queue.status_counts.processing ?? 0) + (queue.status_counts.waiting ?? 0));
     } catch (err) {
       console.error('[LeftSidebar] queue status error:', err);
     }
-  }, [spaceId]);
+  }, [spaceId, canViewStats]);
+
+  const { counts: queueCounts } = useQueueCount(spaceId, undefined, canViewStats);
+  const failedQueueCount = queueCounts.failed ?? 0;
+  const activeDocumentCount = (queueCounts.pending ?? 0) + (queueCounts.processing ?? 0) + (queueCounts.waiting ?? 0);
 
   // 使用轮询，每10秒请求一次
   const { start: startPolling, stop: stopPolling } = usePoll(loadProgress, 10000);
@@ -197,21 +222,19 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
   // 初始加载一次
   useEffect(() => {
     setQueueStatusData(null);
-    setFailedQueueCount(0);
-    setActiveDocumentCount(0);
     prevPendingCountRef.current = 0;
-    loadProgress();
+    if (canViewStats) loadProgress();
     return () => { ++progressRequestId.current; };
-  }, [loadProgress]);
+  }, [loadProgress, canViewStats]);
 
   // 根据是否有待处理任务启动/停止轮询
   useEffect(() => {
-    if (pendingCount > 0 || failedQueueCount > 0 || activeDocumentCount > 0) {
+    if (canViewStats && (pendingCount > 0 || failedQueueCount > 0 || activeDocumentCount > 0)) {
       startPolling();
     } else {
       stopPolling();
     }
-  }, [pendingCount, failedQueueCount, activeDocumentCount, startPolling, stopPolling]);
+  }, [canViewStats, pendingCount, failedQueueCount, activeDocumentCount, startPolling, stopPolling]);
 
   // 当待处理数量从 > 0 变为 0 时，刷新列表与分类
   useEffect(() => {
@@ -322,9 +345,9 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
     return categories.map((cat) => ({
       id: String(cat.id),
       name: cat.name,
-      count: cat.page_count,
+      count: canViewStats ? cat.page_count : undefined,
     }));
-  }, [categories]);
+  }, [categories, canViewStats]);
 
   // 搜索态：有关键词时隐藏标签（改为全局搜索）
   const isSearching = searchText.trim().length > 0;
@@ -383,7 +406,7 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
         )}
       </div>
       {/* 顶部待处理任务提示 */}
-      {(activeTab !== "queue" && pendingCount > 0) && (
+      {(canViewStats && activeTab !== "queue" && pendingCount > 0) && (
         <div className="h-8 bg-[#F3F3F3] text-primary px-3 mx-3 rounded-md text-sm flex items-center gap-2 mt-3">
           {pendingCount > 0 && (
             <>
@@ -426,7 +449,7 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
         >
           <OrderedListOutlined />
           <span className="text-sm flex-1">{t("wiki.queue.title")}</span>
-          {failedQueueCount > 0 && (
+          {canViewStats && failedQueueCount > 0 && (
             <span className="min-w-5 h-5 px-1 rounded-full bg-[#FFF1F0] text-[#F04438] text-xs flex items-center justify-center">
               {failedQueueCount > 99 ? "99+" : failedQueueCount}
             </span>
@@ -517,7 +540,7 @@ const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   }}
                   className={`px-3 py-2.5 cursor-pointer transition-colors rounded-lg ${selectedItemId === item.slug && activeTab === "list" ? "bg-[#F2F6FF]" : "hover:bg-gray-50"}`}
                 >
-                  <h3 className="text-sm truncate text-main">{item.title}</h3>
+                  <Typography.Text ellipsis={{ tooltip: item.title }} className="!block text-sm text-main">{item.title}</Typography.Text>
                   <p
                     className={`text-xs text-[#6B7280] line-clamp-2 my-1.5 ${
                       permissionMap[item.id] === PERMISSION_TYPE.none ? "blur-[2px]" : ""

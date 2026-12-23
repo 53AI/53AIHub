@@ -4,11 +4,14 @@ import { RecordingBridge, USER_CANCELLED_PICKER } from '@/services/recording-bri
 import { recordingChannel } from '@/services/recording-channel'
 import { wakeLockService } from '@/services/wake-lock'
 import { recordingApi } from '@/api/modules/recording'
-import type { RecordingConfig } from '@/api/modules/recording/types'
+import type { ClientTranscriptPayload, RecordingConfig } from '@/api/modules/recording/types'
 import { RecordingStateAction } from '@/api/modules/recording/types'
 import { MAX_RECORDING_DURATION_HOURS } from '@/constants/recording'
 import { t } from '@/locales'
-import { registerLiveTranscriptHandlers } from '@/stores/modules/live-transcript'
+import { registerLiveTranscriptHandlers, useLiveTranscriptStore } from '@/stores/modules/live-transcript'
+import { buildClientTranscriptPayload } from '@/services/client-transcript'
+import { recordingIdbService } from '@/services/recording-idb'
+import { runFinalizeWithRetry, getFinalizeErrorMessage, classifyFinalizeError } from '@/services/recording-finalize-error'
 
 // ============= Type Definitions =============
 
@@ -62,7 +65,7 @@ export interface RecordingState {
   _initChannelListeners: () => void
   _cleanup: () => void
   _setBlockedByOtherTab: (blocked: boolean) => void
-  _finalizeWithRetry: (jobId: string, skipFinalizeCall?: boolean) => Promise<void>
+  _finalizeWithRetry: (jobId: string, skipFinalizeCall?: boolean, clientTranscript?: ClientTranscriptPayload) => Promise<void>
   loadConfig: () => Promise<void>
 }
 
@@ -70,10 +73,9 @@ export interface RecordingState {
 
 /** Register common bridge event handlers */
 function registerBridgeHandlers(bridge: RecordingBridge) {
-  // 端侧实时转写（第三个订阅者）：pcmTap 接流、stopped/interrupted 断流。
+  // 端侧实时转写：pcmTap 接流，paused/resumed 同步暂停/恢复，stopped/interrupted 断流。
   // 降级红线：ASR 任何失败不影响录音（见 live-transcript.ts）。
   registerLiveTranscriptHandlers(bridge)
-
   bridge.on('duration', (duration: number) => {
     useRecordingStore.getState().setDuration(duration)
   })
@@ -149,6 +151,27 @@ function getIdleResetState(): Partial<RecordingState> {
     isTransitioning: false,
     blockedByOtherTab: false,
     enableSystemAudio: false
+  }
+}
+
+/**
+ * finalize 暂时性失败/轮询超时后转 interrupted 的统一状态。
+ * 必须保留 jobId 并写 interruptedJob：否则 recoverInterrupted 的 guard（要求
+ * status==='interrupted' && interruptedJob）失败，当前 tab 无法恢复；同时必须
+ * 清掉已 destroy 的 _bridge：否则 fetchActive 的 guard（_bridge 非空即 return）
+ * 会让当前 tab 永远不再拉活动录音。两处一起才构成可恢复的中断态。
+ */
+function getInterruptedState(
+  jobId: string | null,
+  title: string,
+  durationSec: number,
+): Partial<RecordingState> {
+  return {
+    status: 'interrupted',
+    jobId,
+    interruptedJob: jobId ? { id: jobId, title, durationSec } : null,
+    _bridge: null,
+    isTransitioning: false,
   }
 }
 
@@ -350,7 +373,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       const jobId = await bridge.start({ enableSystemAudio })
       const info = bridge.getRecordingInfo()
       const recordingStartTime = Date.now()
-
+      await useLiveTranscriptStore.getState().setRecordingId(jobId, bridge.getRecordingBaseOffsetMs())
       set({
         status: 'recording',
         jobId,
@@ -396,6 +419,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
 
     set({ isTransitioning: true })
     state._bridge?.pause()
+    await useLiveTranscriptStore.getState().pause()
     wakeLockService.release()
 
     set({ status: 'paused', isTransitioning: false })
@@ -422,6 +446,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       }
 
       // Use recoverInterrupted logic for paused state after refresh
+      await useLiveTranscriptStore.getState().setRecordingId(state.jobId)
       wakeLockService.request()
 
       const bridge = new RecordingBridge()
@@ -462,6 +487,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     // Normal resume with existing bridge
     wakeLockService.request()
     state._bridge.resume()
+    useLiveTranscriptStore.getState().resume()
 
     set({ status: 'recording', isTransitioning: false, floatVisible: showFloat })
 
@@ -490,9 +516,24 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     // If have bridge, call bridge.finish() (stop recording, upload segments, call finalize once)
     if (state._bridge) {
       try {
-        await state._bridge.finish()
+        await state._bridge.finish(async () => {
+          const sentences = await useLiveTranscriptStore.getState().flush()
+          return buildClientTranscriptPayload(sentences)
+        })
+        // finish 已完成最终 flush；释放旁路 AudioContext / Worklet，避免结束后继续占用资源。
+        useLiveTranscriptStore.getState().detach()
       } catch (error: any) {
+        useLiveTranscriptStore.getState().detach()
         const errorMsg = error?.response?.data?.message || error?.message || ''
+        // 网络抖动/5xx 重试耗尽：服务端可能已接收 finalize，保留 jobId 走 interrupted，
+        // 刷新恢复后可继续轮询，不能 idle reset 丢数据。
+        if (classifyFinalizeError(error) === 'transient') {
+          message.warning('网络异常，录音正在后台处理，请稍后在"我的录音"中查看')
+          set(getInterruptedState(jobId, state.jobId || '录音任务', state.duration))
+          recordingChannel.broadcast({ type: 'RECORDING_STOPPED' })
+          state._bridge.destroy()
+          return
+        }
         message.error(errorMsg || '录音结束失败')
         set(getIdleResetState())
         recordingChannel.broadcast({ type: 'RECORDING_STOPPED' })
@@ -504,8 +545,23 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       return
     }
 
-    // No bridge: call finalize + poll status
-    await get()._finalizeWithRetry(jobId, false)
+    // 页面刷新后没有活动 bridge：先补传 IndexedDB 中尚未被服务端接收的音频分段，
+    // 再读取已落盘的客户端转写候选；整个过程不重新申请麦克风权限。
+    await useLiveTranscriptStore.getState().setRecordingId(jobId)
+    try {
+      await new RecordingBridge().prepareFinalizeFromLocalDraft(jobId)
+      const savedSentences = await useLiveTranscriptStore.getState().flush()
+      const clientTranscript = buildClientTranscriptPayload(savedSentences)
+      useLiveTranscriptStore.getState().detach()
+      await get()._finalizeWithRetry(jobId, false, clientTranscript)
+    } catch (error: any) {
+      useLiveTranscriptStore.getState().detach()
+      // 刷新恢复路径失败时保留 jobId 转 interrupted；原逻辑会设回 finalizing，
+      // 但没有活动 bridge 驱动轮询，录音会永久卡在 finalizing。
+      set(getInterruptedState(jobId, state.jobId || '录音任务', state.duration))
+      const errorMsg = error?.response?.data?.message || error?.message || ''
+      message.error(errorMsg || '录音结束失败，请先恢复或重试')
+    }
   },
 
   setDuration: (d: number) => {
@@ -594,8 +650,8 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
 
     try {
       // Recover recording via bridge (preserve original enableSystemAudio choice)
+      await useLiveTranscriptStore.getState().setRecordingId(jobId)
       await bridge.recover(jobId, { enableSystemAudio })
-
       // Calculate duration from interrupted job
       const startDuration = state.interruptedJob.durationSec
 
@@ -648,6 +704,7 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     // This ensures the current segment data is uploaded before marking as interrupted
     if (state._bridge) {
       try {
+        await useLiveTranscriptStore.getState().pause()
         await state._bridge.interrupt()
       } catch (error) {
         // interrupt() handles its own errors, but catch to prevent unhandled rejection
@@ -713,7 +770,9 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
   _onRecordingInterrupted: (gap: number) => {
     const state = get()
     if (state.status === 'recording') {
+      const transcriptPause = useLiveTranscriptStore.getState().pause()
       state._bridge?.pause()
+      void transcriptPause
       wakeLockService.release()
       set({ status: 'paused' })
 
@@ -731,8 +790,6 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
   },
 
   _initChannelListeners: () => {
-    const state = get()
-
     // Another tab started recording - mark as blocked, don't show float
     recordingChannel.on('recordingStarted', (data) => {
       const currentState = get()
@@ -796,27 +853,36 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
     }
   },
 
-  _finalizeWithRetry: async (jobId: string, skipFinalizeCall = false) => {
+  _finalizeWithRetry: async (
+    jobId: string,
+    skipFinalizeCall = false,
+    clientTranscript?: ClientTranscriptPayload,
+  ) => {
     const maxPolls = 20
     const baseInterval = 3000
     const maxInterval = 60000
 
-    // 1. 调用 finalize（如果 bridge 已经调用过则跳过）
+    // 1. 调用 finalize（如果 bridge 已经调用过则跳过）。
+    //    网络抖动/5xx 走有限重试；暂时性失败保留 jobId 转为 interrupted，不 idle reset 丢数据。
     if (!skipFinalizeCall) {
-      try {
-        await recordingApi.finalize(jobId)
-      } catch (error: any) {
-        const errorCode = error?.response?.data?.code
-        const errorMsg = error?.response?.data?.message || ''
-
-        // 非处理中错误，直接失败
-        if (errorCode !== 14 && errorCode !== 100401 && !errorMsg.includes('处理中')) {
-          message.error(errorMsg || '录音结束失败')
-          set(getIdleResetState())
-          return
-        }
-        // 处理中错误，继续轮询
+      const { kind, error } = await runFinalizeWithRetry(
+        () => recordingApi.finalize(jobId, clientTranscript),
+      )
+      if (kind === 'fatal') {
+        message.error(getFinalizeErrorMessage(error, '录音结束失败'))
+        set(getIdleResetState())
+        return
       }
+      if (kind === 'transient') {
+        // 服务端可能已接收 finalize，只是响应丢失；保留 jobId 供刷新后继续轮询。
+        message.warning('网络异常，录音正在后台处理，请稍后在"我的录音"中查看')
+        const cur = get()
+        set(getInterruptedState(jobId, cur.jobId || '录音任务', cur.duration))
+        recordingChannel.broadcast({ type: 'RECORDING_STOPPED' })
+        cur._bridge?.destroy()
+        return
+      }
+      // kind === null（成功）或 'processing'（分段仍在收口/409 幂等）：继续轮询状态。
     }
 
     // 2. 轮询 getRecordingById 获取状态（仅在首次显示处理提示）
@@ -825,6 +891,9 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       try {
         const job = await recordingApi.getById(jobId)
         if (job.status === 'completed' && job.output_file_id > 0) {
+          await recordingIdbService.deleteDraft(jobId).catch(() => {
+            // finalize 已成功，残留的本地候选草稿只做 best-effort 清理。
+          })
           set(getIdleResetState())
           recordingChannel.broadcast({ type: 'RECORDING_STOPPED' })
           get()._bridge?.destroy()
@@ -852,7 +921,11 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
         return
       }
     }
+    // 轮询超时不代表失败：服务端可能仍在处理，转 interrupted 保留 jobId，
+    // 让用户在"我的录音"或刷新恢复后继续查看，不能永久停在 finalizing。
     message.warning('处理时间较长，请稍后在"我的录音"中查看')
-    get()._bridge?.destroy()
+    const cur = get()
+    set(getInterruptedState(jobId, cur.jobId || '录音任务', cur.duration))
+    cur._bridge?.destroy()
   }
 }))

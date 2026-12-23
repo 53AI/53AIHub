@@ -7,9 +7,12 @@
 import { message } from 'antd'
 import mySpaceApi from '@/api/modules/my-space'
 import { recordingApi } from '@/api/modules/recording'
+import type { ClientTranscriptPayload, RecordingJob } from '@/api/modules/recording/types'
+import type { MySpaceContext } from '@/api/modules/my-space'
 import { MAX_RECORDING_DURATION_SEC } from '@/constants/recording'
 import { t } from '@/locales'
 import { recordingIdbService } from './recording-idb'
+import { runFinalizeWithRetry } from './recording-finalize-error'
 
 // Sentinel: 用户在 getDisplayMedia picker 中取消
 export const USER_CANCELLED_PICKER = 'USER_CANCELLED_PICKER'
@@ -21,6 +24,8 @@ export type EventType =
   | 'tick'
   | 'chunkReady'
   | 'stopped'
+  | 'paused'
+  | 'resumed'
   | 'interrupted'
   | 'error'
   | 'deviceDisconnected'
@@ -153,10 +158,10 @@ export class RecordingBridge {
     const format = this.mimeType.includes('mp4') ? 'm4a' : 'webm'
 
     // Get library_id from personal space context
-    let context
+    let context: MySpaceContext
     try {
       context = await mySpaceApi.getContext()
-    } catch (err) {
+    } catch (_err) {
       throw new Error('获取个人知识库失败，请确保已登录')
     }
 
@@ -168,7 +173,7 @@ export class RecordingBridge {
     }
 
     // Create recording via API
-    let job
+    let job: RecordingJob
     try {
       job = await recordingApi.create({
         library_id: libraryId,
@@ -245,6 +250,10 @@ export class RecordingBridge {
     // The upload will continue in background after pause
 
     this.mediaRecorder.pause()
+    // The local ASR subscriber must stop consuming microphone PCM while the
+    // formal recording is paused; otherwise the fallback transcript includes audio
+    // that is absent from the original recording.
+    this.emit('paused')
     this.stopDurationTimer()
     this.stopHeartbeat()
 
@@ -268,6 +277,7 @@ export class RecordingBridge {
     }
 
     this.mediaRecorder.resume()
+    this.emit('resumed')
     this.startDurationTimer()
     this.startHeartbeat()
     this.segmentStartTime = Date.now()
@@ -281,6 +291,34 @@ export class RecordingBridge {
         // IDB update failure is non-critical
       })
     }
+  }
+
+  /**
+   * Ensure every persisted audio chunk is acknowledged before finalization.
+   * It never reopens the microphone, so it works both after normal capture stops
+   * and when the user ends a paused/interrupted recording after a page refresh.
+   */
+  async prepareFinalizeFromLocalDraft(jobId: string): Promise<void> {
+    const job = await recordingApi.getById(jobId)
+    if (job.status === 'finalizing' || job.status === 'completed') return
+    if (!['recording', 'paused', 'interrupted', 'stopped'].includes(job.status)) {
+      throw new Error(`无法结束状态为 ${job.status} 的录音任务`)
+    }
+    if (job.recovery_error) throw new Error(job.recovery_error)
+    if (job.recovery_state && job.recovery_state !== 'ready') {
+      throw new Error('录音任务恢复中，请稍后重试')
+    }
+    await this.checkFFmpegHealth()
+
+    await this.uploadPersistedChunks(jobId, job)
+    await this.uploadMissingSegments(jobId)
+    const missing = await recordingApi.getMissingSegments(jobId)
+    if (missing.missing_segments?.length) {
+      throw new Error(`分段 ${missing.missing_segments.join(', ')} 数据仍缺失，无法结束录音`)
+    }
+    await recordingIdbService.clearChunks(jobId).catch((err) => {
+      console.warn('清理已确认上传的 IDB 音频块失败:', err)
+    })
   }
 
   /**
@@ -321,78 +359,28 @@ export class RecordingBridge {
       throw new Error('录音任务恢复中，请稍后重试')
     }
 
-    // 3. 先上传 IDB 中所有 chunks（只上传服务器已上传之后的）
-    const draft = await recordingIdbService.getDraft(jobId)
-    const uploadedCount = job.uploaded_segment_count || 0 // 已上传数量
-    const uploadedRecordedMs = job.uploaded_recorded_ms || 0 // 已上传时长
-    const uploadIntervalMs = job.upload_interval_ms || 3000
+    // 3. 先上传 IDB 中所有尚未被服务端接收的 chunks（同时保留客户端 ASR 候选）。
+    const { uploadedCount, uploadedRecordedMs } = await this.uploadPersistedChunks(jobId, job)
+    let recoveredUploadedRecordedMs = uploadedRecordedMs
+    let recoveredTotalRecordedMs = job.total_recorded_ms || 0
 
-    console.log(
-      `服务器状态: uploaded_segment_count=${uploadedCount}, uploaded_recorded_ms=${uploadedRecordedMs}`
-    )
-    if (draft) {
-      console.log(
-        `IDB 状态: ${draft.chunks.length} chunks, indices: ${draft.chunks.map((c) => c.index).join(', ')}`
-      )
-    } else {
-      console.log('IDB 状态: 无缓存数据')
-    }
-
-    // 只上传 >= uploadedCount 的 chunks（index 从 0 开始，uploadedCount=8 表示 0-7 已上传）
-    if (draft && draft.chunks.length > 0) {
-      const chunksToUpload = draft.chunks.filter((c) => c.index >= uploadedCount)
-
-      if (chunksToUpload.length > 0) {
-        console.log(`准备上传 ${chunksToUpload.length} 个分段（index >= ${uploadedCount}）...`)
-        const sortedChunks = [...chunksToUpload].sort((a, b) => a.index - b.index)
-
-        for (const chunk of sortedChunks) {
-          const blob = new Blob([chunk.data], { type: 'audio/webm' })
-          // 使用 IDB 中保存的元数据，如果没有则使用服务器数据计算
-          const durationMs = chunk.durationMs ?? uploadIntervalMs
-          const startOffsetMs =
-            chunk.startOffsetMs ??
-            uploadedRecordedMs + (chunk.index - uploadedCount) * uploadIntervalMs
-          const endOffsetMs = chunk.endOffsetMs ?? startOffsetMs + durationMs
-
-          try {
-            await recordingApi.uploadSegment({
-              job_id: jobId,
-              segment: blob,
-              segment_index: chunk.index,
-              duration_ms: durationMs,
-              start_offset_ms: startOffsetMs,
-              end_offset_ms: endOffsetMs
-            })
-            console.log(`分段 ${chunk.index} 上传成功`)
-          } catch (err: any) {
-            if (err?.response?.status === HTTP_STATUS.CONFLICT) {
-              console.log(`分段 ${chunk.index} 已存在，跳过`)
-              continue
-            }
-            throw new Error(`分段 ${chunk.index} 上传失败，无法恢复录音`)
-          }
-        }
-      }
-
-      // 清空 IDB（包括已上传的和已跳过的）
-      await recordingIdbService.deleteDraft(jobId).catch((err) => {
-        console.warn('清空 IDB 失败:', err)
-      })
-      console.log('IDB 已清空')
-    }
-
-    // 4. 上传后检查是否还有 missing segments
+    // 补齐服务端清单中仍缺失的分段，再确认恢复前的音频完整性。
+    await this.uploadMissingSegments(jobId)
     const missing = await recordingApi.getMissingSegments(jobId)
     if (missing.missing_segments && missing.missing_segments.length > 0) {
       console.log(`服务器报告缺失分段: ${missing.missing_segments.join(', ')}`)
       throw new Error(`分段 ${missing.missing_segments.join(', ')} 数据丢失，无法恢复录音`)
     }
+    await recordingIdbService.clearChunks(jobId).catch((err) => {
+      console.warn('清理已确认上传的 IDB 音频块失败:', err)
+    })
 
-    // 5. 从服务器获取最新的 uploaded_segment_count，设置 currentSegmentIndex
+    // 从服务器获取最新的 uploaded_segment_count，设置 currentSegmentIndex。
     try {
       const updatedJob = await recordingApi.getById(jobId)
       this.currentSegmentIndex = updatedJob.uploaded_segment_count || 0
+      recoveredUploadedRecordedMs = updatedJob.uploaded_recorded_ms || uploadedRecordedMs
+      recoveredTotalRecordedMs = updatedJob.total_recorded_ms || recoveredTotalRecordedMs
     } catch {
       // 使用服务器之前的状态
       this.currentSegmentIndex = uploadedCount
@@ -413,10 +401,10 @@ export class RecordingBridge {
       libraryId: job.library_id || ''
     }
     this.segmentStartTime = Date.now() // 当前时间作为新 segment 开始时间
-    this.baseOffsetMs = uploadedRecordedMs // 已上传时长作为 offset 基准
+    this.baseOffsetMs = recoveredUploadedRecordedMs // 包含刚补传分段的最新服务端时长
 
     // 7. Restore duration from interrupted job
-    this.duration = Math.floor(job.total_recorded_ms / 1000)
+    this.duration = Math.floor(recoveredTotalRecordedMs / 1000)
 
     // 8. Resume via API
     await recordingApi.updateState(jobId, 'resume')
@@ -430,13 +418,16 @@ export class RecordingBridge {
     // 11. Start recording
     recorder.start(TIMESLICE)
 
+    // 恢复路径也要重新挂本地 ASR 旁路；IDB 中已有的候选会在 setRecordingId 后继续追加。
+    if (this.mediaStream) this.emit('pcmTap', this.mediaStream)
+
     return job.id
   }
 
   /**
    * Finish recording (stop recording + upload segments + finalize to merge)
    */
-  async finish(): Promise<void> {
+  async finish(buildClientTranscript?: () => Promise<ClientTranscriptPayload | undefined>): Promise<void> {
     if (!this.mediaRecorder || !this.mediaStream) {
       return
     }
@@ -458,7 +449,9 @@ export class RecordingBridge {
     })
 
     // Stop all tracks
-    stream.getTracks().forEach((track) => track.stop())
+    stream.getTracks().forEach((track) => {
+      track.stop()
+    })
 
     // Wait for ondataavailable async operations to complete
     while (this.isProcessingData) {
@@ -470,17 +463,25 @@ export class RecordingBridge {
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
 
+    // Capture local ASR only after MediaRecorder and input tracks have stopped,
+    // so the final flush cannot race with additional microphone PCM frames.
+    let clientTranscript: ClientTranscriptPayload | undefined
+    if (buildClientTranscript) {
+      try {
+        clientTranscript = await buildClientTranscript()
+      } catch (error) {
+        console.warn('[recording-bridge] 获取客户端转写候选失败，继续服务端 ASR:', error)
+      }
+    }
+
     // Finalize recording via API
     if (jobId) {
-      // Upload any missing segments before finalizing
-      await this.uploadMissingSegments(jobId)
+      // Upload every persisted but unacknowledged chunk, then repair any manifest gaps.
+      await this.prepareFinalizeFromLocalDraft(jobId)
 
       // 调用一次 finalize，轮询由 store 处理
-      await this.callFinalize(jobId)
+      await this.callFinalize(jobId, clientTranscript)
 
-      await recordingIdbService.deleteDraft(jobId).catch(() => {
-        // IDB cleanup failure is non-critical
-      })
     }
 
     // Reset state
@@ -491,34 +492,32 @@ export class RecordingBridge {
    * 调用一次 finalize API
    * 不处理轮询，轮询逻辑交给 store 处理
    */
-  private async callFinalize(jobId: string): Promise<void> {
-    try {
-      await recordingApi.finalize(jobId)
-    } catch (error: any) {
-      const httpStatus = error?.response?.status
-      const errorCode = error?.response?.data?.code
-      const errorMsg = error?.response?.data?.message || ''
+  private async callFinalize(jobId: string, clientTranscript?: ClientTranscriptPayload): Promise<void> {
+    const { kind, error } = await runFinalizeWithRetry(
+      () => recordingApi.finalize(jobId, clientTranscript),
+    )
 
-      if (this.isFFmpegUnavailableError(error)) {
-        throw new Error('录音功能暂不可用，请稍后在"我的录音"中查看')
-      }
-
-      if (httpStatus === HTTP_STATUS.INTERNAL_ERROR && errorMsg.includes('聚合状态不支持收口')) {
-        throw new Error('录音聚合失败，请稍后在"我的录音"中查看')
-      }
-
-      // 处理中错误（分段还在处理）不抛出，让 store 轮询
-      if (
-        httpStatus === HTTP_STATUS.CONFLICT ||
-        errorCode === API_ERROR_CODE.SEGMENT_PROCESSING ||
-        errorMsg.includes('处理中') ||
-        errorMsg.includes('finalizing')
-      ) {
-        return
-      }
-
-      throw error
+    // 成功 / 处理中（含 409 幂等）都交给 store 轮询，不当失败。
+    if (kind === null || kind === 'processing') {
+      return
     }
+
+    // 明确业务失败：保留原有友好文案，并标记为 fatal（这类 Error 没有 response，
+    // 否则会被 store 的 classifyFinalizeError 误判为可重试的 transient）。
+    if (this.isFFmpegUnavailableError(error)) {
+      throw Object.assign(new Error('录音功能暂不可用，请稍后在"我的录音"中查看'), { __finalizeFatal: true })
+    }
+    const errorMsg = error?.response?.data?.message || ''
+    if (
+      error?.response?.status === HTTP_STATUS.INTERNAL_ERROR &&
+      errorMsg.includes('聚合状态不支持收口')
+    ) {
+      throw Object.assign(new Error('录音聚合失败，请稍后在"我的录音"中查看'), { __finalizeFatal: true })
+    }
+
+    // 重试耗尽 / 明确失败：抛出交由 finish() 的 catch 走 interrupted 恢复，
+    // 而不是直接 idle reset 丢失 jobId。
+    throw error
   }
 
   /**
@@ -529,6 +528,7 @@ export class RecordingBridge {
   on(event: 'tick', handler: (data: { duration: number; recordingId: string }) => void): () => void
   on(event: 'chunkReady', handler: (chunk: { index: number; mimeType: string }) => void): () => void
   on(event: 'stopped', handler: (info: { fileId: number; jobId: string }) => void): () => void
+  on(event: 'paused' | 'resumed', handler: () => void): () => void
   on(event: 'interrupted', handler: (info: { jobId: string }) => void): () => void
   on(event: 'error', handler: (message: string) => void): () => void
   on(event: 'deviceDisconnected', handler: (trackLabel: string) => void): () => void
@@ -568,7 +568,9 @@ export class RecordingBridge {
 
     // Stop all tracks
     if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((track) => track.stop())
+      this.mediaStream.getTracks().forEach((track) => {
+        track.stop()
+      })
     }
     this.releaseAudioResources()
 
@@ -604,7 +606,9 @@ export class RecordingBridge {
     })
 
     // Stop all tracks
-    stream.getTracks().forEach((track) => track.stop())
+    stream.getTracks().forEach((track) => {
+      track.stop()
+    })
 
     // Wait for ondataavailable async operations to complete
     while (this.isProcessingData) {
@@ -639,6 +643,11 @@ export class RecordingBridge {
     return this.recordingInfo
   }
 
+  /** Offset of already-recorded audio when resuming a job after page refresh. */
+  getRecordingBaseOffsetMs(): number {
+    return this.baseOffsetMs
+  }
+
   // ============= Private Methods =============
 
   /**
@@ -669,6 +678,70 @@ export class RecordingBridge {
   }
 
   /**
+   * Upload all local chunks not yet acknowledged by the server.
+   * clearChunks only removes audio chunks; the client transcript sidecar remains.
+   */
+  private async uploadPersistedChunks(
+    jobId: string,
+    job: Awaited<ReturnType<typeof recordingApi.getById>>,
+  ): Promise<{ uploadedCount: number; uploadedRecordedMs: number }> {
+    const draft = await recordingIdbService.getDraft(jobId)
+    const uploadedCount = job.uploaded_segment_count || 0
+    const uploadedRecordedMs = job.uploaded_recorded_ms || 0
+    const uploadIntervalMs = job.upload_interval_ms || 3000
+
+    console.log(
+      `服务器状态: uploaded_segment_count=${uploadedCount}, uploaded_recorded_ms=${uploadedRecordedMs}`,
+    )
+    if (draft) {
+      console.log(
+        `IDB 状态: ${draft.chunks.length} chunks, indices: ${draft.chunks.map((c) => c.index).join(', ')}`,
+      )
+    } else {
+      console.log('IDB 状态: 无缓存数据')
+    }
+
+    if (draft && draft.chunks.length > 0) {
+      const chunksToUpload = draft.chunks.filter((c) => c.index >= uploadedCount)
+      const sortedChunks = [...chunksToUpload].sort((a, b) => a.index - b.index)
+      if (sortedChunks.length > 0) {
+        console.log(`准备上传 ${sortedChunks.length} 个分段（index >= ${uploadedCount}）...`)
+      }
+
+      for (const chunk of sortedChunks) {
+        const blob = new Blob([chunk.data], { type: 'audio/webm' })
+        const durationMs = chunk.durationMs ?? uploadIntervalMs
+        const startOffsetMs =
+          chunk.startOffsetMs ?? uploadedRecordedMs + (chunk.index - uploadedCount) * uploadIntervalMs
+        const endOffsetMs = chunk.endOffsetMs ?? startOffsetMs + durationMs
+
+        try {
+          await recordingApi.uploadSegment({
+            job_id: jobId,
+            segment: blob,
+            segment_index: chunk.index,
+            duration_ms: durationMs,
+            start_offset_ms: startOffsetMs,
+            end_offset_ms: endOffsetMs,
+          })
+          console.log(`分段 ${chunk.index} 上传成功`)
+        } catch (err: any) {
+          if (err?.response?.status !== HTTP_STATUS.CONFLICT) {
+            throw new Error(`分段 ${chunk.index} 上传失败，无法结束录音`)
+          }
+          console.log(`分段 ${chunk.index} 已存在，跳过`)
+        }
+        // 仅在服务端已接收或明确返回冲突后删除该分段；其他未处理分段仍保留。
+        await recordingIdbService.removeChunk(jobId, chunk.index).catch((err) => {
+          console.warn(`清理已上传的 IDB 分段 ${chunk.index} 失败:`, err)
+        })
+      }
+    }
+
+    return { uploadedCount, uploadedRecordedMs }
+  }
+
+  /**
    * Upload missing segments from IDB to server
    * @returns true if all missing segments were uploaded, false if some data was missing
    */
@@ -688,12 +761,18 @@ export class RecordingBridge {
       }
 
       const blob = new Blob([chunk.data], { type: 'audio/webm' })
-      await recordingApi.uploadSegment({
-        job_id: jobId,
-        segment: blob,
-        segment_index: missingIndex
+      try {
+        await recordingApi.uploadSegment({
+          job_id: jobId,
+          segment: blob,
+          segment_index: missingIndex,
+        })
+      } catch (err: any) {
+        if (err?.response?.status !== HTTP_STATUS.CONFLICT) throw err
+      }
+      await recordingIdbService.removeChunk(jobId, missingIndex).catch((err) => {
+        console.warn(`清理已补传的 IDB 分段 ${missingIndex} 失败:`, err)
       })
-      await recordingIdbService.removeChunk(jobId, missingIndex)
     }
   }
 
@@ -1089,7 +1168,6 @@ export class RecordingBridge {
       if (this.destroyed) return
 
       const httpStatus = error?.response?.status
-      const errorCode = error?.response?.data?.code
       const errorMsg = error?.response?.data?.message || ''
 
       if (this.isFFmpegUnavailableError(error)) {
@@ -1153,7 +1231,6 @@ export class RecordingBridge {
         this.uploadQueue.unshift(segment)
       } else {
         // Max retries exceeded
-        const errorMessage = error instanceof Error ? error.message : String(error)
         this.uploadRetryCount.delete(segment.index)
       }
     }
@@ -1165,6 +1242,8 @@ export class RecordingBridge {
   private emit(event: 'tick', data: { duration: number; recordingId: string }): void
   private emit(event: 'chunkReady', chunk: { index: number; mimeType: string }): void
   private emit(event: 'stopped', info: { fileId: number; jobId: string }): void
+  private emit(event: 'paused'): void
+  private emit(event: 'resumed'): void
   private emit(event: 'interrupted', info: { jobId: string }): void
   private emit(event: 'error', message: string): void
   private emit(event: 'deviceDisconnected', trackLabel: string): void

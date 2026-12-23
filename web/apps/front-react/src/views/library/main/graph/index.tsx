@@ -78,7 +78,7 @@ export function LibraryGraphView() {
         ],
       }
       setGraphData(data)
-    } catch (error) {
+    } catch (_error) {
       message.error('加载图谱失败')
     } finally {
       setLoading(false)

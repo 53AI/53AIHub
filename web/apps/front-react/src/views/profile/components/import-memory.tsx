@@ -75,7 +75,7 @@ export function ImportMemoryModal({ open, onClose, onImportSuccess }: ImportMemo
 
   const handleCopy = async () => {
     // 传入 Modal 内容容器，解决焦点陷阱问题
-    const success = await copyToClip(PROMPT_TEXT, modalContentRef.current || undefined);
+    await copyToClip(PROMPT_TEXT, modalContentRef.current || undefined);
     message.success(t("action.copy_success"));
   };
 

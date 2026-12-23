@@ -351,6 +351,37 @@ func runWithWikiPageUpdateBatchLease(ctx context.Context, lease *wikiPageUpdateB
 	return changed, nil
 }
 
+// runWithWikiPageUpdateLock 在 per-slug 租约下执行写事务；Redis 不可用时直接执行。
+// 与 ingest/postprocess 共用同一把锁，避免手工编辑、索引同步、分类投影与生成并发写同一 page。
+func runWithWikiPageUpdateLock(ctx context.Context, acquire wikiPageUpdateBatchAcquire, eid, libraryID int64, slug string, process func(context.Context) error) error {
+	if acquire == nil || !common.IsRedisEnabled() || common.RDB == nil {
+		return process(ctx)
+	}
+	for {
+		lease, acquired, err := acquire(ctx, wikiPageUpdateBatchLockKey(eid, libraryID, slug))
+		if err != nil {
+			return err
+		}
+		if !acquired {
+			if err := waitWikiPageUpdateBatch(ctx); err != nil {
+				return err
+			}
+			continue
+		}
+		_, err = runWithWikiPageUpdateBatchLease(ctx, lease, func(ctx context.Context) (bool, error) {
+			return false, process(ctx)
+		})
+		return err
+	}
+}
+
+// runWikiPageWriteTx 在 per-slug 租约下执行写事务。
+func runWikiPageWriteTx(ctx context.Context, db *gorm.DB, acquire wikiPageUpdateBatchAcquire, eid, libraryID int64, slug string, write func(tx *gorm.DB) error) error {
+	return runWithWikiPageUpdateLock(ctx, acquire, eid, libraryID, slug, func(ctx context.Context) error {
+		return db.WithContext(ctx).Transaction(write)
+	})
+}
+
 func waitWikiPageUpdateBatch(ctx context.Context) error {
 	timer := time.NewTimer(100 * time.Millisecond)
 	defer timer.Stop()

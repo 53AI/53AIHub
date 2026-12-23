@@ -159,7 +159,7 @@ export function AgentDetailView() {
           setAdding(true)
           await addShortcut(agent_id)
           message.success(t('action.add_success'))
-        } catch (error) {
+        } catch (_error) {
           message.error(t('action.operation_failed'))
         } finally {
           setAdding(false)

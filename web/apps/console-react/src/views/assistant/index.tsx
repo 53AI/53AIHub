@@ -11,9 +11,6 @@ import type { AgentInfo } from "@/api/modules/agents/index";
 import RelateAgentsDialog, {
   RelateAgentsDialogRef,
 } from "@/views/agent/create-v2/shared/components/config/RelateAgentsDialog";
-import { useEnterpriseStore } from "@/stores/modules/enterprise";
-import { VERSION_MODULE } from "@/constants/enterprise";
-import { useVersion } from "@/hooks";
 import { t } from "@/locales";
 import { SvgIcon } from "@km/shared-components-react";
 
@@ -21,10 +18,6 @@ const DOCUMENT_APPLICATION = "document_application";
 
 export function AssistantPage() {
   const navigate = useNavigate();
-  const enterpriseStore = useEnterpriseStore();
-  const { canUse: canUseKnowledgeBase } = useVersion({
-    module: VERSION_MODULE.KNOWLEDGE_BASE,
-  });
 
   const [chatAgent, setChatAgent] = useState<AgentInfo | null>(null);
   const [mapAgent, setMapAgent] = useState<AgentInfo | null>(null);

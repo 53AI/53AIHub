@@ -261,8 +261,8 @@ export function PipelineDetail({
                     <SvgIcon name={getNodeIcon(node.step_key)} size={16} />
                   </div>
                   <div className="flex-1 text-left">
-                    <div className="text-sm text-gray-800">{t(node.name)}</div>
-                    <div className="text-xs text-gray-400">{t(node.description)}</div>
+                    <div className="text-sm text-gray-800">{t(node.name ?? '')}</div>
+                    <div className="text-xs text-gray-400">{t(node.description ?? '')}</div>
                   </div>
                   <div
                     className="h-6 px-2 text-sm flex items-center gap-1 rounded border"
@@ -295,11 +295,11 @@ export function PipelineDetail({
               <div className="flex items-center mb-6">
                 <div className="flex-1">
                   <h3 className="text-lg font-bold text-gray-800">
-                    {t(activeNode.name)}
+                    {t(activeNode.name ?? '')}
                     {t('data_pipeline.node_config')}
                   </h3>
                   <p className="text-sm text-gray-400 mt-2">
-                    {t(activeNode.description)}
+                    {t(activeNode.description ?? '')}
                   </p>
                 </div>
                 <div className="flex bg-gray-100 p-1 rounded-lg">

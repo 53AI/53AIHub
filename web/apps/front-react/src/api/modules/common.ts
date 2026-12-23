@@ -58,7 +58,7 @@ export const commonApi = {
         return Promise.reject({ response: { data: { message: 'auth failed: verification code expired or invalid' } } })
       }
       return res
-    }).catch(err => handleError({ response: { data: { message: 'auth failed: verification code expired or invalid' } } }, { ignoreStatus: true }))
+    }).catch(_err => handleError({ response: { data: { message: 'auth failed: verification code expired or invalid' } } }, { ignoreStatus: true }))
   },
   version() {
     return service.get('/api/version').then((res) => res.data).catch(handleError)

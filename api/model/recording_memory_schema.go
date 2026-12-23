@@ -20,7 +20,7 @@ var RecordingMemoryEntitySchemas = map[string]RecordingMemoryEntitySchema{
 		Attributes: map[string]RecordingMemoryAttributeSchema{
 			"position":     {Label: "职位"},
 			"demand":       {Label: "诉求"},
-			"relationship": {Label: "关系", Values: map[string]string{"potential_customer": "潜在客户", "customer": "客户", "partner": "合作伙伴", "competitor": "竞品方", "irrelevant": "无关人员"}},
+			"relationship": {Label: "关系", Values: map[string]string{"colleague": "同事", "customer": "客户", "supplier": "供应商", "partner": "合作伙伴", "investor": "投资人", "external_advisor": "外部顾问/专家", "channel_agent": "渠道/代理", "government": "政府/机构", "candidate": "候选人（招聘）", "other": "其他", "potential_customer": "潜在客户", "competitor": "竞品方", "irrelevant": "无关人员"}},
 			"phone":        {Label: "手机号码"},
 			"avatar":       {Label: "头像"},
 		},
@@ -52,7 +52,9 @@ var RecordingMemoryEntitySchemas = map[string]RecordingMemoryEntitySchema{
 		Attributes: map[string]RecordingMemoryAttributeSchema{
 			"fulfillment_status": {Label: "履约状态", Values: map[string]string{"not_started": "未开始", "in_progress": "履行中", "fulfilled": "已履行", "overdue": "已逾期"}},
 			"priority":           {Label: "优先级", Values: map[string]string{"high": "高", "medium": "中", "low": "低"}},
-			"due_date":           {Label: "承诺期限"},
+			"due_date":            {Label: "承诺期限（原始表达）"},
+			"due_date_normalized": {Label: "归一化期限"},
+			"due_date_confidence": {Label: "期限归一置信度"},
 		},
 	},
 	"decision": {Label: "决策",
@@ -108,13 +110,16 @@ var recordingEntityAttrOrder = map[string][]string{
 	"company":    {"industry", "region", "logo"},
 	"matter":     {"status", "priority", "dependency", "deliverable"},
 	"risk":       {"risk_type", "risk_level", "probability", "response"},
-	"commitment": {"fulfillment_status", "priority", "due_date"},
+	"commitment": {"fulfillment_status", "priority", "due_date", "due_date_normalized", "due_date_confidence"},
 	"decision":   {"decision_status", "decision_maker", "reason", "impact_scope"},
 }
 
 // recordingEnumValueOrder 枚举值在 schema 数组返回中的顺序（保持声明顺序、输出确定性）。
+// 仅列出「可选」值：未列入的枚举值（如 person.relationship 的历史值
+// potential_customer/competitor/irrelevant）保留在权威 Values map 以供存量数据兼容，
+// 但不会下发给前端下拉。
 var recordingEnumValueOrder = map[string][]string{
-	"person.relationship":           {"potential_customer", "customer", "partner", "competitor", "irrelevant"},
+	"person.relationship":           {"colleague", "customer", "supplier", "partner", "investor", "external_advisor", "channel_agent", "government", "candidate", "other"},
 	"matter.status":                 {"todo", "in_progress", "completed", "shelved"},
 	"matter.priority":               {"high", "medium", "low"},
 	"risk.risk_type":                {"compliance", "delivery", "financial", "technical"},

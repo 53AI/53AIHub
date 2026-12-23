@@ -82,11 +82,9 @@ export function PasswordStrengthPage() {
   const [saving, setSaving] = useState(false);
   // 密码强度文案映射
   const STRENGTH_DESC_MAP: Record<PasswordStrengthLevel, string> = {
-    strong:
-      "强：要求密码长度至少10位，必须同时包含大写字母、小写字母、数字及特殊符号组合，开启常见弱口令与历史密码重复校验。符合国家信息系统安全等级保护三级要求。",
-    medium:
-      "中：要求密码长度至少8位，包含大写字母、小写字母、数字、特殊符号中的任意三种组合。",
-    weak: "弱：允许使用较简单的密码，兼容历史系统或测试环境，建议仅在可信内部网络中使用。",
+    strong: t("passwordStrength.desc_strong"),
+    medium: t("passwordStrength.desc_medium"),
+    weak: t("passwordStrength.desc_weak"),
   };
 
   // 首次挂载获取已有配置，未配置时使用前端默认值兜底
@@ -130,16 +128,16 @@ export function PasswordStrengthPage() {
       config.expire_period === "custom" &&
       (!config.custom_expire_days || config.custom_expire_days < 1)
     ) {
-      message.warning("自定义更换周期必须大于等于 1 天");
+      message.warning(t("passwordStrength.custom_period_required"));
       return;
     }
     if (config.brute_force_enabled) {
       if (!config.lock_after_failures || config.lock_after_failures < 1) {
-        message.warning("连续输错次数必须大于等于 1 次");
+        message.warning(t("passwordStrength.failures_required"));
         return;
       }
       if (!config.lock_duration_minutes || config.lock_duration_minutes < 1) {
-        message.warning("锁定时间必须大于等于 1 分钟");
+        message.warning(t("passwordStrength.duration_required"));
         return;
       }
     }
@@ -159,7 +157,7 @@ export function PasswordStrengthPage() {
             sid = checkRes.data.setting_id;
             setSettingId(sid);
           }
-        } catch (e) {
+        } catch (_e) {
           // ignore check error
         }
       }
@@ -172,10 +170,10 @@ export function PasswordStrengthPage() {
           setSettingId(res.data.setting_id);
         }
       }
-      message.success(t("action.save_success") || "保存设置成功");
+      message.success(t("action.save_success"));
     } catch (err) {
       console.error("Failed to save password security policy:", err);
-      message.error("保存设置失败，请重试");
+      message.error(t("passwordStrength.save_failed"));
     } finally {
       setSaving(false);
     }
@@ -183,15 +181,14 @@ export function PasswordStrengthPage() {
 
   const handleResetDefault = () => {
     Modal.confirm({
-      title: "恢复默认配置",
+      title: t("passwordStrength.reset_title"),
       icon: <ExclamationCircleOutlined />,
-      content:
-        "确定要将密码强度与账号安全策略重置为系统推荐的默认配置（强密码及开启全部安全防护）吗？点击“保存设置”后正式生效。",
-      okText: t("action.confirm") || "确定",
-      cancelText: t("action.cancel") || "取消",
+      content: t("passwordStrength.reset_content"),
+      okText: t("action.confirm"),
+      cancelText: t("action.cancel"),
       onOk: () => {
         setConfig({ ...RECOMMENDED_DEFAULT_CONFIG });
-        message.info("已重置为系统推荐配置（强密码及开启防护），点击“保存设置”后生效");
+        message.info(t("passwordStrength.reset_done"));
       },
     });
   };
@@ -204,11 +201,11 @@ export function PasswordStrengthPage() {
           <section className="mb-8">
             <div className="flex items-center gap-2 mb-2">
               <h2 className="font-semibold text-base text-primary m-0">
-                密码强度
+                {t("module.password_strength")}
               </h2>
             </div>
             <div className="text-secondary text-xs mb-4">
-              设置全员密码复杂度规则，规范密码最小长度与字符组合类型
+              {t("passwordStrength.strength_desc")}
             </div>
 
             <div className="grid grid-cols-3 gap-4 max-w-2xl">
@@ -225,10 +222,10 @@ export function PasswordStrengthPage() {
               >
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium text-sm text-primary">
-                    强（推荐）
+                    {t("passwordStrength.strong_recommended")}
                   </span>
                   <Tag className="!border-none !bg-[#E3F6E0] !text-[#09BB07] !text-xs !px-1.5 !py-0 !m-0 inline-flex items-center gap-1 font-normal">
-                    <CheckCircleFilled className="text-xs text-[#09BB07]" /> 等保三级
+                    <CheckCircleFilled className="text-xs text-[#09BB07]" /> {t("passwordStrength.level3")}
                   </Tag>
                 </div>
                 {config.strength === "strong" && (
@@ -247,7 +244,7 @@ export function PasswordStrengthPage() {
                     : "border-gray-200 hover:border-gray-300 bg-white"
                 }`}
               >
-                <span className="font-medium text-sm text-primary">中</span>
+                <span className="font-medium text-sm text-primary">{t("passwordStrength.medium")}</span>
                 {config.strength === "medium" && (
                   <CheckOutlined className="text-[#3664EF] font-bold" />
                 )}
@@ -264,7 +261,7 @@ export function PasswordStrengthPage() {
                     : "border-gray-200 hover:border-gray-300 bg-white"
                 }`}
               >
-                <span className="font-medium text-sm text-primary">弱</span>
+                <span className="font-medium text-sm text-primary">{t("passwordStrength.weak")}</span>
                 {config.strength === "weak" && (
                   <CheckOutlined className="text-[#3664EF] font-bold" />
                 )}
@@ -285,17 +282,17 @@ export function PasswordStrengthPage() {
           <section className="mb-8">
             <div className="flex items-center gap-2 mb-2">
               <h2 className="font-semibold text-base text-primary m-0">
-                定期更换提醒
+                {t("passwordStrength.expire_title")}
               </h2>
             </div>
             <div className="text-secondary text-xs mb-4">
-              设置密码使用周期与到期策略，督促用户定期更新密码
+              {t("passwordStrength.expire_desc")}
             </div>
 
             <div className="p-4 border rounded-lg bg-[#FAFAFA] max-w-2xl">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-sm text-primary font-medium">
-                  启用定期更换提醒
+                  {t("passwordStrength.enable_expire")}
                 </span>
                 <Switch
                   checked={config.expire_enabled}
@@ -313,7 +310,7 @@ export function PasswordStrengthPage() {
                   {/* 更换周期选项 */}
                   <div>
                     <div className="text-xs text-primary font-medium mb-2">
-                      更换周期选项
+                      {t("passwordStrength.period_options")}
                     </div>
                     <Radio.Group
                       value={config.expire_period}
@@ -325,13 +322,13 @@ export function PasswordStrengthPage() {
                       }
                       className="flex items-center flex-wrap gap-4"
                     >
-                      <Radio value="30">30 天</Radio>
-                      <Radio value="60">60 天</Radio>
-                      <Radio value="90">90 天</Radio>
-                      <Radio value="180">180 天</Radio>
+                      <Radio value="30">{t("passwordStrength.days", { days: "30" })}</Radio>
+                      <Radio value="60">{t("passwordStrength.days", { days: "60" })}</Radio>
+                      <Radio value="90">{t("passwordStrength.days", { days: "90" })}</Radio>
+                      <Radio value="180">{t("passwordStrength.days", { days: "180" })}</Radio>
                       <Radio value="custom">
                         <span className="inline-flex items-center gap-1.5">
-                          自定义
+                          {t("passwordStrength.custom")}
                           <InputNumber
                             min={1}
                             max={365}
@@ -346,12 +343,12 @@ export function PasswordStrengthPage() {
                             size="small"
                             className="w-20 mx-1"
                           />
-                          天
+                          {t("passwordStrength.day")}
                         </span>
                       </Radio>
                     </Radio.Group>
                     <div className="text-secondary text-xs mt-1.5">
-                      开启后，系统将在密码到期前向用户发送通知，提醒用户及时更新密码以降低泄露风险。
+                      {t("passwordStrength.expire_note")}
                     </div>
                   </div>
 
@@ -359,7 +356,7 @@ export function PasswordStrengthPage() {
                   <div className="pt-2 border-t border-gray-200">
                     <div className="flex items-center gap-3">
                       <span className="text-xs text-primary font-medium">
-                        强制修改密码
+                        {t("passwordStrength.force_change")}
                       </span>
                       <Switch
                         size="small"
@@ -373,13 +370,13 @@ export function PasswordStrengthPage() {
                       />
                     </div>
                     <div className="text-secondary text-xs mt-1">
-                      密码到期后，用户再次登录系统时必须修改密码后方可正常登录和使用功能。
+                      {t("passwordStrength.force_change_note")}
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="text-secondary text-xs">
-                  未开启定期更换提醒，用户密码长期有效且不设到期强制改密限制。
+                  {t("passwordStrength.expire_off_note")}
                 </div>
               )}
             </div>
@@ -391,17 +388,17 @@ export function PasswordStrengthPage() {
           <section className="mb-8">
             <div className="flex items-center gap-2 mb-2">
               <h2 className="font-semibold text-base text-primary m-0">
-                防暴力破解
+                {t("passwordStrength.brute_title")}
               </h2>
             </div>
             <div className="text-secondary text-xs mb-4">
-              限制密码错误重试频率，防止恶意自动化撞库与暴力猜测
+              {t("passwordStrength.brute_desc")}
             </div>
 
             <div className="p-4 border rounded-lg bg-[#FAFAFA] max-w-2xl">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-sm text-primary font-medium">
-                  启用防暴力破解限制
+                  {t("passwordStrength.enable_brute")}
                 </span>
                 <Switch
                   checked={config.brute_force_enabled}
@@ -421,7 +418,7 @@ export function PasswordStrengthPage() {
                     : "text-secondary opacity-50 pointer-events-none"
                 }`}
               >
-                <span>连续输错</span>
+                <span>{t("passwordStrength.lock_prefix")}</span>
                 <InputNumber
                   min={1}
                   max={20}
@@ -436,7 +433,7 @@ export function PasswordStrengthPage() {
                     }))
                   }
                 />
-                <span>次密码将自动锁定账号</span>
+                <span>{t("passwordStrength.lock_middle")}</span>
                 <InputNumber
                   min={1}
                   max={1440}
@@ -451,7 +448,7 @@ export function PasswordStrengthPage() {
                     }))
                   }
                 />
-                <span>分钟，有效防御撞库与字典爆破攻击</span>
+                <span>{t("passwordStrength.lock_suffix")}</span>
               </div>
             </div>
           </section>
@@ -462,14 +459,14 @@ export function PasswordStrengthPage() {
           <section className="mb-8">
             <div className="flex items-center gap-2 mb-2">
               <h2 className="font-semibold text-base text-primary m-0">
-                首次登录改密
+                {t("passwordStrength.first_login_title")}
               </h2>
             </div>
 
             <div className="p-4 border rounded-lg bg-[#FAFAFA] max-w-2xl">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm text-primary font-medium">
-                  强制首次登录修改密码
+                  {t("passwordStrength.first_login_switch")}
                 </span>
                 <Switch
                   checked={config.first_login_change_required}
@@ -482,7 +479,7 @@ export function PasswordStrengthPage() {
                 />
               </div>
               <div className="text-secondary text-xs leading-relaxed">
-                开启后，管理员在后台批量导入、手动创建或重置密码的用户，首次登录系统必须修改初始默认密码。
+                {t("passwordStrength.first_login_note")}
               </div>
             </div>
           </section>
@@ -494,9 +491,9 @@ export function PasswordStrengthPage() {
       <Divider style={{ margin: "12px 0" }} />
       <div className="py-2 flex items-center gap-3">
         <Button type="primary" loading={saving} onClick={handleSave}>
-          保存设置
+          {t("passwordStrength.save")}
         </Button>
-        <Button onClick={handleResetDefault}>恢复默认配置</Button>
+        <Button onClick={handleResetDefault}>{t("passwordStrength.reset_title")}</Button>
       </div>
     </div>
   );

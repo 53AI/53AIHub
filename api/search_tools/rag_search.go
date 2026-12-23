@@ -3,6 +3,7 @@ package search_tools
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -56,6 +57,9 @@ func (r *RagSearcher) Search(query string, count int) ([]*SearchItem, error) {
 		ChunkTypes:               config.ChunkTypes,
 		SearchConfig:             config.SearchConfig,
 		EntityKeywords:           config.EntityKeywords,
+		HardLibraryIDs:           config.HardLibraryIDs,
+		HardFileIDs:              config.HardFileIDs,
+		SkipUserPermission:       config.SkipUserPermission,
 		DocumentType:             config.DocumentType,
 		SkipEntityScopeNarrowing: len(config.FileIDs) > 0,
 	}
@@ -98,6 +102,9 @@ func (r *RagSearcher) SearchBatch(ctx context.Context, queries []string, count i
 			ChunkTypes:               config.ChunkTypes,
 			SearchConfig:             config.SearchConfig,
 			EntityKeywords:           config.EntityKeywords,
+			HardLibraryIDs:           config.HardLibraryIDs,
+			HardFileIDs:              config.HardFileIDs,
+			SkipUserPermission:       config.SkipUserPermission,
 			DocumentType:             config.DocumentType,
 			SkipEntityScopeNarrowing: len(config.FileIDs) > 0,
 		}
@@ -108,19 +115,33 @@ func (r *RagSearcher) SearchBatch(ctx context.Context, queries []string, count i
 		return &SearchResult{Items: []*SearchItem{}, Errors: []error{fmt.Errorf("queries is empty")}}, nil
 	}
 
-	batchResults, err := searchService.SearchBatch(ctx, r.eid, requests, r.userID)
+	var batchResults []rag.BatchSearchResult
+	var evidenceTraces []rag.EvidenceJudgeTrace
+	var items []*SearchItem
+	var err error
+	if config.SAG2 != nil {
+		var selected []rag.SearchResultItem
+		batchResults, selected, evidenceTraces, err = searchService.SearchQuestion(ctx, r.eid, requests, r.userID, config.SAG2)
+		items = r.convertResults(selected)
+	} else {
+		batchResults, err = searchService.SearchBatch(ctx, r.eid, requests, r.userID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("RAG批量搜索失败: %v", err)
 	}
 
-	var items []*SearchItem
 	var errs []error
 	for _, result := range batchResults {
 		if result.Error != nil {
 			errs = append(errs, result.Error)
 			continue
 		}
-		items = append(items, r.convertResults(result.Results)...)
+		if result.EvidenceJudgeTrace != nil {
+			evidenceTraces = append(evidenceTraces, *result.EvidenceJudgeTrace)
+		}
+		if config.SAG2 == nil {
+			items = append(items, r.convertResults(result.Results)...)
+		}
 		r.setLastSearchRequest(result.Query, &rag.SearchRequest{
 			Query:                    result.Query,
 			SearchType:               getSearchTypeByConfig(config),
@@ -130,18 +151,23 @@ func (r *RagSearcher) SearchBatch(ctx context.Context, queries []string, count i
 			ChunkTypes:               config.ChunkTypes,
 			SearchConfig:             config.SearchConfig,
 			EntityKeywords:           config.EntityKeywords,
+			HardLibraryIDs:           config.HardLibraryIDs,
+			HardFileIDs:              config.HardFileIDs,
 			DocumentType:             config.DocumentType,
 			SkipEntityScopeNarrowing: len(config.FileIDs) > 0,
 		})
 		r.setLastSearchTimings(result.Query, result.StageTimings)
 	}
 
-	mergedItems := deduplicateSearchItems(items)
-	if count > 0 && len(mergedItems) > count {
-		mergedItems = mergedItems[:count]
+	if config.SAG2 == nil {
+		items = deduplicateSearchItems(items)
+		sortSearchItemsByEvidence(items)
+	}
+	if count > 0 && len(items) > count {
+		items = items[:count]
 	}
 
-	return &SearchResult{Items: mergedItems, Errors: errs}, nil
+	return &SearchResult{Items: items, Errors: errs, EvidenceTraces: evidenceTraces}, nil
 }
 
 func (r *RagSearcher) setLastSearchRequest(query string, req *rag.SearchRequest) {
@@ -196,7 +222,7 @@ func deduplicateSearchItems(items []*SearchItem) []*SearchItem {
 		return []*SearchItem{}
 	}
 
-	seen := make(map[string]bool, len(items))
+	seen := make(map[string]int, len(items))
 	deduped := make([]*SearchItem, 0, len(items))
 	for _, item := range items {
 		if item == nil {
@@ -209,15 +235,44 @@ func deduplicateSearchItems(items []*SearchItem) []*SearchItem {
 		if contentKey == "" {
 			contentKey = fmt.Sprintf("chunk:%d", item.ChunkID)
 		}
-		if seen[contentKey] {
+		if existingIndex, exists := seen[contentKey]; exists {
+			existing := deduped[existingIndex]
+			if item.EvidenceJudged && (!existing.EvidenceJudged || item.EvidenceScore > existing.EvidenceScore) {
+				// Identical text can belong to different files/chunks. Keep the winning
+				// chunk's identity together with its evidence score for correct citations.
+				cloned := *item
+				deduped[existingIndex] = &cloned
+			}
 			continue
 		}
-		seen[contentKey] = true
+		seen[contentKey] = len(deduped)
 		cloned := *item
 		deduped = append(deduped, &cloned)
 	}
 
 	return deduped
+}
+
+// Keep the original multi-query ordering unless Evidence Judge actually scored
+// candidates. Otherwise, the first query could consume the entire final TopK.
+func sortSearchItemsByEvidence(items []*SearchItem) {
+	judged := false
+	for _, item := range items {
+		if item != nil && item.EvidenceJudged {
+			judged = true
+			break
+		}
+	}
+	if !judged {
+		return
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		left, right := items[i], items[j]
+		if left.EvidenceJudged != right.EvidenceJudged {
+			return left.EvidenceJudged
+		}
+		return left.EvidenceJudged && left.EvidenceScore > right.EvidenceScore
+	})
 }
 
 func (r *RagSearcher) GetLastSearchRequests() map[string]*rag.SearchRequest {
@@ -248,7 +303,7 @@ func (r *RagSearcher) GetLastSearchTimings() map[string]int64 {
 
 func getSearchTypeByConfig(config *RagConfig) string {
 	if config == nil {
-		return "vector"
+		return "auto"
 	}
 
 	// 优先使用配置的搜索类型
@@ -269,8 +324,8 @@ func getSearchTypeByConfig(config *RagConfig) string {
 		}
 	}
 
-	// 默认使用向量搜索
-	return "vector"
+	// 默认由 RAG Service 决定：普通企业仍为 vector，灰度企业可使用 hybrid。
+	return "auto"
 }
 
 // convertResults 转换搜索结果格式
@@ -283,19 +338,23 @@ func (r *RagSearcher) convertResults(ragResults []rag.SearchResultItem) []*Searc
 
 	for _, item := range ragResults {
 		searchItem := &SearchItem{
-			ChunkID:       item.ChunkID,
-			FileID:        item.FileID,
-			LibraryID:     item.LibraryID,
-			FilePath:      item.FilePath,
-			FileName:      item.FileName,
-			LibraryName:   item.LibraryName,
-			LibraryIcon:   item.LibraryIcon,
-			FileCreatedAt: item.FileCreatedAt,
-			SpaceID:       item.SpaceID,
-			SpaceName:     item.SpaceName,
-			ChunkType:     item.ChunkType,
-			Content:       item.Content,
-			Score:         item.Score,
+			ChunkID:             item.ChunkID,
+			FileID:              item.FileID,
+			LibraryID:           item.LibraryID,
+			FilePath:            item.FilePath,
+			FileName:            item.FileName,
+			LibraryName:         item.LibraryName,
+			LibraryIcon:         item.LibraryIcon,
+			FileCreatedAt:       item.FileCreatedAt,
+			SpaceID:             item.SpaceID,
+			SpaceName:           item.SpaceName,
+			ChunkType:           item.ChunkType,
+			Content:             item.Content,
+			Score:               item.Score,
+			EvidenceScore:       item.EvidenceScore,
+			EvidenceJudged:      item.EvidenceJudged,
+			EvidenceInitialRank: item.EvidenceInitialRank,
+			EvidenceRank:        item.EvidenceRank,
 		}
 		results = append(results, searchItem)
 	}

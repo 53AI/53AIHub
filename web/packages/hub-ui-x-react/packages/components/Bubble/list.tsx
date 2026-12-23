@@ -51,7 +51,6 @@ const BubbleListInner = forwardRef<BubbleListRef, BubbleListProps>(
       pullDownText = "",
       mainClass = "",
       mainStyle = {},
-      scrollDownButton = true,
       onPullUp,
       onPullDown,
       header,

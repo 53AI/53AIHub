@@ -591,8 +591,9 @@ func (s *RecordingAdminService) ListFileSummaries(ctx context.Context, fileID in
 	return result, nil
 }
 
-// DeleteFileSummary deletes a file summary.
-func (s *RecordingAdminService) DeleteFileSummary(ctx context.Context, summaryID int64) error {
+// DeleteFileSummary 删除文件总结。userID>0 时要求调用者对该录音文件有编辑权限；
+// userID=0 表示管理员调用，跳过创建者校验（管理员接口已有独立鉴权）。
+func (s *RecordingAdminService) DeleteFileSummary(ctx context.Context, userID, summaryID int64) error {
 	summary, err := model.GetRecordingFileSummaryByID(summaryID)
 	if err != nil {
 		return fmt.Errorf("总结记录不存在: %w", err)
@@ -601,11 +602,13 @@ func (s *RecordingAdminService) DeleteFileSummary(ctx context.Context, summaryID
 		return fmt.Errorf("系统转写记录不能作为总结删除")
 	}
 
-	file, err := model.GetFileByID(s.eid, summary.FileID)
-	if err != nil {
-		return fmt.Errorf("文件不存在或无权操作: %w", err)
+	if userID > 0 {
+		if _, err := GetAccessibleRecordingFile(ctx, s.eid, userID, summary.FileID, true); err != nil {
+			return err
+		}
+	} else if _, err := model.GetFileByID(s.eid, summary.FileID); err != nil {
+		return fmt.Errorf("文件不存在: %w", err)
 	}
-	_ = file
 
 	return model.DeleteRecordingFileSummary(summaryID)
 }

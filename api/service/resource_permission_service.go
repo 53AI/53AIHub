@@ -136,31 +136,26 @@ func UpdateAgentResourcePermissions(c *gin.Context, tx *gorm.DB, agentID int64, 
 		allGroupIds = append(allGroupIds, id)
 	}
 
-	// 如果不是行业类型且有分组ID，需要过滤分组
-	if enterprise.Type != model.EnterpriseTypeIndustry && len(allGroupIds) > 0 {
-		// 获取所有分组
-		var groups []model.Group
-		if err := tx.Where("group_id IN (?)", allGroupIds).Find(&groups).Error; err != nil {
-			return err
-		}
-
-		// 过滤分组
-		filteredGroupIds := make([]int64, 0, len(groups))
-		for _, group := range groups {
-			// 根据企业类型过滤
-			if (enterprise.Type == model.EnterpriseTypeIndependent && group.GroupType != model.USER_GROUP_TYPE) ||
-				(enterprise.Type == model.EnterpriseTypeEnterprise && group.GroupType != model.INTERNAL_USER_GROUP_TYPE) {
-				continue
-			}
-			filteredGroupIds = append(filteredGroupIds, group.GroupId)
-		}
-
-		allGroupIds = filteredGroupIds
+	// 校验分组归属：他企或类型不符的分组直接拒绝；已删除的分组跳过。
+	// 行业版取两类 ID，必须同样校验，否则任意他企分组可写入权限行。
+	var allowedTypes []int64
+	switch enterprise.Type {
+	case model.EnterpriseTypeIndependent:
+		allowedTypes = []int64{model.USER_GROUP_TYPE}
+	case model.EnterpriseTypeEnterprise:
+		allowedTypes = []int64{model.INTERNAL_USER_GROUP_TYPE}
+	}
+	owned, err := model.FilterOwnedGroupIDs(c.Request.Context(), tx, allGroupIds, enterprise.Eid, allowedTypes...)
+	if err != nil {
+		return err
 	}
 
 	// 添加新权限
 	if len(allGroupIds) > 0 {
 		for _, groupID := range allGroupIds {
+			if !owned[groupID] {
+				continue
+			}
 			permission := model.ResourcePermission{
 				GroupID:      groupID,
 				ResourceID:   agentID,

@@ -25,6 +25,7 @@ import { buildUrl } from "@/utils/router";
 import { t } from "@/locales";
 import { filesApi } from "@/api/modules/files";
 import { generateUniqueName } from "@/utils/uniqueName";
+import { stripFileExt, withMarkdownSuffix } from "@/utils/fileExt";
 import {
   MoveToModal,
   type MoveToModalSource,
@@ -87,6 +88,7 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
     // 避免之前 useLibraryStore() 整库订阅导致树在 sidebar/assistant 等无关更新时连带重建。
     const files = useLibraryStore((s) => s.files);
     const currentFileId = useLibraryStore((s) => s.currentFileId);
+    const currentFileDetail = useLibraryStore((s) => s.currentFileDetail);
     const expandedKeys = useLibraryStore((s) => s.expandedKeys);
     const fileViewType = useLibraryStore((s) => s.fileViewType);
     const treeFilesFn = useLibraryStore((s) => s.treeFiles);
@@ -94,6 +96,28 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
     const findNodeInPath = useLibraryStore((s) => s.findNodeInPath);
     const findNodeInBasePath = useLibraryStore((s) => s.findNodeInBasePath);
     const loadFilesAll = useLibraryStore((s) => s.loadFilesAll);
+    const loadDir = useLibraryStore((s) => s.loadDir);
+
+    // 悬停预取：鼠标停在目录节点上 150ms 就提前拉该层子项，展开时直接命中缓存
+    const hoverPrefetchTimer = useRef<number | null>(null);
+    const prefetchOnHover = useCallback(
+      (file: FileItem) => {
+        if (!file.isfolder) return;
+        if (hoverPrefetchTimer.current) {
+          window.clearTimeout(hoverPrefetchTimer.current);
+        }
+        hoverPrefetchTimer.current = window.setTimeout(() => {
+          void loadDir(file.path);
+        }, 150);
+      },
+      [loadDir],
+    );
+    const cancelHoverPrefetch = useCallback(() => {
+      if (hoverPrefetchTimer.current) {
+        window.clearTimeout(hoverPrefetchTimer.current);
+        hoverPrefetchTimer.current = null;
+      }
+    }, []);
     const renameFileAction = useLibraryStore((s) => s.rename);
     const deleteFileAction = useLibraryStore((s) => s.deleteFile);
     const createFolderAction = useLibraryStore((s) => s.createFolder);
@@ -135,7 +159,7 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
       setDragOverFolderIdState(null);
     }, []);
     const [treeHeight, setTreeHeight] = useState<number>(400);
-    const [searchValue, setSearchValue] = useState("");
+    const [, setSearchValue] = useState("");
     const [renameModalVisible, setRenameModalVisible] = useState(false);
     const [renameValue, setRenameValue] = useState("");
     const [renamingFile, setRenamingFile] = useState<FileItem | null>(null);
@@ -181,10 +205,16 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
       return { pathToId, idToBasePath };
     }, [files]);
 
-    // 仅当【本次挂载】URL 带节点 id（file/folder 路由）时做一次"展开+滚动定位"。
-    // 之后（页面内切换、新建、数据刷新、手动滚动）都不触发，除非外部显式调用 scrollToNode（如 FileSearch 选中）。
-    const [mountNodeId] = useState<string | null>(() => params.fid ?? null);
-    const didInitialScrollRef = useRef(false);
+    // 深链接目标：URL 上的节点 id。必须响应式取——Catalog 常驻在 /library/:id 下，
+    // 从对话/搜索跳到另一个文件的深链接时组件不会重挂，挂载时取一次会拿到过期值。
+    const deepLinkNodeId = params.fid ?? null;
+    // 已定位过的目标文件 id：同一目标只展开滚动一次，换目标时重新定位
+    const locatedFileIdRef = useRef<string | null>(null);
+    // 懒加载深链接：补齐祖先目录链只做一次，避免逐级加载期间 effect 反复触发
+    const ancestorLoadingRef = useRef(false);
+    // 祖先链补齐的轮次计数（最多 3 轮）。作为 effect 依赖，让补齐/失败后仍有重新定位的机会，
+    // 否则 ref 与依赖都不变，effect 不会复跑，目录树会永久停在"未定位"。
+    const [ancestorRetry, setAncestorRetry] = useState(0);
     const scrollGenerationRef = useRef(0);
 
     // 展开 target 的祖先目录，并在下一帧 DOM 提交后滚动定位到该节点（最多重试 5 帧）。
@@ -223,16 +253,40 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
       [files, folderPathIndex, expandedKeys, setExpandedKeys],
     );
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: 由 currentFileId 与 files(folderPathIndex) 驱动；didInitialScrollRef/mountNodeId 是非响应式守卫，scrollTreeToTarget 内已用自身依赖实现展开+滚动。
     useEffect(() => {
-      if (didInitialScrollRef.current) return;
-      if (!mountNodeId || !currentFileId) return;
-      if (!files?.length) return;
-      const target = files.find((f) => f.id === currentFileId);
-      if (!target) return;
-      didInitialScrollRef.current = true;
-      scrollTreeToTarget(currentFileId);
-    }, [currentFileId, folderPathIndex]);
+      // 只对 URL 指定的节点做定位；页面内其它切换交给显式 scrollToNode
+      if (!deepLinkNodeId || !currentFileId || currentFileId !== deepLinkNodeId) return;
+      // 同一目标只定位一次；换目标时允许重新定位
+      if (locatedFileIdRef.current === currentFileId) return;
+      const target = files?.find((f) => f.id === currentFileId);
+      if (target) {
+        locatedFileIdRef.current = currentFileId;
+        ancestorLoadingRef.current = false;
+        scrollTreeToTarget(currentFileId);
+        return;
+      }
+      // 懒加载深链接：目标不在 files 里，按详情 path 逐级补齐祖先目录链。
+      // 补齐后 files 变化会再触发本 effect 完成定位；仍缺席则靠 ancestorRetry 再补，
+      // 最多 3 轮，避免后端异常时无限请求。
+      if (ancestorLoadingRef.current || ancestorRetry >= 3) return;
+      const fullPath = currentFileDetail?.path;
+      if (!fullPath) return;
+      const dirs = fullPath.split("/").filter(Boolean).slice(0, -1);
+      if (dirs.length === 0) return;
+      ancestorLoadingRef.current = true;
+      // 与 store.loadDir 的约定一致，一律传带前导斜杠的绝对路径
+      let chain: Promise<void> = Promise.resolve();
+      for (let i = 1; i <= dirs.length; i++) {
+        const dirPath = `/${dirs.slice(0, i).join("/")}`;
+        chain = chain.then(() => loadDir(dirPath));
+      }
+      chain
+        .catch(() => undefined)
+        .then(() => {
+          ancestorLoadingRef.current = false;
+          setAncestorRetry((round) => round + 1);
+        });
+    }, [currentFileId, currentFileDetail, ancestorRetry, files, deepLinkNodeId, loadDir, scrollTreeToTarget]);
 
     // 卸载时清理挂起的 rAF（拖拽悬停）
     useEffect(() => {
@@ -265,15 +319,15 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
       async (data: FileItem, newName: string) => {
         // 过滤掉 / 字符
         const sanitized = newName.replace(/\//g, "");
-        const realExt = data.isfile
-          ? data.file_ext === "md"
-            ? ""
-            : "." + data.file_ext
-          : "";
-        const fullName = data.isfile ? `${sanitized}${realExt}.md` : sanitized;
-        const newPath = `${data.base_path}/${fullName}`;
+        const fullName = data.isfile
+          ? withMarkdownSuffix(sanitized, data.file_ext)
+          : sanitized;
 
-        if (data.path === newPath) {
+        // 显示名没变化时不发起重命名（扩展名大小写差异不算变化）
+        const unchanged = data.isfile
+          ? stripFileExt(data.name, data.file_ext) === sanitized
+          : data.name === sanitized;
+        if (unchanged) {
           stopInlineEdit();
           return;
         }
@@ -287,16 +341,18 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
         let finalName = fullName;
         if (isDuplicate) {
           // baseName = 去除 realExt 后的显示名（与 existingNames 空间一致）
-          const baseName = data.isfile ? newName.replace(realExt, "") : newName;
+          const baseName = data.isfile
+            ? stripFileExt(newName, data.file_ext)
+            : newName;
           const existingDisplayNames = siblings
             .filter((item) => item.id !== data.id)
             .map((item) =>
-              data.isfile
-                ? item.name.replace(".md", "").replace(realExt, "")
-                : item.name,
+              data.isfile ? stripFileExt(item.name, data.file_ext) : item.name,
             );
           const uniqueBase = generateUniqueName(baseName, existingDisplayNames);
-          finalName = data.isfile ? `${uniqueBase}${realExt}.md` : uniqueBase;
+          finalName = data.isfile
+            ? withMarkdownSuffix(uniqueBase, data.file_ext)
+            : uniqueBase;
         }
 
         const finalPath = `${data.base_path}/${finalName}`;
@@ -462,9 +518,8 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
 
     // Rename file/folder - open modal
     const openRenameModal = useCallback((data: FileItem) => {
-      const realExt = data.file_ext === "md" ? "" : "." + data.file_ext;
       const currentName = data.isfile
-        ? data.name.replace(realExt || ".md", "")
+        ? stripFileExt(data.name, data.file_ext)
         : data.name;
       setRenamingFile(data);
       setRenameValue(currentName);
@@ -477,12 +532,18 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
 
       // 过滤掉 / 字符
       const sanitized = renameValue.replace(/\//g, "");
-      const realExt =
-        renamingFile.file_ext === "md" ? "" : "." + renamingFile.file_ext;
       const fullName = renamingFile.isfile
-        ? `${sanitized}${realExt}.md`
+        ? withMarkdownSuffix(sanitized, renamingFile.file_ext)
         : sanitized;
       const newPath = `${renamingFile.base_path}/${fullName}`;
+
+      const unchanged = renamingFile.isfile
+        ? stripFileExt(renamingFile.name, renamingFile.file_ext) === sanitized
+        : renamingFile.name === sanitized;
+      if (unchanged) {
+        setRenameModalVisible(false);
+        return;
+      }
 
       if (renamingFile.path === newPath) {
         setRenameModalVisible(false);
@@ -577,7 +638,7 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
           parent_path: parentPath,
           type: params.type,
         }
-        const list = await filesApi.all(apiParams)
+        const list = await filesApi.all({ ...apiParams, fields: 'light' })
         const filtered = (list || []).filter(
           (item: any) => item.type === targetType,
         )
@@ -899,7 +960,6 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
       dragNode,
     }) => {
       const nodeData = dropNode as any;
-      const dragData = dragNode as any;
 
       // dropPosition === 0 means dropping INSIDE the node
       if (dropPosition === 0) {
@@ -932,6 +992,10 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
       if (info.expanded) {
         // Node expanded - add to expanded keys
         setExpandedKeys(expandedKeys as string[]);
+        // 懒加载：展开目录时才拉该层子项（已加载过则直接命中缓存）
+        if (file?.isfolder) {
+          void loadDir(file.path);
+        }
       } else {
         // Node collapsed - remove all children keys recursively
         if (file && file.isfolder) {
@@ -997,6 +1061,8 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
               <div
                 className={`catalog-tree-node group${dragOverFolderId === file.id && file.isfolder ? " drag-over-folder" : ""}`}
                 onClick={(e) => handleNodeTitleClick(file, e)}
+                onMouseEnter={() => prefetchOnHover(file)}
+                onMouseLeave={cancelHoverPrefetch}
                 onDragOver={(e) => {
                   // 仅���节点中心区域设置蓝色背景（用于放入文件夹）
                   // 边缘区域（上方/下方 8px）不触发，保持间隙排序行为
@@ -1148,6 +1214,8 @@ export const Catalog = forwardRef<CatalogRef, CatalogProps>(
         return treeFiles.map((file) => processNode(file));
       },
       [
+        prefetchOnHover,
+        cancelHoverPrefetch,
         editingNodeId,
         editingNodeValue,
         dragOverFolderId,

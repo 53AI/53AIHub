@@ -9,6 +9,7 @@ import (
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type BaseGroupRequest struct {
@@ -86,6 +87,12 @@ func GetGroup(c *gin.Context) {
 	group, err := model.GetGroupByID(int64(id))
 	if err != nil {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+		return
+	}
+
+	// 跨企业访问一律按不存在处理，避免通过状态码差异探测分组是否存在
+	if group.Eid != config.GetEID(c) {
+		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
 		return
 	}
 
@@ -282,6 +289,10 @@ func BatchSubmitGroups(c *gin.Context) {
 		})
 	}
 	if err := model.BatchSubmitGroups(int64(groupType), eid, GroupModels); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+			return
+		}
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}
@@ -309,6 +320,20 @@ type AddAgentsToGroupRequest struct {
 type AddResourcesToGroupRequest struct {
 	ResourceIDs  []int64 `json:"resource_ids" binding:"required" example:"1,2,3"`                   // Array of Resource IDs
 	ResourceType string  `json:"resource_type" binding:"required" example:"agent, prompt, ai_link"` // Type of resource
+}
+
+// filterOwnedResources 过滤出归属当前企业的资源；混入他企资源时返回 404 并中止请求。
+func filterOwnedResources(c *gin.Context, resourceType string, resourceIDs []int64, eid int64) (map[int64]bool, bool) {
+	owned, err := model.FilterOwnedResourceIDs(c.Request.Context(), resourceType, resourceIDs, eid)
+	if err == nil {
+		return owned, true
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+	} else {
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+	}
+	return nil, false
 }
 
 // @Summary Add Agents to Group
@@ -349,6 +374,12 @@ func AddAgentsToGroup(c *gin.Context) {
 		return
 	}
 
+	// Validate agent ownership before writing, so a rejected batch leaves no partial write
+	ownedAgentIDs, ok := filterOwnedResources(c, model.ResourceTypeAgent, request.AgentIDs, group.Eid)
+	if !ok {
+		return
+	}
+
 	// Begin transaction
 	tx := model.DB.Begin()
 	if tx.Error != nil {
@@ -358,6 +389,9 @@ func AddAgentsToGroup(c *gin.Context) {
 
 	// Batch create ResourcePermission records
 	for _, agentID := range request.AgentIDs {
+		if !ownedAgentIDs[agentID] {
+			continue
+		}
 		permission := model.ResourcePermission{
 			GroupID:      int64(groupID),
 			ResourceID:   agentID,
@@ -445,6 +479,12 @@ func AddResourcesToGroup(c *gin.Context) {
 		return
 	}
 
+	// Validate resource ownership before writing, so a rejected batch leaves no partial write
+	ownedResourceIDs, ok := filterOwnedResources(c, request.ResourceType, request.ResourceIDs, group.Eid)
+	if !ok {
+		return
+	}
+
 	// Begin transaction
 	tx := model.DB.Begin()
 	if tx.Error != nil {
@@ -454,6 +494,9 @@ func AddResourcesToGroup(c *gin.Context) {
 
 	// Batch create ResourcePermission records
 	for _, resourceID := range request.ResourceIDs {
+		if !ownedResourceIDs[resourceID] {
+			continue
+		}
 		permission := model.ResourcePermission{
 			GroupID:      int64(groupID),
 			ResourceID:   resourceID,
@@ -741,7 +784,7 @@ func GetGroupAgents(c *gin.Context) {
 	}
 
 	// Build query
-	query := model.DB.Model(&model.Agent{}).Where("agent_id IN ?", agentIDs)
+	query := model.DB.Model(&model.Agent{}).Where("agent_id IN ? AND eid = ?", agentIDs, group.Eid)
 
 	// If there is a keyword, add fuzzy search condition
 	if req.Keyword != "" {
@@ -868,7 +911,7 @@ func GetGroupResources(c *gin.Context) {
 	// Handle different resource types
 	switch req.ResourceType {
 	case model.ResourceTypeAgent:
-		handleAgentResources(c, resourceIDs, req.Keyword, req.Offset, req.Limit)
+		handleAgentResources(c, resourceIDs, req.Keyword, req.Offset, req.Limit, group.Eid)
 
 	case model.ResourceTypeAILink:
 		handleAILinkResources(c, resourceIDs, req.Keyword, int64(req.Offset), int64(req.Limit), group.Eid)
@@ -896,6 +939,19 @@ type GroupResourceListResponse struct {
 type BatchAddUsersToGroupRequest struct {
 	UserIDs       []int64 `json:"user_ids" example:"1,2,3"`       // Array of user IDs
 	DepartmentIDs []int64 `json:"department_ids" example:"1,2,3"` // Array of department IDs
+}
+
+// uniqueGroupResourceIDs 保序去重，供归属校验与批量写入复用。
+func uniqueGroupResourceIDs(ids []int64) []int64 {
+	seen := make(map[int64]bool, len(ids))
+	unique := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			unique = append(unique, id)
+			seen[id] = true
+		}
+	}
+	return unique
 }
 
 // @Summary Batch add users and departments to group
@@ -936,6 +992,44 @@ func BatchAddUsersToGroup(c *gin.Context) {
 		return
 	}
 
+	// 去重待加入的 user/department ID，后续校验与写入复用
+	uniqueUserIDs := uniqueGroupResourceIDs(request.UserIDs)
+	uniqueDeptIDs := uniqueGroupResourceIDs(request.DepartmentIDs)
+
+	// 校验资源归属：他企 ID 整批拒绝；已删除/不存在的 ID 静默跳过（与 AddAgentsToGroup 一致）
+	var usersByID map[int64]model.User
+	if len(uniqueUserIDs) > 0 {
+		var users []model.User
+		if err := model.DB.Where("user_id IN ?", uniqueUserIDs).Find(&users).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+			return
+		}
+		usersByID = make(map[int64]model.User, len(users))
+		for _, user := range users {
+			if user.Eid != group.Eid {
+				c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(nil))
+				return
+			}
+			usersByID[user.UserID] = user
+		}
+	}
+	var deptsByID map[int64]model.Department
+	if len(uniqueDeptIDs) > 0 {
+		var depts []model.Department
+		if err := model.DB.Where("did IN ?", uniqueDeptIDs).Find(&depts).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+			return
+		}
+		deptsByID = make(map[int64]model.Department, len(depts))
+		for _, dept := range depts {
+			if dept.EID != group.Eid {
+				c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(nil))
+				return
+			}
+			deptsByID[dept.DID] = dept
+		}
+	}
+
 	// Begin transaction
 	tx := model.DB.Begin()
 	if tx.Error != nil {
@@ -944,27 +1038,12 @@ func BatchAddUsersToGroup(c *gin.Context) {
 	}
 
 	// Process user resources
-	if len(request.UserIDs) > 0 {
-		// Collect all user IDs to be added
-		allUserIDs := make([]int64, 0)
-
-		// Add directly specified user IDs
-		if len(request.UserIDs) > 0 {
-			allUserIDs = append(allUserIDs, request.UserIDs...)
-		}
-
-		// Remove duplicates
-		userIDMap := make(map[int64]bool)
-		uniqueUserIDs := make([]int64, 0)
-		for _, userID := range allUserIDs {
-			if !userIDMap[userID] {
-				uniqueUserIDs = append(uniqueUserIDs, userID)
-				userIDMap[userID] = true
-			}
-		}
-
+	if len(uniqueUserIDs) > 0 {
 		// Batch create ResourcePermission records for users
 		for _, userID := range uniqueUserIDs {
+			if _, ok := usersByID[userID]; !ok {
+				continue
+			}
 			permission := model.ResourcePermission{
 				GroupID:      int64(groupID),
 				ResourceID:   userID,
@@ -997,19 +1076,12 @@ func BatchAddUsersToGroup(c *gin.Context) {
 	}
 
 	// Process department resources
-	if len(request.DepartmentIDs) > 0 {
-		// Remove duplicates
-		deptIDMap := make(map[int64]bool)
-		uniqueDeptIDs := make([]int64, 0)
-		for _, deptID := range request.DepartmentIDs {
-			if !deptIDMap[deptID] {
-				uniqueDeptIDs = append(uniqueDeptIDs, deptID)
-				deptIDMap[deptID] = true
-			}
-		}
-
+	if len(uniqueDeptIDs) > 0 {
 		// Batch create ResourcePermission records for departments
 		for _, deptID := range uniqueDeptIDs {
+			if _, ok := deptsByID[deptID]; !ok {
+				continue
+			}
 			permission := model.ResourcePermission{
 				GroupID:      int64(groupID),
 				ResourceID:   deptID,
@@ -1147,7 +1219,10 @@ func GetGroupUsers(c *gin.Context) {
 
 	query := tx.Model(&model.ResourcePermission{}).
 		Where("group_id = ?", groupID).
-		Where("resource_type IN ?", resourceTypes)
+		Where("resource_type IN ?", resourceTypes).
+		Where(`((resource_type = ? AND resource_id IN (SELECT user_id FROM users WHERE eid = ?))
+			OR (resource_type = ? AND resource_id IN (SELECT did FROM departments WHERE eid = ?)))`,
+			model.ResourceTypeUser, group.Eid, model.ResourceTypeDepartment, group.Eid)
 
 	if req.Keyword != "" {
 		query = query.Where(`
@@ -1306,6 +1381,15 @@ func RemoveUsersFromGroup(c *gin.Context) {
 		return
 	}
 
+	// 删除前回查成员类型：只有拿到 resource_id 才能在删后定位受影响用户并失效缓存。
+	var perms []model.ResourcePermission
+	if err := tx.Where("id IN ? AND group_id = ?", request.PermissionIDs, groupID).
+		Find(&perms).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+
 	if err := tx.Where("id IN ? AND group_id = ?",
 		request.PermissionIDs, groupID).
 		Delete(&model.ResourcePermission{}).Error; err != nil {
@@ -1319,13 +1403,37 @@ func RemoveUsersFromGroup(c *gin.Context) {
 		return
 	}
 
+	// 删后失效群组缓存：用户成员直接失效；部门成员展开部门成员后逐个失效。
+	userIDs := make(map[int64]struct{})
+	var deptIDs []int64
+	for _, perm := range perms {
+		switch perm.ResourceType {
+		case model.ResourceTypeUser:
+			userIDs[perm.ResourceID] = struct{}{}
+		case model.ResourceTypeDepartment:
+			deptIDs = append(deptIDs, perm.ResourceID)
+		}
+	}
+	if len(deptIDs) > 0 {
+		var bids []int64
+		if err := model.DB.Model(&model.MemberDepartmentRelation{}).
+			Where("eid = ? AND did IN ? AND deleted_at = 0", group.Eid, deptIDs).Pluck("bid", &bids).Error; err == nil {
+			for _, bid := range bids {
+				userIDs[bid] = struct{}{}
+			}
+		}
+	}
+	for userID := range userIDs {
+		model.InvalidateUserCaches(group.Eid, userID, c.Request.Context())
+	}
+
 	c.JSON(http.StatusOK, model.Success.ToResponse(nil))
 }
 
 // handleAgentResources handles the retrieval of agent resources
-func handleAgentResources(c *gin.Context, agentIDs []int64, keyword string, offset, limit int) {
+func handleAgentResources(c *gin.Context, agentIDs []int64, keyword string, offset, limit int, eid int64) {
 	// Build query
-	query := model.DB.Model(&model.Agent{}).Where("agent_id IN ?", agentIDs)
+	query := model.DB.Model(&model.Agent{}).Where("agent_id IN ? AND eid = ?", agentIDs, eid)
 
 	// If there is a keyword, add fuzzy search condition
 	if keyword != "" {

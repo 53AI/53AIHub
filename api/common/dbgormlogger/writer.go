@@ -108,6 +108,7 @@ func GetSlowThresholdMsFromEnv(getInt func(string, int) int) int {
 // BuildFromEnv builds gorm logger by reading env through provided getters.
 func BuildFromEnv(prefix string) gormlogger.Interface {
 	level := GetLevelFromEnv(env.String)
-	slowMs := GetSlowThresholdMsFromEnv(env.Int)
-	return Build(prefix, level, slowMs)
+	// 止血：禁用 GORM 自带慢 SQL 日志（SlowThreshold=0 时 GORM 不进入慢查询分支），
+	// 保留错误/信息日志。需要恢复时改回 GetSlowThresholdMsFromEnv(env.Int)。
+	return Build(prefix, level, 0)
 }

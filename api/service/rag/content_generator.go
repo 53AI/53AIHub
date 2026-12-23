@@ -59,17 +59,22 @@ type ConversationItem struct {
 
 // IntentClassificationResult 意图分类结果
 type IntentClassificationResult struct {
-	Intent            string   `json:"intent"`             // CHITCHAT, SIMPLE_RAG, COMPLEX_AGENT, USE_SKILL, STATS_COUNT
-	SkillName         string   `json:"skill_name"`         // 当 Intent="USE_SKILL" 时必填
-	Confidence        float64  `json:"confidence"`         // 置信度 0-1
-	Reasoning         string   `json:"reasoning"`          // 分类原因
-	Keywords          []string `json:"keywords"`           // 仅在 category 不是 CHITCHAT 时提取 2-3 个核心实体词
-	DocumentType      string   `json:"document_type"`      // 明确的文种/文档类型，如财务报告、合同、制度
-	EnhancedRetrieval bool     `json:"enhanced_retrieval"` // 对简单问题也需要多角度检索
-	TargetKeywords    []string `json:"target_keywords"`    // 目标对象及字段的检索线索
-	Answer            string   `json:"answer"`             // 分类结果答案（仅 CHITCHAT）
-	NormalizedQuery   string   `json:"normalized_query"`   // 规范化后的问题，用于检索/路由
-	ExpandedQueries   []string `json:"expanded_queries"`   // 复杂或增强检索的扩展查询
+	Intent              string   `json:"intent"`                // CHITCHAT, SIMPLE_RAG, COMPLEX_AGENT, USE_SKILL, STATS_COUNT
+	SkillName           string   `json:"skill_name"`            // 当 Intent="USE_SKILL" 时必填
+	Confidence          float64  `json:"confidence"`            // 置信度 0-1
+	Reasoning           string   `json:"reasoning"`             // 分类原因
+	Keywords            []string `json:"keywords"`              // 仅在 category 不是 CHITCHAT 时提取 2-3 个核心实体词
+	DocumentType        string   `json:"document_type"`         // 明确的文种/文档类型，如财务报告、合同、制度
+	EnhancedRetrieval   bool     `json:"enhanced_retrieval"`    // 对简单问题也需要多角度检索
+	MultiDocAggregation bool     `json:"multi_doc_aggregation"` // 是否需要跨多份文档全量梳理、按时间线归纳或逐份专题抽取
+	GraphSearch         bool     `json:"graph_search"`          // 对实体关联列举问题使用知识图谱补充检索
+	TargetKeywords      []string `json:"target_keywords"`       // 目标对象及字段的检索线索
+	Answer              string   `json:"answer"`                // 分类结果答案（仅 CHITCHAT）
+	NormalizedQuery     string   `json:"normalized_query"`      // 规范化后的问题，用于检索/路由
+	ExpandedQueries     []string `json:"expanded_queries"`      // 复杂或增强检索的扩展查询
+
+	// FromDecisionModel 标记结果来自 decision 模型，仅进程内使用，不下发前端或写入缓存。
+	FromDecisionModel bool `json:"-"`
 }
 
 // QueryExpansionResult 复杂问题查询拆解结果
@@ -85,6 +90,7 @@ type IntentClassificationRequest struct {
 	Query           string             `json:"query"`                      // 用户查询
 	Conversation    []ConversationItem `json:"conversation"`               // 历史对话
 	AttachmentTypes []string           `json:"attachment_types,omitempty"` // 当前用户消息中的附件类型
+	ScopedMultiDoc  bool               `json:"scoped_multi_doc,omitempty"` // 用户显式限定了文件夹或多份文档范围
 }
 
 // ContentGeneratorService AI内容生成服务
@@ -394,7 +400,7 @@ func (s *ContentGeneratorService) GenerateIntentClassification(
 	// The enterprise-wide decision route stays outside the legacy intent cache;
 	// disabling it immediately restores the original LLM classification path.
 	if eligibleForDecisionIntent(request, availableSkills) {
-		if candidate, ok := s.tryDecisionIntent(ctx, eid, request, availableSkills); ok {
+		if candidate, ok := s.tryDecisionIntent(ctx, eid, request, availableSkills, agent); ok {
 			return ensureAttachmentIntentIsRAG(request, candidate), nil
 		}
 	} else if request != nil {
@@ -1258,6 +1264,11 @@ func (s *ContentGeneratorService) TestChannel(ctx context.Context, channel *mode
 	return s.testChannel(ctx, channel, request)
 }
 
+// TestChannelWithUsage 与 TestChannel 相同，同时返回本次调用的 Token 用量，供批处理/多轮流程统计用量。
+func (s *ContentGeneratorService) TestChannelWithUsage(ctx context.Context, channel *model.Channel, request *relaymodel.GeneralOpenAIRequest) (string, *relaymodel.Usage, error, *relaymodel.Error) {
+	return s.testChannelInternal(ctx, channel, request)
+}
+
 func (s *ContentGeneratorService) testChannelInternal(ctx context.Context, channel *model.Channel, request *relaymodel.GeneralOpenAIRequest) (responseMessage string, usage *relaymodel.Usage, err error, openaiErr *relaymodel.Error) {
 	//startTime := time.Now()
 	w := httptest.NewRecorder()
@@ -1658,10 +1669,10 @@ func (s *ContentGeneratorService) buildFastIntentRouteSystemPrompt(availableSkil
 
 意图类型:
 - CHITCHAT: 闲聊、问候、感谢、告别、情绪表达，或无需知识库即可回复的非业务问题。
-- SIMPLE_RAG: 单一事实、单一对象、单一制度、单一记录、单一产品信息查询，通常一次检索即可回答。
+- SIMPLE_RAG: 单一事实、单一对象、单一制度、单一记录、单一产品信息查询，通常一次检索即可回答；实体关联的文档/会议列举要依据来源回答，并按判断设置 graph_search。
 - COMPLEX_AGENT: 需要比较、总结、归因、评估、规划、多步推理或跨文档整合的问题。
 - USE_SKILL: 用户明确要求执行某个技能操作。
-- STATS_COUNT: 统计/计数/列举类问题——询问数量、份数、个数，或哪些/多少文档、文件与某对象相关、涉及、提到（如"一共有几份检验质量例会纪要"、"与基金相关的文档有哪些"、"多少个文件提到了黑翼5号"）。需全库检索计数/列举，非单条事实查询。
+- STATS_COUNT: 仅询问明确数量、份数、个数的问题（如"一共有几份检验质量例会纪要"、"多少个文件提到了黑翼5号"）。
 
 分类优先级:
 USE_SKILL > STATS_COUNT > COMPLEX_AGENT > SIMPLE_RAG > CHITCHAT
@@ -1672,7 +1683,7 @@ USE_SKILL > STATS_COUNT > COMPLEX_AGENT > SIMPLE_RAG > CHITCHAT
    - 询问当前对话的输出故障或要求调整回答表达（如“你刚才的回答为什么会重复引用”），结合当前对话判为 CHITCHAT，answer 直接回应问题，不强制检索或引用会议资料；不要推测未经证实的故障原因。
    - 询问“这场会议最后决定了什么”或逐字稿原话，仍是会议事实查询，判为 SIMPLE_RAG。
 2. 只有明确要求执行技能操作时才判为 USE_SKILL。
-3. 询问数量、份数、个数，或"哪些文件/记录提到了某对象"时判为 STATS_COUNT。
+3. 只有明确询问数量、份数、个数时判为 STATS_COUNT；"哪些/有哪些文件、记录或会议提到某对象"判为 SIMPLE_RAG。
 4. 如果当前问题是在追问上一轮统计结果中的某个具体对象或结果，应结合上下文按单对象查询判为 SIMPLE_RAG，不得判为 STATS_COUNT。
 5. 需要比较、总结、归因、评估、规划、方案生成、跨文档整合时判为 COMPLEX_AGENT。
 6. 其他需要知识库检索但目标单一的问题判为 SIMPLE_RAG。
@@ -1696,7 +1707,13 @@ USE_SKILL > STATS_COUNT > COMPLEX_AGENT > SIMPLE_RAG > CHITCHAT
 - 去掉寒暄和语气词
 - 原问题已清晰时，保持原文
 
-4. skill_name:
+4. graph_search:
+- 实体关联的文档/会议列举问题设为 true，使用知识图谱补充检索；明确数量统计或其他问题设为 false。
+
+5. multi_doc_aggregation:
+- 当用户需要跨多份文档进行全量梳理、按时间线整理、逐份专题抽取或跨文件归纳汇总（尤其当限定了文件夹或多份文档范围时），设为 true；仅查单一事实或单个片段时设为 false。
+
+6. skill_name:
 - 仅 intent=USE_SKILL 时填写
 - 必须从 Available Skills 中选择
 - 没有明确匹配则返回 ""，不要编造
@@ -1719,9 +1736,13 @@ Available Skills:
   "reasoning": "分类理由简要说明",
   "keywords": [],
   "document_type": "",
+  "graph_search": false,
+  "multi_doc_aggregation": false,
   "normalized_query": ""
 }`, skillDesc)
 }
+
+const queryScopeInstruction = "每个子查询应能独立检索，保留会影响该子问题适用范围的主体、对象、介质、版本和场景等限定条件；各子问题共有的限定条件要分别带上，不把局部条件套到其他子问题。"
 
 func (s *ContentGeneratorService) buildComplexQueryExpansionSystemPrompt() string {
 	return `你是复杂知识库问题的查询拆解器，只输出JSON。
@@ -1732,7 +1753,7 @@ func (s *ContentGeneratorService) buildComplexQueryExpansionSystemPrompt() strin
 规则:
 1. normalized_query 只做上下文消解和必要时间明确，不引入新对象、新事实或新结论。
 2. expanded_queries 基于 normalized_query 生成 1-3 个检索问题。
-3. expanded_queries 从不同检索角度切入，但保持原意不变。
+3. expanded_queries 从不同检索角度切入，保持原意。` + queryScopeInstruction + `
 4. keywords 提取核心检索词，保留原词，不做同义改写。
 5. document_type 只在问题明确指向某类文档时填写，否则返回 ""。
 6. 不生成最终回复正文，不解释拆解理由。
@@ -1767,10 +1788,10 @@ func (s *ContentGeneratorService) buildIntentClassificationSystemPrompt(availabl
 
 意图类型:
 - CHITCHAT: 闲聊、问候、感谢、告别、情绪表达，或无需知识库即可回复的非业务问题。
-- SIMPLE_RAG: 单一事实、单一对象、单一制度、单一记录、单一产品信息查询，通常一次检索即可回答。
+- SIMPLE_RAG: 单一事实、单一对象、单一制度、单一记录、单一产品信息查询，通常一次检索即可回答；实体关联的文档/会议列举要依据来源回答，并按判断设置 graph_search。
 - COMPLEX_AGENT: 需要比较、总结、归因、评估、规划、多步推理或跨文档整合的问题。
 - USE_SKILL: 用户明确要求执行某个技能操作。
-- STATS_COUNT: 统计/计数/列举类问题——询问数量、份数、个数，或哪些/多少文档、文件与某对象相关、涉及、提到（如"一共有几份检验质量例会纪要"、"与基金相关的文档有哪些"、"多少个文件提到了黑翼5号"）。需全库检索计数/列举，非单条事实查询。
+- STATS_COUNT: 仅询问明确数量、份数、个数的问题（如"一共有几份检验质量例会纪要"、"多少个文件提到了黑翼5号"）。
 
 
 分类优先级:
@@ -1783,7 +1804,7 @@ USE_SKILL > STATS_COUNT > COMPLEX_AGENT > SIMPLE_RAG > CHITCHAT
    - 询问“这场会议最后决定了什么”或逐字稿原话，仍是会议事实查询，判为 SIMPLE_RAG。
 2. 凡属于对前序事实、人物、属性、对比结果的追问、质疑、反驳或深入探究（例如"为什么没有XX"、"单看XX呢"、"那YY呢"），必须结合上下文补全指代对象并判为 SIMPLE_RAG 或 COMPLEX_AGENT，严禁误判为 CHITCHAT。
 3. 只有明确要求执行技能操作时才判为 USE_SKILL。
-4. 询问数量、份数、个数，或"哪些文件/记录提到了某对象"时判为 STATS_COUNT。
+4. 只有明确询问数量、份数、个数时判为 STATS_COUNT；"哪些/有哪些文件、记录或会议提到某对象"判为 SIMPLE_RAG。
 5. 如果当前问题是在追问上一轮统计结果中的某个具体对象或结果，应结合上下文按单对象查询判为 SIMPLE_RAG，不得判为 STATS_COUNT。
 6. 需要比较、总结、归因、评估、规划、方案生成、跨文档整合时判为 COMPLEX_AGENT。
 7. 其他需要知识库检索但目标单一的问题判为 SIMPLE_RAG。
@@ -1818,11 +1839,17 @@ USE_SKILL > STATS_COUNT > COMPLEX_AGENT > SIMPLE_RAG > CHITCHAT
 - 仅 intent=COMPLEX_AGENT，或 enhanced_retrieval=true 的 SIMPLE_RAG / 明确要求检索的 CHITCHAT 生成；COMPLEX_AGENT 生成 1-3 个，其余最多生成 2 个
 - 基于 normalized_query 扩展，而不是直接基于原始问题扩展
 - 结合已消解的上下文对象和明确时间范围
-- 从不同检索角度切入，保持原意不变
+- 从不同检索角度切入，保持原意。`+queryScopeInstruction+`
 - 简短、适合检索
 - 不得引入新事实、新对象、新时间范围或新结论
 
-6. skill_name 规则:
+6. graph_search:
+- 实体关联的文档/会议列举问题设为 true，使用知识图谱补充检索；明确数量统计或其他问题设为 false。
+
+7. multi_doc_aggregation:
+- 当用户需要跨多份文档进行全量梳理、按时间线归纳、逐份专题抽取或跨文件汇总（尤其在限定了文件夹或多份文档范围时），设为 true；仅查单一事实或单个片段时设为 false。对 CHITCHAT、USE_SKILL、STATS_COUNT 固定为 false。
+
+8. skill_name 规则:
 - 仅 intent=USE_SKILL 时填写。
 - 必须从 Available Skills 中选择。
 - 没有明确匹配则返回 ""，不要编造。
@@ -1848,7 +1875,9 @@ Output Format:
   "reasoning": "分类理由简要说明",
   "keywords": [],
   "document_type": "",
+  "graph_search": false,
   "enhanced_retrieval": false,
+  "multi_doc_aggregation": false,
   "target_keywords": [],
   "normalized_query": "",
   "answer": "",
@@ -1864,6 +1893,9 @@ func (s *ContentGeneratorService) buildIntentClassificationUserPrompt(request *I
 	}
 
 	builder.WriteString(fmt.Sprintf("User Question: %s\n\n", request.Query))
+	if request.ScopedMultiDoc {
+		builder.WriteString("Knowledge Scope Context: 用户已显式勾选了多个文档或文件夹范围。若问题需要跨这些文档进行全量梳理、按时间线汇总、专题提取或对比，请将 multi_doc_aggregation 设为 true。\n\n")
+	}
 	if len(request.AttachmentTypes) > 0 {
 		builder.WriteString(fmt.Sprintf("Current message attachments: %s\n有附件时不得仅因问题简短或像问候而判为 CHITCHAT；将附件视为当前问题的上下文，优先进入附件问答。\n\n", strings.Join(request.AttachmentTypes, ", ")))
 	}
@@ -1943,7 +1975,6 @@ func (s *ContentGeneratorService) parseFastIntentRouteResponse(ctx context.Conte
 	if err := common.ParseLLMJSONInto(ctx, content, &result); err != nil {
 		return nil, fmt.Errorf("JSON解析失败: %v", err)
 	}
-
 	if err := normalizeIntentClassificationResult(ctx, &result, false, false); err != nil {
 		return nil, err
 	}
@@ -1983,6 +2014,9 @@ func normalizeIntentClassificationResult(ctx context.Context, result *IntentClas
 	result.NormalizedQuery = strings.TrimSpace(result.NormalizedQuery)
 	result.Keywords = cleanStringList(result.Keywords)
 	result.TargetKeywords = cleanStringList(result.TargetKeywords)
+	if result.Intent != "SIMPLE_RAG" {
+		result.GraphSearch = false
+	}
 
 	validIntents := map[string]bool{
 		"CHITCHAT":      true,
@@ -1997,6 +2031,9 @@ func normalizeIntentClassificationResult(ctx context.Context, result *IntentClas
 	}
 
 	preserveChitchat := result.Intent == "CHITCHAT" && explicitEnhanced && result.EnhancedRetrieval
+	if result.Intent != "SIMPLE_RAG" && result.Intent != "COMPLEX_AGENT" {
+		result.MultiDocAggregation = false
+	}
 	if result.Intent != "SIMPLE_RAG" && result.Intent != "COMPLEX_AGENT" && !preserveChitchat {
 		result.EnhancedRetrieval = false
 		result.TargetKeywords = nil

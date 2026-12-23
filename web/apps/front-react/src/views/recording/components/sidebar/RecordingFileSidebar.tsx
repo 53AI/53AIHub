@@ -3,7 +3,7 @@ import type { RefObject } from 'react'
 import { useMatch, useNavigate } from 'react-router-dom'
 import { Button, Dropdown, Input, Popover, Tooltip, message } from 'antd'
 import type { MenuProps } from 'antd'
-import { LoadingOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons'
+import { LoadingOutlined, RedoOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { SvgIcon } from '@km/shared-components-react'
 import { useEnv } from '@/hooks/useEnv'
 import { usePoll } from '@/hooks/usePoll'
@@ -88,6 +88,7 @@ export function RecordingFileSidebar({
   const memoryMatch = useMatch('/recording/memory')
   const cognitionMatch = useMatch('/recording/cognition')
   const relationsMatch = useMatch('/recording/relations')
+  const actionMatch = useMatch('/recording/action')
 
   // 系统声音采集开关暂未开放（原 Checkbox 已下线），录音/恢复仍按 true 传参
   const [enableSystemAudio] = useState(true)
@@ -394,6 +395,29 @@ export function RecordingFileSidebar({
                 >
                   <SvgIcon name="relation" size={16} />
                   <span>关系</span>
+                </button>
+              </div>
+            )}
+
+            {/* 行动：与 views/layout.tsx 的「行动」入口保持同步（isRecordOnly
+                时由应用侧栏渲染，这里不重复） */}
+            {!isRecordOnly && (
+              <div className="px-3 mt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate('/recording/action')
+                    close()
+                  }}
+                  className={[
+                    'w-full h-9 flex items-center gap-2 px-3 rounded-lg text-left text-[13px] transition-colors',
+                    actionMatch
+                      ? 'bg-[#E0EAFF] text-[#2563EB]'
+                      : 'text-[#334155] hover:bg-[#EEF4FF] hover:text-[#2563EB]',
+                  ].join(' ')}
+                >
+                  <ThunderboltOutlined style={{ fontSize: 16 }} />
+                  <span>行动</span>
                 </button>
               </div>
             )}

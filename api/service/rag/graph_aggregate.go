@@ -49,9 +49,10 @@ type GraphAggregateResult struct {
 }
 
 type GraphAggregateScope struct {
-	LibraryIDs []int64
-	FileIDs    []int64
-	UserID     *int64
+	LibraryIDs         []int64
+	FileIDs            []int64
+	UserID             *int64
+	SkipUserPermission bool
 }
 
 type GraphAggregateService struct {
@@ -103,30 +104,33 @@ func (s *GraphAggregateService) normalizeScope(eid int64, scope *GraphAggregateS
 	if scope == nil {
 		return nil
 	}
-	if scope.UserID == nil || *scope.UserID <= 0 {
+	if !scope.SkipUserPermission && (scope.UserID == nil || *scope.UserID <= 0) {
 		return nil
 	}
 
 	normalized := &GraphAggregateScope{
-		LibraryIDs: uniqueSortedInt64(scope.LibraryIDs),
-		FileIDs:    uniqueSortedInt64(scope.FileIDs),
-		UserID:     scope.UserID,
+		LibraryIDs:         uniqueSortedInt64(scope.LibraryIDs),
+		FileIDs:            uniqueSortedInt64(scope.FileIDs),
+		UserID:             scope.UserID,
+		SkipUserPermission: scope.SkipUserPermission,
 	}
 
-	searchService := &SearchService{db: s.db}
-	if len(normalized.LibraryIDs) > 0 {
-		filteredLibraryIDs, err := searchService.filterLibraryIDsByPermission(eid, normalized.LibraryIDs, *scope.UserID)
-		if err != nil {
-			logger.SysLogf("【图谱检索】过滤知识库权限失败: eid=%d, user_id=%d, err=%v", eid, *scope.UserID, err)
+	if !scope.SkipUserPermission {
+		searchService := &SearchService{db: s.db}
+		if len(normalized.LibraryIDs) > 0 {
+			filteredLibraryIDs, err := searchService.filterLibraryIDsByPermission(eid, normalized.LibraryIDs, *scope.UserID)
+			if err != nil {
+				logger.SysLogf("【图谱检索】过滤知识库权限失败: eid=%d, user_id=%d, err=%v", eid, *scope.UserID, err)
+			}
+			normalized.LibraryIDs = uniqueSortedInt64(filteredLibraryIDs)
 		}
-		normalized.LibraryIDs = uniqueSortedInt64(filteredLibraryIDs)
-	}
-	if len(normalized.FileIDs) > 0 {
-		filteredFileIDs, err := searchService.filterFileIDsByPermission(eid, normalized.FileIDs, *scope.UserID)
-		if err != nil {
-			logger.SysLogf("【图谱检索】过滤文件权限失败: eid=%d, user_id=%d, err=%v", eid, *scope.UserID, err)
+		if len(normalized.FileIDs) > 0 {
+			filteredFileIDs, err := searchService.filterFileIDsByPermission(eid, normalized.FileIDs, *scope.UserID)
+			if err != nil {
+				logger.SysLogf("【图谱检索】过滤文件权限失败: eid=%d, user_id=%d, err=%v", eid, *scope.UserID, err)
+			}
+			normalized.FileIDs = uniqueSortedInt64(filteredFileIDs)
 		}
-		normalized.FileIDs = uniqueSortedInt64(filteredFileIDs)
 	}
 
 	if len(normalized.LibraryIDs) == 0 && len(normalized.FileIDs) == 0 {

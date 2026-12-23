@@ -17,6 +17,7 @@ import (
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service"
+	"github.com/53AI/53AIHub/service/normalize"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -87,6 +88,10 @@ func CheckUploadHash(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}
+	if !storage.StorageInstance.Exists(existing.Key) {
+		c.JSON(http.StatusOK, model.Success.ToResponse(map[string]bool{"exists": false}))
+		return
+	}
 	logger.Infof(c.Request.Context(), "秒传命中(hash查询)：eid=%d, hash=%s, upload_file_id=%d", eid, hash, existing.ID)
 	c.JSON(http.StatusOK, model.Success.ToResponse(map[string]interface{}{
 		"exists": true,
@@ -117,7 +122,7 @@ func Upload(c *gin.Context) {
 	// 无文件但带 hash 时执行秒传引用，供前端在已上传文件上复用记录。
 	if hashStr := strings.TrimSpace(c.Query("hash")); hashStr != "" {
 		existingUploadFile, err := model.GetUploadFileByEidHashAndSourceType(eid, hashStr, model.UploadFileSourceUserUpload)
-		if errors.Is(err, gorm.ErrRecordNotFound) || existingUploadFile == nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
 			return
 		}
@@ -125,6 +130,11 @@ func Upload(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 			return
 		}
+		if existingUploadFile == nil || existingUploadFile.Status == model.UploadStatusExpired || !storage.StorageInstance.Exists(existingUploadFile.Key) {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+			return
+		}
+		normalize.EnqueueFile(existingUploadFile)
 		if err := syncUploadToMyUploads(c, eid, user_id, existingUploadFile); err != nil {
 			if errors.Is(err, service.ErrPersonalWorkspaceInitializing) {
 				c.JSON(http.StatusTooManyRequests, model.OperateTooFast.ToResponse(err))
@@ -167,9 +177,10 @@ func Upload(c *gin.Context) {
 		return
 	}
 
-	// 秒传：同企业跨用户查重，命中则跳过存储写入
-	if existingUploadFile, err := model.GetUploadFileByEidHashAndSourceType(eid, hashStr, model.UploadFileSourceUserUpload); err == nil && existingUploadFile != nil {
+	// 秒传：同企业跨用户查重，命中且未过期则跳过存储写入
+	if existingUploadFile, err := model.GetUploadFileByEidHashAndSourceType(eid, hashStr, model.UploadFileSourceUserUpload); err == nil && existingUploadFile != nil && existingUploadFile.Status != model.UploadStatusExpired && storage.StorageInstance.Exists(existingUploadFile.Key) {
 		logger.Infof(c.Request.Context(), "秒传命中：eid=%d, hash=%s, upload_file_id=%d", eid, hashStr, existingUploadFile.ID)
+		normalize.EnqueueFile(existingUploadFile)
 		syncUploadToMyUploads(c, eid, user_id, existingUploadFile)
 		c.JSON(http.StatusOK, model.Success.ToResponse(existingUploadFile))
 		return
@@ -189,7 +200,12 @@ func Upload(c *gin.Context) {
 		return
 	}
 
+	// 聊天/agent 临时附件走独立前缀，由 OSS Lifecycle 按 30 天自动过期；
+	// 保存到知识库（my_uploads）的走正式路径，永久保留。
 	key := model.GetFileKey(PreviewKey, eid, user_id)
+	if uploadTarget == "attachment" {
+		key = model.GetChatTempFileKey(PreviewKey, eid, user_id)
+	}
 	err = storage.StorageInstance.Save(fileContent, key)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.FileError.ToResponse(err))
@@ -214,6 +230,7 @@ func Upload(c *gin.Context) {
 		MimeType:   fileHeader.Header.Get("Content-Type"),
 		Hash:       hashStr,
 		PreviewKey: PreviewKey,
+		Status:     model.UploadStatusUploaded,
 	}
 
 	err = uploadFile.Save()
@@ -236,6 +253,9 @@ func Upload(c *gin.Context) {
 			return
 		}
 	}
+
+	// 入库压缩在响应之后异步进行：预览与解析优先使用更小的变体，下载仍用原件。
+	normalize.EnqueueFile(uploadFile)
 
 	c.JSON(http.StatusOK, model.Success.ToResponse(uploadFile))
 }
@@ -284,15 +304,18 @@ func PreviewFile(c *gin.Context) {
 		return
 	}
 
+	// 预览优先使用入库压缩后的变体，变体被清理时自动回退原件。
+	objectKey, objectSize := uploadFile.ReadableObject()
+
 	filename := uploadFile.FileName
 	encodedFilename := url.QueryEscape(filename)
 
 	c.Header("Content-Disposition", `inline; filename="`+filename+`"; filename*=UTF-8''`+encodedFilename)
 	c.Header("Content-Type", uploadFile.MimeType)
-	c.Header("Content-Length", fmt.Sprintf("%d", uploadFile.Size))
+	c.Header("Content-Length", fmt.Sprintf("%d", objectSize))
 
 	if _, ok := storage.StorageInstance.(*storage.LocalStorage); ok {
-		file, err := os.Open(uploadFile.Key)
+		file, err := os.Open(objectKey)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, model.FileError.ToResponse(err))
 			return
@@ -303,7 +326,7 @@ func PreviewFile(c *gin.Context) {
 		return
 	}
 
-	fileContent, err := storage.StorageInstance.Load(uploadFile.Key)
+	fileContent, err := storage.StorageInstance.Load(objectKey)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.FileError.ToResponse(err))
 		return

@@ -134,7 +134,7 @@ export function ChatHistoryDrawer({
         try {
           await convStore.delConversation(conversation);
           message.success(t("action.delete_success"));
-        } catch (error) {
+        } catch (_error) {
           message.error(t("action.delete_failed"));
         }
       },
@@ -150,7 +150,7 @@ export function ChatHistoryDrawer({
       } as any);
       setEditVisible(false);
       message.success(t("action.save_success"));
-    } catch (error) {
+    } catch (_error) {
       message.error(t("action.save_failed"));
     }
   };

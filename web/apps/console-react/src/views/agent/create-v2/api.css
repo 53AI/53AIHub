@@ -1,4 +1,8 @@
-.api-table-horizontal .ant-table-thead > tr > th,
+.api-table-horizontal .ant-table-thead > tr > th {
+  color: #999;
+  font-weight: 500;
+}
+
 .api-table-vertical .ant-table-tbody > tr > td:first-child {
   background: #F6F6F9 !important;
   color: #999;

@@ -176,7 +176,7 @@ export default function VisitView({ keyword = "", onPreview, refreshKey }: Visit
       });
       message.success(isFavorite ? t('mine.unfavorite_success') : t('mine.favorited'))
       loadRecently(keyword, 0, false);
-    } catch (error) {
+    } catch (_error) {
       message.error(t('action.operation_failed'));
     }
   };

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/53AI/53AIHub/common"
@@ -279,9 +278,7 @@ func (s *WikiSearchService) SearchPage(ctx context.Context, req WikiSearchReques
 	}
 	s.enrichNames(ctx, req.Eid, items, spaceIDs, libraryIDs)
 	if req.SortBy == "recent_access" {
-		sort.SliceStable(items, func(i, j int) bool {
-			return recentRanks[items[i].PageID] < recentRanks[items[j].PageID]
-		})
+		items = sortWikiResultsByTitleHitThenRank(items, recentRanks, req.Query)
 		if from >= len(items) {
 			items = []WikiSearchResult{}
 		} else {
@@ -339,6 +336,8 @@ func buildWikiSearchQuery(eid int64, pageIDs []int64, req *WikiSearchRequest) ma
 		boolQuery["must"] = []map[string]interface{}{{"multi_match": map[string]interface{}{
 			"query": req.Query, "fields": []string{"title^8", "aliases^4", "summary^3", "body^1"}, "type": "best_fields", "operator": "and",
 		}}}
+		// 标题命中叠加固定分，保证标题命中结果一定排在仅内容命中之前（分页前生效）。
+		boolQuery["should"] = []map[string]interface{}{titleHitShouldClause(req.Query, "title")}
 	} else {
 		boolQuery["must"] = []map[string]interface{}{{"match_all": map[string]interface{}{}}}
 	}

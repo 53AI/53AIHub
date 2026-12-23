@@ -77,10 +77,13 @@ export const applySourceReferences = (
 ) => {
   const fenceRegex = /```[\s\S]*?```/g;
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
   const chunks: string[] = [];
 
-  while ((match = fenceRegex.exec(content)) !== null) {
+  for (
+    let match = fenceRegex.exec(content);
+    match !== null;
+    match = fenceRegex.exec(content)
+  ) {
     const before = content.slice(lastIndex, match.index);
     chunks.push(renderSourceMarkup(before, renderSource, sourceRegex, allowedSourceIds));
     chunks.push(match[0]);

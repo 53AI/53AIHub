@@ -174,6 +174,31 @@ func (a *Agent) NormalizeOpenClawCompatibleResponseConfig() {
 	a.CustomConfig = string(bytes)
 }
 
+// SanitizeForResponse removes OpenClawWS secret fields from the in-memory
+// response object only. It never persists changes to the database.
+//
+// Non-admin callers must not receive openclaw_app_secret, because that secret
+// is the sole credential for /api/v1/openclaw/ws/connect and can be used to
+// hijack an agent's WebSocket connection.
+func (a *Agent) SanitizeForResponse() {
+	if a == nil {
+		return
+	}
+
+	config, err := parseOpenClawCustomConfig(a.CustomConfig)
+	if err != nil {
+		return
+	}
+
+	delete(config, openClawAppSecretKey)
+
+	bytes, err := json.Marshal(config)
+	if err != nil {
+		return
+	}
+	a.CustomConfig = string(bytes)
+}
+
 func (a *Agent) ResolveOpenClawCompatiblePlatformType() string {
 	if a == nil || !a.IsOpenClawWSCompatible() {
 		return ""

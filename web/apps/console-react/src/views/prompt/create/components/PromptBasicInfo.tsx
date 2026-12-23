@@ -1,8 +1,9 @@
-import { useCallback, useRef, forwardRef, useImperativeHandle, useEffect } from 'react'
-import { Input, Form, Button } from 'antd'
+import { useCallback, forwardRef, useImperativeHandle, useEffect } from 'react'
+import { Input, Form } from 'antd'
 import { GroupSelect } from '@/components/GroupSelect'
 import { GROUP_TYPE } from '@/constants/group'
-import { ImageUpload, type ImageUploadRef } from '@/components/Upload/image'
+import PresetIconPicker from '@/components/PresetIconPicker'
+import { DEFAULT_PROMPT_LOGO } from '../../constants'
 
 export interface PromptBasicInfoValue {
   name: string
@@ -29,7 +30,6 @@ export interface PromptBasicInfoRef {
 export const PromptBasicInfo = forwardRef<PromptBasicInfoRef, PromptBasicInfoProps>(
   ({ value, onChange, t: translate = (key) => key, className }, ref) => {
     const [form] = Form.useForm()
-    const imageUploadRef = useRef<ImageUploadRef>(null)
 
     const handleLogoChange = useCallback((logo: string) => {
       onChange({ ...value, logo })
@@ -70,23 +70,14 @@ export const PromptBasicInfo = forwardRef<PromptBasicInfoRef, PromptBasicInfoPro
 
     return (
       <div className={`flex gap-4 ${className || ''}`}>
-        {/* 头像 */}
-        <div className="flex flex-col items-center gap-2">
-          <ImageUpload
-            ref={imageUploadRef}
-            value={value.logo}
-            onChange={handleLogoChange}
-            className="!w-[72px] !h-[72px] rounded-lg"
-          />
-          <Button
-            className="w-[72px] text-xs"
-            onClick={() => imageUploadRef.current?.trigger()}
-          >
-            {translate('agent.change_avatar')}
-          </Button>
-        </div>
+        {/* 图标 */}
+        <PresetIconPicker
+          value={value.logo}
+          defaultIconUrl={DEFAULT_PROMPT_LOGO}
+          onChange={handleLogoChange}
+          className="!size-[72px] rounded-lg"
+        />
 
-        {/* 名称和描述 */}
         <div className="flex-1 space-y-2">
           <Form form={form} layout="vertical">
             <div className="flex gap-3">

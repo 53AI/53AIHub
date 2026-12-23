@@ -48,6 +48,7 @@ function makeDetail(overrides: Partial<RecordingMemoryEntityDetail>): RecordingM
     aliases: [],
     first_mentioned_at: 0,
     facts: [],
+    associated_memories: [],
     relations: [],
     ...overrides,
   }
@@ -142,4 +143,68 @@ describe('EntityFormDrawer 属性残留', () => {
     // attributes 无变更时应传 undefined;若残留了 A 的 phone/title,这里会收到脏数据。
     expect(updateMemoryEntity.mock.calls[0][1].attributes).toBeUndefined()
   })
+  it('AI自动关系可看来源、不可移除，也不会被保存为手动 related 关联', async () => {
+    const updateMemoryEntity = vi.fn().mockResolvedValue(makeDetail({ id: 'entity-1' }))
+    vi.mocked(await import('@/api/modules/recording')).default.updateMemoryEntity = updateMemoryEntity
+
+    const entity = makeDetail({
+      associated_memories: [
+        {
+          id: 'risk-ai', type: 'risk', type_label: '风险', title: 'CRM项目交付风险',
+          summary: '可能延期', editable: false, relation_types: ['raised'],
+          relation_labels: ['提出风险'], source_file: 'meetings/2026-11-08.m4a.md', file_id: 'meeting-123',
+        },
+        {
+          id: 'risk-manual', type: 'risk', type_label: '风险', title: '人工建立的关联',
+          summary: '', editable: true, relation_types: ['related'],
+          relation_labels: ['手动关联'],
+        },
+      ],
+    })
+    render(<EntityFormDrawer {...propsFor(entity, true)} />)
+
+    expect(screen.getByText('提出风险')).toBeInTheDocument()
+    expect(screen.getByText('来源：2026-11-08.m4a')).toBeInTheDocument()
+    expect(screen.getByText('AI提取 · 只读')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '移除' })).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: '移除' }))
+    await userEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
+    await waitFor(() => expect(updateMemoryEntity).toHaveBeenCalledTimes(1))
+    const payload = updateMemoryEntity.mock.calls[0][1]
+    expect(payload.relations).toEqual([{ relation_type: 'related', related_entity_ids: [] }])
+    expect(payload.facts).toBeUndefined()
+    expect(payload.deleted_fact_ids).toBeUndefined()
+  })
+
+  it('移除关联只提交 relations.related，不删除事实', async () => {
+    const updateMemoryEntity = vi.fn().mockResolvedValue(
+      makeDetail({ id: 'entity-1', associated_memories: [] }),
+    )
+    vi.mocked(await import('@/api/modules/recording')).default.updateMemoryEntity = updateMemoryEntity
+
+    const entity = makeDetail({
+      associated_memories: [
+        { id: 'risk-1', type: 'risk', type_label: '风险', title: '交付风险', summary: '交付存在延期风险' },
+      ],
+      facts: [
+        {
+          id: 'fact-1', entity_type: 'person', fact_kind: 'extracted', content: '客户要求先完成验证',
+          attributes: {}, related_entity_id: '', related_name: '', related_type: '', source_segment_ids: [],
+          source_type: 'automatic', occurred_at: 0, source_file: '', file_id: 0, updated_time: 0,
+        },
+      ],
+    })
+    render(<EntityFormDrawer {...propsFor(entity, true)} />)
+
+    await userEvent.click(screen.getByRole('button', { name: '移除' }))
+    await userEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
+    await waitFor(() => expect(updateMemoryEntity).toHaveBeenCalledTimes(1))
+
+    const payload = updateMemoryEntity.mock.calls[0][1]
+    expect(payload.relations).toEqual([{ relation_type: 'related', related_entity_ids: [] }])
+    expect(payload.facts).toBeUndefined()
+    expect(payload.deleted_fact_ids).toBeUndefined()
+  })
+
 })

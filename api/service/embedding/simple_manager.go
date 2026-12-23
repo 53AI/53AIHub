@@ -399,6 +399,9 @@ func (w *EventWorker) createDefaultRetrievalChunks(event *EmbeddingEvent) error 
 	}
 
 	log.Printf("为文件 %d 创建了 %d 个默认检索块", event.FileID, createdCount)
+	if createdCount > 0 {
+		rag.NotifyRAGChunkChange(context.Background(), event.EID, event.FileID, "embedding_default_retrieval_created")
+	}
 	return nil
 }
 

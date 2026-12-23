@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/53AI/53AIHub/config"
 	db_model "github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/hub_adaptor/custom"
 	"github.com/gin-gonic/gin"
@@ -126,7 +127,7 @@ func (a *AI53WorkflowAdaptor) ConvertRequest(c *gin.Context, relayMode int, requ
 					if contentObj, ok := contentItem.(db_model.ObjectStringContent); ok {
 						if contentObj.Type == "image" || contentObj.Type == "file" {
 							// 处理文件
-							uploadFile := contentObj.GetUploadFile()
+							uploadFile := contentObj.GetUploadFile(config.GetEID(c))
 							if uploadFile != nil {
 								fileMapping, err := a.processFile(uploadFile)
 								if err != nil {

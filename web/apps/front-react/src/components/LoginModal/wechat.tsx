@@ -37,7 +37,7 @@ export function WechatLogin({
               const data = JSON.parse(oauthLoginData)
               messageHandler({ data })
             }
-          } catch (error) {
+          } catch (_error) {
             // Ignore cross-origin errors
           }
         }
@@ -54,9 +54,6 @@ export function WechatLogin({
   const messageHandler = (res: { data: any }) => {
     const data = res.data || {}
     const params = data.params || {}
-    const from = data.from || params.from || ''
-    const action = data.action || params.action || ''
-    const state = data.state || params.state || ''
     const openid = data.openid || params.openid || ''
     const nickname = data.nickname || params.nickname || ''
     const unionid = data.unionid || params.unionid || ''

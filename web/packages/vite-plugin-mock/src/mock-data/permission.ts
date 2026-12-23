@@ -1,7 +1,6 @@
 import type { MockRoute } from '../router'
 
 const ok = (data: any) => ({ code: 0, message: 'ok', data })
-const now = Math.floor(Date.now() / 1000)
 
 const mockPermissions = [
   { permission_id: 1, resource_type: 'library', resource_id: 1, user_id: 1, max_permission: 10000 },

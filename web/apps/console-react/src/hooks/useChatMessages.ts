@@ -80,11 +80,6 @@ export const useChatMessages = (options?: {
   // 使用 ref 存储消息列表的可变引用，确保 useChatSend 始终访问最新数组
   const messageListRef = useRef<any[]>(state.messageList)
 
-  // 同步 ref 与 state
-  const syncToRef = useCallback((list: any[]) => {
-    messageListRef.current = list
-  }, [])
-
   // 加载消息列表
   const loadMessages = useCallback(
     async (
@@ -265,7 +260,7 @@ export const useChatMessages = (options?: {
             isLoadingMore: false,
           }
         })
-      } catch (err) {
+      } catch (_err) {
         setState((prev) => ({
           ...prev,
           offset: Math.max(0, prev.offset - limit),

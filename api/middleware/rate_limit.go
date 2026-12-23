@@ -2,10 +2,12 @@ package middleware
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/53AI/53AIHub/common/session"
+	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
 	"github.com/gin-gonic/gin"
 )
@@ -27,6 +29,12 @@ var agentAPIRateLimiter = &slidingWindowRateLimiter{
 	window:  time.Minute,
 }
 
+var exportRateLimiter = &slidingWindowRateLimiter{
+	windows: make(map[string]*slidingWindowEntry),
+	limit:   10,
+	window:  time.Minute,
+}
+
 func AgentAPIRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		agentID, exists := c.Get(session.SESSION_AGENT_ID)
@@ -43,6 +51,23 @@ func AgentAPIRateLimit() gin.HandlerFunc {
 			return
 		}
 
+		c.Next()
+	}
+}
+
+// ExportRateLimit 导出接口限流：按当前登录用户（eid+userID）限流，10 次/分钟。
+// 导出路由走 UserTokenAuth，没有 SESSION_AGENT_ID，不能复用 AgentAPIRateLimit。
+func ExportRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userID := config.GetUserId(c)
+		eid := config.GetEID(c)
+		key := "export:" + strconv.FormatInt(eid, 10) + ":" + strconv.FormatInt(userID, 10)
+		if !exportRateLimiter.allow(key) {
+			c.Header("Retry-After", "60")
+			c.JSON(http.StatusTooManyRequests, model.OperateTooFast.ToResponse(nil))
+			c.Abort()
+			return
+		}
 		c.Next()
 	}
 }
@@ -87,14 +112,16 @@ func init() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			agentAPIRateLimiter.mu.Lock()
 			cutoff := time.Now().Add(-10 * time.Minute).UnixMilli()
-			for key, entry := range agentAPIRateLimiter.windows {
-				if len(entry.timestamps) == 0 || entry.timestamps[len(entry.timestamps)-1] < cutoff {
-					delete(agentAPIRateLimiter.windows, key)
+			for _, limiter := range []*slidingWindowRateLimiter{agentAPIRateLimiter, exportRateLimiter} {
+				limiter.mu.Lock()
+				for key, entry := range limiter.windows {
+					if len(entry.timestamps) == 0 || entry.timestamps[len(entry.timestamps)-1] < cutoff {
+						delete(limiter.windows, key)
+					}
 				}
+				limiter.mu.Unlock()
 			}
-			agentAPIRateLimiter.mu.Unlock()
 		}
 	}()
 }

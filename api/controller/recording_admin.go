@@ -413,7 +413,7 @@ func AdminDeleteFileSummary(c *gin.Context) {
 	}
 
 	svc := service.NewRecordingAdminService(eid)
-	if err := svc.DeleteFileSummary(c, summaryID); err != nil {
+	if err := svc.DeleteFileSummary(c, 0, summaryID); err != nil {
 		logger.SysErrorf("【录音管理】删除总结失败: eid=%d summary_id=%d err=%v", eid, summaryID, err)
 		c.JSON(http.StatusInternalServerError, model.SystemError.ToErrorResponse(err))
 		return

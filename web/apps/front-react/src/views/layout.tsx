@@ -1,22 +1,14 @@
+import { ThunderboltOutlined } from '@ant-design/icons'
 import { SafeImage, SvgIcon } from '@km/shared-components-react'
 import { eventBus } from '@km/shared-utils'
-import { Avatar, Badge, Button, Menu, Skeleton, Tooltip } from 'antd'
-import {
-  createPortal,
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { Avatar, Badge, Button, Menu, Skeleton, Tooltip, Typography } from 'antd'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { MoreDropdown } from '@/components/MoreDropdown'
-import { DEFAULT_USER_AVATAR } from '@/constants/user'
 import { VERSION_MODULE } from '@/constants/enterprise'
 import { EVENT_NAMES } from '@/constants/events'
 import { NAVIGATION_TARGET, NAVIGATION_TYPE } from '@/constants/navigation'
+import { DEFAULT_USER_AVATAR } from '@/constants/user'
 import { SidebarContext } from '@/contexts/SidebarContext'
 import { useBasicLayout } from '@/hooks/useBasicLayout'
 import { useMultiAccountGuard } from '@/hooks/useMultiAccountGuard'
@@ -53,6 +45,14 @@ const ProfilePopover = lazy(() =>
 )
 
 const ProfileModal = lazy(() => import('@/views/profile'))
+const RecordingFloat = lazy(() =>
+  import('@/components/RecordingFloat').then((m) => ({
+    default: m.RecordingFloat
+  }))
+)
+
+// 桌面端"主菜单是否收起"的持久化键：收起=1，展开=0
+const SIDER_COLLAPSED_KEY = 'km:sider-collapsed'
 
 export function Layout() {
   const location = useLocation()
@@ -65,7 +65,6 @@ export function Layout() {
   const [siderVisible, setSiderVisible] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
   const [messageCenterReady, setMessageCenterReady] = useState(false)
-  const [teleportReady, setTeleportReady] = useState(false)
 
   const userStore = useUserStore()
   const enterpriseStore = useEnterpriseStore()
@@ -122,7 +121,13 @@ export function Layout() {
   const showMineMenu =
     !isRecordOnly &&
     userStore.is_login &&
-    ((hasKnowledge && checkVersion(VERSION_MODULE.KNOWLEDGE_BASE)) || checkVersion(VERSION_MODULE.AGENT))
+    ((hasKnowledge && checkVersion(VERSION_MODULE.KNOWLEDGE_BASE)) ||
+      checkVersion(VERSION_MODULE.AGENT))
+
+  const showRecordingMenu =
+    userStore.is_login &&
+    checkVersion(VERSION_MODULE.RECORDING) &&
+    recordingConfig?.enabled !== false
 
   // Computed: navigations with is_internal filter
   // erhao.html 入口：导航菜单全部隐藏，仅保留安心录入口
@@ -155,7 +160,6 @@ export function Layout() {
 
   // Header Menu 的 selectedKeys：位于 webview 时，按 url 匹配回写到对应 nav 的 menu_path
   const menuSelectedKey = useMemo(() => {
-
     if (location.pathname === '/webview' && currentWebviewUrl) {
       const matched = navigations.find(
         (item) => item.type === NAVIGATION_TYPE.EXTERNAL && item.url === currentWebviewUrl
@@ -315,25 +319,18 @@ export function Layout() {
     }
   }, [])
 
-  // Check teleport target on route change
-  useEffect(() => {
-    const checkTeleportTarget = () => {
-      const target = document.querySelector('.header-before-prefix')
-      setTeleportReady(!!target)
-    }
-    // Initial check with delay to allow page header to render
-    const timer = setTimeout(checkTeleportTarget, 100)
-    return () => clearTimeout(timer)
-  }, [location.pathname])
-
   // Handle sider visibility based on screen size
+  // 只在端切换时跑：移动端把 showSider 归位成 false（移动端不靠它控制折叠，
+  // 抽屉走 siderVisible）；桌面端在软风格下恢复展开，非软风格沿用已持久化的
+  // 折叠状态，不强制改写，避免把用户收起过的选择推回去。
   useEffect(() => {
-    if (isSoftStyle && isMobile) {
+    if (isMobile) {
       setShowSider(false)
       setSiderVisible(false)
-    } else if (isSoftStyle) {
-      setShowSider(!isMobile)
+      return
     }
+    // 桌面端：软风格下恢复展开；非软风格沿用已持久化的折叠状态，不强制改写
+    if (isSoftStyle) setShowSider(true)
   }, [isSoftStyle, isMobile])
 
   // Click outside to close sidebar
@@ -369,14 +366,39 @@ export function Layout() {
     [isMobile, showSider]
   )
 
+  // 端分流：移动端抽屉只切 siderVisible，任何风格下都不该改动 showSider，
+  // 否则上面"按屏幕尺寸"的 effect 与这里会互相推状态，表现为按钮闪烁、点了没反应。
   const handleToggle = useCallback(() => {
-    if (isMobile && isSoftStyle) {
+    if (isMobile) {
       setSiderVisible(!siderVisible)
       return
     }
     setShowSider(!showSider)
     if (showSider) setSiderVisible(false)
-  }, [isMobile, isSoftStyle, showSider, siderVisible])
+  }, [isMobile, showSider, siderVisible])
+
+  // 桌面端侧栏折叠持久化：否则每次重载都回到 showSider=true，用户收起过的选择丢失。
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDER_COLLAPSED_KEY)
+      if (saved !== null) setShowSider(saved !== '1')
+    } catch {
+      // localStorage 不可用（隐私模式 / 被禁用）时保持默认
+    }
+  }, [])
+
+  useEffect(() => {
+    // 移动端不落盘：移动端的 showSider 只是内部占位，写进去会污染桌面端状态
+    if (isMobile) return
+    try {
+      window.localStorage.setItem(SIDER_COLLAPSED_KEY, showSider ? '0' : '1')
+    } catch {
+      // 同上，忽略持久化失败
+    }
+  }, [showSider, isMobile])
+
+  // 移动端抽屉的显式打开入口（供页面里的 ExpandSidebarButton 使用）
+  const openMobileSider = useCallback(() => setSiderVisible(true), [])
 
   const handleLogin = async () => {
     await checkPermission()
@@ -460,7 +482,7 @@ export function Layout() {
       try {
         await shortcutsStore.removeShortcut(shortcut.type, shortcut.related_id)
         // message success handled in store
-      } catch (error) {
+      } catch (_error) {
         // message error handled in store
       }
     }
@@ -524,7 +546,12 @@ export function Layout() {
                 <Suspense fallback={<Avatar size={26} />}>
                   <ProfilePopover onProfile={handleProfile}>
                     <div className="flex items-center gap-1.5 cursor-pointer max-md:hidden">
-                      <SafeImage src={userStore.info.avatar || ""} round={13} fallback={DEFAULT_USER_AVATAR} className="size-[26px] object-cover" />
+                      <SafeImage
+                        src={userStore.info.avatar || ''}
+                        round={13}
+                        fallback={DEFAULT_USER_AVATAR}
+                        className="size-[26px] object-cover"
+                      />
                     </div>
                   </ProfilePopover>
                 </Suspense>
@@ -560,12 +587,15 @@ export function Layout() {
     showSider,
     siderVisible,
     isMobile,
-    handleToggle
+    handleToggle,
+    openMobileSider
   }
 
   return (
     <SidebarContext.Provider value={sidebarContextValue}>
-      <div className={`h-full flex relative flex-row ${isRecordOnly ? 'bg-[#F7F8FA]' : 'bg-[#fff]'}`}>
+      <div
+        className={`h-full flex relative flex-row ${isRecordOnly ? 'bg-[#F7F8FA]' : 'bg-[#fff]'}`}
+      >
         {/* Hover trigger area */}
         {!useCompactMode && !showSider && !siderVisible && !isMobile && (
           <div
@@ -587,9 +617,7 @@ export function Layout() {
           ref={siderRef}
           className={`flex-none flex flex-col transition-all duration-300 ease-linear overflow-hidden ${
             useCompactMode ? 'w-[64px]' : 'w-[240px]'
-          } ${
-            isRecordOnly ? '' : 'border-r bg-white'
-          } ${
+          } ${isRecordOnly ? '' : 'border-r bg-white'} ${
             isMobile
               ? 'fixed top-0 bottom-0 z-[200] bg-white'
               : useCompactMode
@@ -735,6 +763,135 @@ export function Layout() {
                   )
                 })}
 
+                {/* Recording menu：erhao.html 入口下展开为安心录子页面
+                    （经营/认知/记忆/关系/知识），其余入口保持单条安心录菜单 */}
+                {showRecordingMenu &&
+                  (isRecordOnly ? (
+                    <>
+                      {/* 经营：默认查看第一个文件（索引路由自动跳到第一个文件预览） */}
+                      <Link
+                        to="/recording"
+                        onClick={() => {
+                          isMobile && setSiderVisible(false)
+                        }}
+                        className={`${navItemClass} ${getBlockColor(
+                          effectivePath === '/recording' ||
+                            effectivePath.startsWith('/recording/preview')
+                        )}`}
+                      >
+                        <div className="size-5 flex-center">
+                          <SvgIcon name="business" size="20" />
+                        </div>
+                        <p className={navItemLabelClass}>现场</p>
+                      </Link>
+                      {/* 关系 */}
+                      <Link
+                        to="/recording/relations"
+                        onClick={() => {
+                          isMobile && setSiderVisible(false)
+                        }}
+                        className={`${navItemClass} ${getBlockColor(
+                          effectivePath.startsWith('/recording/relations')
+                        )}`}
+                      >
+                        <div className="size-5 flex-center">
+                          <SvgIcon name="relation" size="20" />
+                        </div>
+                        <p className={navItemLabelClass}>关系</p>
+                      </Link>
+                      {/* 行动：与 RecordingFileSidebar.tsx 的左栏入口保持同步
+                          （非 isRecordOnly 时由左栏渲染，这里不重复） */}
+                      <Link
+                        to="/recording/action"
+                        onClick={() => {
+                          isMobile && setSiderVisible(false)
+                        }}
+                        className={`${navItemClass} ${getBlockColor(
+                          effectivePath.startsWith('/recording/action')
+                        )}`}
+                      >
+                        <div className="size-5 flex-center">
+                          <ThunderboltOutlined style={{ fontSize: 20 }} />
+                        </div>
+                        <p className={navItemLabelClass}>行动</p>
+                      </Link>
+                      {/* 记忆（原经营记忆首页） */}
+                      <Link
+                        to="/recording/memory"
+                        onClick={() => {
+                          isMobile && setSiderVisible(false)
+                        }}
+                        className={`${navItemClass} ${getBlockColor(
+                          effectivePath === '/recording/memory'
+                        )}`}
+                      >
+                        <div className="size-5 flex-center">
+                          <SvgIcon name="memory" size="20" />
+                        </div>
+                        <p className={navItemLabelClass}>记忆</p>
+                      </Link>
+                      {/* 认知（认知模型） */}
+                      <Link
+                        to="/recording/cognition"
+                        onClick={() => {
+                          isMobile && setSiderVisible(false)
+                        }}
+                        className={`${navItemClass} ${getBlockColor(
+                          effectivePath.startsWith('/recording/cognition')
+                        )}`}
+                      >
+                        <div className="size-5 flex-center relative">
+                          <SvgIcon name="cognition" size="20" />
+                          {cognitionPendingCount > 0 && (
+                            <span className="absolute -top-1 -right-1.5 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-[#FF4D4F] px-[3px] text-[9px] font-medium leading-none text-white">
+                              {cognitionPendingCount > 99 ? '99+' : cognitionPendingCount}
+                            </span>
+                          )}
+                        </div>
+                        <p className={navItemLabelClass}>认知</p>
+                      </Link>
+                      {/* 知识（原知识库）：与主入口同源，名称 / 图标 / 可见性由导航接口驱动 */}
+                      {knowledgeNav && (
+                        <Link
+                          to="/knowledge"
+                          onClick={() => {
+                            isMobile && setSiderVisible(false)
+                          }}
+                          className={`${navItemClass} ${getBlockColor(
+                            effectivePath.startsWith(knowledgeNav.menu_path)
+                          )}`}
+                        >
+                          <div className="size-5 flex-center overflow-hidden">
+                            <SafeImage
+                              className="w-5 h-5 -translate-y-16"
+                              src={knowledgeNav.icon}
+                              alt={knowledgeNav.name}
+                              style={{
+                                filter: `drop-shadow(${getIconColor(
+                                  effectivePath.startsWith(knowledgeNav.menu_path)
+                                )} 0 64px)`
+                              }}
+                            />
+                          </div>
+                          <p className={navItemLabelClass}>{knowledgeNav.name}</p>
+                        </Link>
+                      )}
+                    </>
+                  ) : (
+                    <Link
+                      to="/recording"
+                      onClick={() => {
+                        isMobile && setSiderVisible(false)
+                      }}
+                      className={`${navItemClass} ${getBlockColor(effectivePath.startsWith('/recording'))}`}
+                    >
+                      <div className="size-5 flex-center">
+                        <SvgIcon name="voice-one" size="20" />
+                      </div>
+                      <p className={navItemLabelClass}>{t('module.recording')}</p>
+                    </Link>
+                  ))}
+
                 {/* Mine menu */}
                 {showMineMenu && (
                   <Link
@@ -784,9 +941,7 @@ export function Layout() {
                         />
                       )}
                       {!useCompactMode && (
-                        <p className="flex-1 text-sm text-[#1D1E1F] truncate">
-                          {shortcut.name}
-                        </p>
+                        <p className="flex-1 text-sm text-[#1D1E1F] truncate">{shortcut.name}</p>
                       )}
                       {/* 紧凑模式：右键整行弹出菜单；非紧凑模式：hover 显示"更多"按钮 */}
                       <MoreDropdown
@@ -838,13 +993,13 @@ export function Layout() {
                           {/* 紧凑模式下在头像右上角显示红点 */}
                           <Badge dot={useCompactMode && unreadCount > 0 && hasKnowledge}>
                             <SafeImage
-                              src={userStore.info.avatar || ""}
+                              src={userStore.info.avatar || ''}
                               round={(useCompactMode ? 32 : 34) / 2}
                               fallback={DEFAULT_USER_AVATAR}
                               className={
                                 useCompactMode
-                                  ? "border border-white size-8 object-cover"
-                                  : "border border-white size-[34px] object-cover"
+                                  ? 'border border-white size-8 object-cover'
+                                  : 'border border-white size-[34px] object-cover'
                               }
                             />
                           </Badge>
@@ -855,9 +1010,14 @@ export function Layout() {
                           </div>
                         ) : (
                           <div className="flex-1 overflow-hidden">
-                            <div className="text-sm font-medium text-[#1D1E1F] truncate">
+                            <Typography.Text
+                              ellipsis={{
+                                tooltip: userStore.info.nickname || userStore.info.username
+                              }}
+                              className="!block text-sm font-medium text-[#1D1E1F]"
+                            >
                               {userStore.info.nickname || userStore.info.username}
-                            </div>
+                            </Typography.Text>
                             <div className="text-xs text-[#999999] truncate">
                               {enterpriseStore.display_name}
                             </div>
@@ -880,8 +1040,8 @@ export function Layout() {
                   fallback={DEFAULT_USER_AVATAR}
                   className={
                     useCompactMode
-                      ? "cursor-pointer size-8 object-cover"
-                      : "cursor-pointer size-[34px] object-cover"
+                      ? 'cursor-pointer size-8 object-cover'
+                      : 'cursor-pointer size-[34px] object-cover'
                   }
                   onClick={handleLogin}
                 />
@@ -900,7 +1060,7 @@ export function Layout() {
         {/* Main content */}
         <main
           ref={mainRef}
-          className={`flex-1 relative overflow-y-auto flex flex-col transition-all duration-300 ${ isRecordOnly ? `${isMobile ? '' : 'm-2'} rounded-xl` : '' }`}
+          className={`min-w-0 flex-1 relative overflow-y-auto flex flex-col transition-all duration-300 ${isRecordOnly ? `${isMobile ? '' : 'm-2'} rounded-xl` : ''}`}
           style={{
             marginLeft: useCompactMode ? '0' : showSider ? '240px' : '0'
           }}
@@ -920,26 +1080,10 @@ export function Layout() {
           <ProfileModal open={showProfile} onClose={() => setShowProfile(false)} />
         </Suspense>
 
-        {/* Portal: Expand sidebar button - teleported to .header-before-prefix in page header */}
-        {!showSider &&
-          teleportReady &&
-          (() => {
-            const target = document.querySelector('.header-before-prefix')
-            return target
-              ? createPortal(
-                  <Tooltip title={t('chat.expand_side_bar')}>
-                    <div
-                      className="flex-none size-7 rounded-md flex-center cursor-pointer hover:bg-[#ECEDEE]"
-                      onClick={handleToggle}
-                    >
-                      <SvgIcon name="layout-left" size="20" color="#9A9A9A" />
-                    </div>
-                  </Tooltip>,
-                  target
-                )
-              : null
-          })()}
-
+        {/* Recording Float - global recording status indicator */}
+        <Suspense fallback={null}>
+          <RecordingFloat />
+        </Suspense>
       </div>
     </SidebarContext.Provider>
   )

@@ -6,13 +6,18 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { passwordNoSpaceRule, passwordStrengthRule } from './form-rule'
+import { imageValidator, passwordNoSpaceRule, passwordStrengthRule } from './form-rule'
 
 const validate = (value: unknown) =>
   passwordNoSpaceRule().validator(null, value) as Promise<void>
 
 const validateStrength = (value: unknown, strength: 'weak' | 'medium' | 'strong') =>
   passwordStrengthRule(strength).validator(null, value) as Promise<void>
+
+const validateImage = (value: unknown) =>
+  new Promise<void>((resolve, reject) => {
+    imageValidator({ value, callback: (error) => (error ? reject(error) : resolve()) })
+  })
 
 describe('passwordNoSpaceRule', () => {
   it('无空格时通过', async () => {
@@ -34,6 +39,23 @@ describe('passwordNoSpaceRule', () => {
   it('错误文案走 i18n key', async () => {
     ;(window as any).$t = vi.fn((key: string) => `t:${key}`)
     await expect(validate('Abcd 1234')).rejects.toThrow('t:login.password_no_space')
+  })
+})
+
+describe('imageValidator', () => {
+  it('接受普通图片预览地址', async () => {
+    await expect(validateImage('https://example.com/logo.png')).resolves.toBeUndefined()
+  })
+
+  it('接受系统预设头像的动态 URL', async () => {
+    await expect(
+      validateImage('https://example.com/api/preset-icon?icon=12&bg=%232563EB1A&fg=%232563EB'),
+    ).resolves.toBeUndefined()
+  })
+
+  it('拒绝非图片或预设头像地址', async () => {
+    await expect(validateImage('https://example.com/logo.svg')).rejects.toThrow()
+    await expect(validateImage('https://example.com/api/other')).rejects.toThrow()
   })
 })
 

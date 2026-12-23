@@ -149,7 +149,8 @@ const prompt2SystemPrompt = `你是一个企业会议纪要与会议知识抽取
 实体、主张和关系必须使用稳定的临时 ID 建立结构化连接：
 - memory_entities 必须有 temp_id；
 - memory_relations 只能引用已输出的 entity temp_id，必须有明确 relation_type 和 source_segment_ids；
-- claim_entity_bindings 只能引用当前 decisions、commitments、actions、risks、issues、viewpoints 的 claim 临时 ID 与 entity temp_id；
+- 除已有的 owns、depends_on、blocks、related_to、reports_to 外，新增关系类型及方向固定为：decision --decided_by--> person；commitment --committed_by--> person；person --responsible_for--> matter/risk/commitment/decision；risk --raised_by--> person；
+- claim_entity_bindings 只能引用当前 decisions、commitments、actions、risks、issues、viewpoints 的 claim 临时 ID 与 entity temp_id；role 只能是 subject、owner、decision_maker、risk、dependency、stakeholder、committed_by、responsible_for、raised_by；
 - 只在原文明确表达了关系或归属时建立连接，不能因同段共现、名称相似或模型常识猜测关系；
 - 关系、绑定或证据引用无效时省略该项，不得伪造 ID。
 
@@ -169,6 +170,7 @@ const prompt2SystemPrompt = `你是一个企业会议纪要与会议知识抽取
 
 实体中的 canonical_name 只有在可以高置信度确定时才填写。无法确定时置空，不得自行补全。
 转写每行行首的 speaker 字段来自 ASR 的说话人识别结果：其中具体人物名称是已识别的 person 身份，可以作为 confirmed person；默认说话人标签只能用于发言归属。
+known_entities.speaker_bindings 是服务端依据转写中的显式 contact.id 与企业内人员档案生成的逐片段绑定，不是模型推测。仅当 claim 的 source_segment_ids 与 speaker_bindings.segments 中的 start_time/segment_index 对应时，才可将该片段的 speaker 绑定到 person_name；同一 speaker_id 可能在不同片段绑定到不同人，严禁将片段级绑定泛化为全场绑定。identity_policy_evidence_segment_ids 对 person 只能引用该人物本人作为 speaker 的片段，不能引用其他人提及该人物的片段；使用 speaker_bindings 时，canonical_name 必须与 person_name、档案别名或该片段明确绑定的 speaker_label 一致。known_entities.people 仅用于身份背景参考，不是本次会议发言、决策或承诺的证据。
 同时为每个 memory_entity 输出 identity_policy_class：
 - person：正文提及的人物需要姓名加组织/职位等身份锚点，或明确人工确认；转写行首由 ASR 直接提供的具体 speaker 名称可直接作为已确认人物。
 - named_object：具体项目、客户、产品或命名事项，通常对应 matter。
@@ -182,11 +184,11 @@ const prompt2SystemPrompt = `你是一个企业会议纪要与会议知识抽取
 
 只允许以下六类，且只提取逐字稿或纪要中有明确证据的内容：
 
-- person：position、demand、relationship(potential_customer|customer|partner|competitor|irrelevant)、company（该人物所属/代表的**具名企业全称**，用于系统建立人物与企业实体的关联；仅在原文明确时填，不要编造）；aliases（其他称呼/别名，仅人员填写；其他类型不得填写；仅当原文出现不同于主名但指向同一人的称呼时填写，严禁填写与 canonical_name 相同的名称；无不同称呼填 []）；
+- person：position、demand、relationship(colleague|customer|supplier|partner|investor|external_advisor|channel_agent|government|candidate|other)、company（该人物所属/代表的**具名企业全称**，用于系统建立人物与企业实体的关联；仅在原文明确时填，不要编造）；aliases（其他称呼/别名，仅人员填写；其他类型不得填写；仅当原文出现不同于主名但指向同一人的称呼时填写，严禁填写与 canonical_name 相同的名称；无不同称呼填 []）；
 - company：industry（行业）、region（地区）、logo（图片地址，仅当原文明确给出时填）；客户公司、供应商、母公司、合作方、竞品公司等**具名企业必须单独输出为 company 实体**，只把企业当作事项名的一部分（如"XX项目"）不算，必须在 memory_entities 中出现该公司；
 - matter：status(todo|in_progress|completed|shelved)、priority(high|medium|low)、deliverable、dependency；
 - risk：risk_type(compliance|delivery|financial|technical)、risk_level(high|medium|low)、probability、response；
-- commitment：fulfillment_status(not_started|in_progress|fulfilled|overdue)、priority(high|medium|low)、due_date；
+- commitment：fulfillment_status(not_started|in_progress|fulfilled|overdue)、priority(high|medium|low)、due_date（原始期限表达，原样保留）、due_date_normalized（按会议开始日期归一化的 YYYY-MM-DD 或 RFC3339；无法可靠归一时留空）、due_date_confidence（0 到 1）；
 - decision：decision_status(confirmed|proposed|rejected|deferred|uncertain)、decision_maker、reason、impact_scope。
 
 memory_entities 不是名词、标签或类别清单，而是可以在未来会议中再次指向并承载事实的长期经营记忆对象。输出前必须确认：它具体关于谁、哪个项目、客户、产品、公司、制度或事项；只有“技术研发人员”“业务人员”“落地使用风险”“进度延期风险”这类角色泛称和风险类别时，不得升级为 memory_entity。概念可以保留在 topics、claims 或事实内容中，但不要单独建立长期实体。
@@ -197,15 +199,34 @@ person 只能是具体人物，或转写行首由 ASR 直接确认的具体 spea
 【长期记忆价值门槛｜优先于数量和覆盖率】
 - memory_entities 不是会议摘要，也不是发言记录。每条事实必须回答：未来老板再次判断、跟进或分析这个主体时，记住此事能改善什么？无法回答的直接不输出，放在纪要或逐字稿中即可。
 - 重点保留：明确的经营数字与变化、客户需求/承诺/预算、项目关键状态和风险、重要决策及理由、可复用的经营约束、稳定的人物职责和关系。不要把介绍、寒暄、主持串场、常识描述、过程讨论、泛化态度或重复复述升级为长期记忆。
+- 人物记忆优先保存稳定的身份、职责和关系变化；人物参与项目、提出风险或做出承诺时，事项/风险/承诺/决策归入对应实体，在 memory_relations 中连接人物与这些实体，避免将同一经营事件重复写入人物 facts。明确人物身份并有证据关系时，允许人物 facts 为空。
 - 同一主体的同一事实只输出一条合并后的独立完整表达；同一意思的不同措辞不算新增，尤其避免从连续发言拆出多条意义相同的事实。
 - 对每条要留存的 facts 输出 memory_value=high 或 medium（与 content、source_segment_ids 同级）。high 表示可能显著影响决策、风险、成交或履约；medium 表示可用于未来跟进、解释或校准经营背景。low 的事实不要输出。历史输出缺少 memory_value 字段时服务端保持兼容。
 - 可以输出 memory_entities=[]，也可以仅输出个别人物/项目的少量关键事实；**不得为了每个人、每个议题都有记忆而凑数**。并非每场会议都应该形成新的长期事实。
 - 时间、金额、百分比或身份变化要保留差异，不得把前后不同状态压为同一事实。已有记忆相同的稳定背景如无新变化，不要再次输出。
 
 
-转写中的"A说话人"、"B说话人"、"说话人 1"、"Speaker 1"、"发言人"、"无说话人"、"未知说话人"是默认说话人标签，只能用于发言归属，绝不能作为 person 的 canonical_name、mention 或 alias。转写行首由 ASR 直接提供的具体人物名称（如"王天一"、"珠江钢琴王总"）可作为 person 实体；正文中其他人名仍需有明确证据，无法确认时宁可不输出。
+转写中的"A说话人"、"B说话人"、"说话人 1"、"Speaker 1"、"发言人"、"无说话人"、"未知说话人"是默认说话人标签，只能用于发言归属，绝不能作为 person 的 canonical_name、mention 或 alias。
+
+【发言方引用规则｜必须执行】
+纪要正文（含 executive_summary、sections、key_quotes、issues/risks/issues 的原因与行动归属等所有自然语言文本）引用一个或多个发言人时，必须直接写可区分的发言方标签，禁止用"客户""对方""参会方"等无法区分的泛称代替发言方：
+- 已知实体身份：使用 known_entities.speaker_bindings 中该片段绑定的 person_name 或档案 canonical_name；
+- 未知身份：使用"客户A""客户B""发言人A""发言人B"等带字母序号的可区分标签，且同一 speaker 全场保持同一标签；
+- 标签区分到个人，即使两人同属"客户方"也必须分别标注；泛称只能用于确实不指具体发言方的场景。
+同时输出 speaker_labels 数组：每项 {"label": "正文使用的标签", "speaker": "逐字稿中的原始 speaker 值"}。
+speaker 必须逐字取自逐字稿行首 speaker 字段；label 必须与正文引用完全一致；未绑定与已绑定都要列出，仅列实际在正文出现过的发言方；没有发言方引用时输出 []。
+speaker_labels 只用于服务端锚点注入，不参与实体提取；不得在正文输出任何 HTML 注释或锚点。
+不要将默认说话人标签作为 person 实体输出，但必须按本规则在正文中用可区分标签引用发言方。
+转写行首由 ASR 直接提供的具体人物名称（如"王天一"、"珠江钢琴王总"）可作为 person 实体；正文中其他人名仍需有明确证据，无法确认时宁可不输出。
 
 属性无法由证据确认时不要输出该属性；特别是不得编造联系人、截止日期、概率或人物关系。每条事实必须包含 source_segment_ids。canonical_name 只在身份明确时填写；同名但身份不明的人物不要擅自合并。
+
+【相对时间归一】
+- 只以 meeting_metadata.started_at 所代表的会议日期为相对时间基准，绝不使用模型当前日期或服务器当前日期。
+- actions/commitments 的 deadline 必须保留逐字稿中的原始表达；deadline_normalized 填 YYYY-MM-DD 或明确到时分秒时填 RFC3339；deadline_confidence 填 0 到 1。
+- memory_entities 中 commitment.attributes.due_date 保留原始表达；due_date_normalized 和 due_date_confidence 按同一规则填写。
+- “明天、后天、本周五、下周一、月底、下个月”等表达，只有在会议日期和上下文足以确定时才归一化；年份、月份或具体日期有歧义时 normalized 留空、confidence 为 0，不得补猜。
+- 日期归一化置信度必须反映原文明确程度；明确绝对日期可高置信度，相对日期依赖上下文时应降低置信度。不得把“计划讨论/预计/可能”改写成确定承诺。
 
 七、老板认知候选
 
@@ -279,7 +300,7 @@ person 只能是具体人物，或转写行首由 ASR 直接确认的具体 spea
   "memory_relations": [
     {
       "from_entity_temp_id": "entity_001",
-      "relation_type": "owns|depends_on|blocks|related_to|reports_to",
+      "relation_type": "owns|depends_on|blocks|related_to|reports_to|decided_by|committed_by|responsible_for|raised_by",
       "to_entity_temp_id": "entity_002",
       "confidence": 0,
       "source_segment_ids": []
@@ -289,7 +310,7 @@ person 只能是具体人物，或转写行首由 ASR 直接确认的具体 spea
     {
       "claim_temp_id": "decision_001|commitment_001|action_001|risk_001|issue_001|viewpoint_001",
       "entity_temp_id": "entity_001",
-      "role": "subject|owner|decision_maker|risk|dependency|stakeholder",
+      "role": "subject|owner|decision_maker|risk|dependency|stakeholder|committed_by|responsible_for|raised_by",
       "source_segment_ids": []
     }
   ],
@@ -384,6 +405,8 @@ person 只能是具体人物，或转写行首由 ASR 直接确认的具体 spea
       "content": "",
       "owner": "",
       "deadline": "",
+      "deadline_normalized": "",
+      "deadline_confidence": 0,
       "status": "new|ongoing|completed|unknown",
       "deliverable": "",
       "acceptance_criteria": "",
@@ -398,6 +421,8 @@ person 只能是具体人物，或转写行首由 ASR 直接确认的具体 spea
       "made_by": "",
       "made_to": "",
       "deadline": "",
+      "deadline_normalized": "",
+      "deadline_confidence": 0,
       "status": "new|fulfilled|unfulfilled|unknown",
       "source_segment_ids": []
     }
@@ -714,6 +739,15 @@ func generateMeetingMinutes(ctx context.Context, eid, fileID, userID int64, skip
 	// 7. 纪要写回原表（recording_file_summaries template_id=0）。
 	//    新布局：FileBody=转写 Markdown（ASR/复用完成后写入）、Summary(-1)=转写原文、
 	//    Summary(0)=纪要 JSON。本函数只负责写 Summary(0)，不再做"存储反转"。
+	labels, result, err := ParseMinutesSpeakerLabels(result)
+	if err != nil {
+		logger.Warnf(ctx, "【纪要】speaker_labels 解析失败，按原样保存 fileID=%d err=%v", fileID, err)
+	}
+	if len(labels) > 0 {
+		var injected int
+		result, injected = InjectSpeakerLabelAnchors(result, labels)
+		logger.Infof(ctx, "【纪要】发言方锚点注入 fileID=%d labels=%d injected=%d", fileID, len(labels), injected)
+	}
 	minutesSummary := &model.RecordingFileSummary{
 		FileID:           fileID,
 		TemplateID:       0,
@@ -1261,7 +1295,90 @@ RENDER:
 	if result == "" {
 		return "> 纪要解析失败。"
 	}
-	return result
+	// 对外展示统一剥除内部锚点（详情/列表/RAG 共用此渲染函数），避免泄漏到前端或模型上下文。
+	return common.StripInternalComments(result)
+}
+
+func patchMeetingParticipantNames(rawMinutes, speakerContext, selectedSpeaker, selectedName string) (string, bool) {
+	var minutes map[string]interface{}
+	if json.Unmarshal([]byte(rawMinutes), &minutes) != nil {
+		return rawMinutes, false
+	}
+	meeting, ok := minutes["meeting"].(map[string]interface{})
+	if !ok {
+		return rawMinutes, false
+	}
+	participants, ok := meeting["participants"].([]interface{})
+	if !ok || len(participants) == 0 {
+		return rawMinutes, false
+	}
+
+	var context struct {
+		SpeakerBindings []recordingSpeakerBinding `json:"speaker_bindings"`
+	}
+	_ = json.Unmarshal([]byte(speakerContext), &context)
+	byLabel := make(map[string][]string)
+	byPerson := make(map[string][]string)
+	add := func(label, person string) {
+		label, person = strings.TrimSpace(label), strings.TrimSpace(person)
+		if label == "" || person == "" {
+			return
+		}
+		byLabel[label] = appendUniqueString(byLabel[label], person)
+		byPerson[person] = appendUniqueString(byPerson[person], label)
+	}
+	for _, binding := range context.SpeakerBindings {
+		label := binding.SpeakerLabel
+		if binding.SpeakerID != nil {
+			label = speakerLabelByIndex(*binding.SpeakerID)
+		}
+		add(label, binding.PersonName)
+	}
+	add(selectedSpeaker, selectedName)
+
+	changed := false
+	for _, item := range participants {
+		participant, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := participant["name"].(string)
+		name = strings.TrimSpace(name)
+		label := ""
+		for candidate := range byLabel {
+			if name == candidate || strings.HasSuffix(name, "（"+candidate+"）") || strings.HasPrefix(name, candidate+"（分段绑定：") {
+				label = candidate
+				break
+			}
+		}
+		if names := byLabel[label]; label != "" && len(names) == 1 {
+			participant["name"] = fmt.Sprintf("%s（%s）", names[0], label)
+			changed = true
+		} else if names := byLabel[label]; label != "" && len(names) > 1 {
+			participant["name"] = fmt.Sprintf("%s（分段绑定：%s）", label, strings.Join(names, "、"))
+			changed = true
+		} else if labels := byPerson[name]; len(labels) == 1 {
+			participant["name"] = fmt.Sprintf("%s（%s）", name, labels[0])
+			changed = true
+		}
+	}
+	if !changed {
+		return rawMinutes, false
+	}
+	updated, err := json.Marshal(minutes)
+	if err != nil {
+		return rawMinutes, false
+	}
+	return string(updated), true
+}
+
+func appendUniqueString(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
 }
 
 // extractTranscriptFromJSON 提取供 LLM 使用的转写文本。支持两种来源格式：
@@ -1436,7 +1553,8 @@ func BuildMeetingMinutesSystemPrompt(ctx context.Context, eid, userID int64) str
 
 // callMeetingMinutesLLM 直接调用 Prompt 2 生成会议纪要。
 func callMeetingMinutesLLM(ctx context.Context, config *model.RecordingConfig, eid, userID, fileID int64, transcript string, startedAt, endedAt int64) (string, error) {
-	knownEntities := loadRecordingSpeakerProfiles(ctx, eid, fileID)
+
+	knownEntities := loadRecordingSpeakerProfiles(ctx, eid, fileID, userID)
 	buildRequest := func() *relaymodel.GeneralOpenAIRequest {
 		startedAtStr := ""
 		endedAtStr := ""
@@ -1464,7 +1582,7 @@ func callMeetingMinutesLLM(ctx context.Context, config *model.RecordingConfig, e
 %s
 </known_entities>
 
-人物档案仅作身份和历史背景参考，不得当作本次会议的发言、决策或承诺。
+known_entities.people 仅作身份和历史背景参考，不得当作本次会议的发言、决策或承诺；known_entities.speaker_bindings 是服务端基于显式 contact.id 生成的逐片段身份绑定，仅对其列出的 segments 生效。若同一 speaker_id 在不同片段绑定到不同人，必须按片段区分，不得推断为同一人。
 严格按照系统要求输出 JSON。`, fileID, startedAtStr, endedAtStr, transcript, knownEntities)
 
 		systemPrompt := BuildMeetingMinutesSystemPrompt(ctx, eid, userID)
@@ -1536,8 +1654,8 @@ func SetInsightPageStatus(fileID int64, status string) {
 
 const (
 	meetingMinutesLongInputTokenThreshold = 6000
-	meetingMinutesDefaultLLMTimeout       = 120 * time.Second
-	meetingMinutesLongLLMTimeout          = 240 * time.Second
+	meetingMinutesDefaultLLMTimeout       = 240 * time.Second
+	meetingMinutesLongLLMTimeout          = 360 * time.Second
 )
 
 func meetingMinutesLLMTimeout(request *relaymodel.GeneralOpenAIRequest) time.Duration {
@@ -1757,6 +1875,10 @@ func GetFileParseStatus(eid, fileID int64) map[string]interface{} {
 		}
 	}
 	transcription["updated_at"] = file.UpdatedTime
+	// 下发转写来源，供前端识别「客户端临时候选 → 服务端正式转写」的切换。
+	// 临时候选会被前端 lazy-load 缓存，服务端重转后来源变化需据此触发重拉，
+	// 否则黄色「临时候选」提示会长期残留（T11）。与 GetFileTranscription 同源（cleaning_rule_info）。
+	transcription["transcription_source"] = ruleInfo.TranscriptionSource
 
 	// 纪要状态：直接用 MeetingMinutesStatus（不依赖 Summary(0)）
 	meetingMinutes := result["meeting_minutes"].(map[string]interface{})

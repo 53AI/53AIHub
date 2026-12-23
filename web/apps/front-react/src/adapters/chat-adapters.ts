@@ -216,9 +216,13 @@ export const chatAdapters: IChatAdapters = {
   },
 
   // ========== Messages 适配器 ==========
+  // 注意：@km/shared-business/chat 走构建产物（dist），新增的 IMessagesApi.deleteMessage
+  // 与 ChatView 的删除逻辑都在 dist 里。改了 shared-business 源码后必须 pnpm build:shared
+  // 重建，否则本处注入会报类型错误，且线上 ChatView 仍是旧的「追加式」逻辑。
   messages: {
     api: {
       loadMessages: (conversationId, params) => conversationApi.messasges(conversationId, params),
+      deleteMessage: (id) => chatApi.deleteMessage(id),
     },
   },
 

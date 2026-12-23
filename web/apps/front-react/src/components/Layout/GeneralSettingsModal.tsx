@@ -1,62 +1,67 @@
-import { useState, useEffect } from "react";
-import { Modal, Collapse, Button, message } from "antd";
-import {
-  EyeOutlined,
-  EyeInvisibleOutlined,
-  SyncOutlined
-} from "@ant-design/icons";
-import { api_host } from "@/utils/config";
-import { copyToClip } from "@km/shared-utils";
-import { personalApiKeysApi, type ApiKey } from "@/api/modules/api-key";
-import { SvgIcon, SafeImage } from "@km/shared-components-react";
+import { EyeInvisibleOutlined, EyeOutlined, SyncOutlined } from '@ant-design/icons'
+import { SafeImage, SvgIcon } from '@km/shared-components-react'
+import { copyToClip } from '@km/shared-utils'
+import { Button, Collapse, Modal, message } from 'antd'
+import { useEffect, useState } from 'react'
+import { type ApiKey, personalApiKeysApi } from '@/api/modules/api-key'
+import { t } from '@/locales'
+import { api_host } from '@/utils/config'
+import { EmailAccountsPanel } from './EmailAccountsPanel'
+import { WebhookToolsPanel } from './WebhookToolsPanel'
 
 interface GeneralSettingsModalProps {
-  open: boolean;
-  onCancel: () => void;
+  open: boolean
+  onCancel: () => void
+  defaultMenu?: string
 }
 
-const MENUS = [{ key: "mcp", icon: "link-two", label: "MCP与接入" }];
+const MENUS = [
+  { key: 'mcp', icon: 'link-two', label: 'settings.menu_mcp' },
+  { key: 'email', icon: 'email', label: 'settings.menu_email' },
+  { key: 'webhook', icon: 'setting-web', label: 'settings.menu_webhook' }
+]
 
 const MCP_CARDS = [
   {
-    key: "53ai",
-    name: "53AI MCP",
-    icon: "/images/logo.png",
-    description: "连接你的知识库，让知识成为生产力",
-    available: true,
+    key: '53ai',
+    name: '53AI MCP',
+    icon: '/images/logo.png',
+    description: 'settings.mcp_desc_53ai',
+    available: true
   },
   {
-    key: "wecom",
-    name: "企业微信",
-    icon: "/images/im/wecom.png",
-    description: "关联企微机器人，与53AI Agent 高效协作",
-    available: false,
+    key: 'wecom',
+    name: 'settings.mcp_card_wecom',
+    icon: '/images/im/wecom.png',
+    description: 'settings.mcp_desc_wecom',
+    available: false
   },
   {
-    key: "wechat",
-    name: "微信",
-    icon: "/images/im/wechat.png",
-    description: "关联微信 ClawBot，化身你的53AI联系人",
-    available: false,
+    key: 'wechat',
+    name: 'settings.mcp_card_wechat',
+    icon: '/images/im/wechat.png',
+    description: 'settings.mcp_desc_wechat',
+    available: false
   },
   {
-    key: "feishu",
-    name: "飞书",
-    icon: "/images/im/feishu.png",
-    description: "关联飞书机器人，在飞书聊天中直接对话",
-    available: false,
-  },
-];
+    key: 'feishu',
+    name: 'settings.mcp_card_feishu',
+    icon: '/images/im/feishu.png',
+    description: 'settings.mcp_desc_feishu',
+    available: false
+  }
+]
 
 export function GeneralSettingsModal({
   open,
   onCancel,
+  defaultMenu = 'mcp'
 }: GeneralSettingsModalProps) {
-  const [activeMenu, setActiveMenu] = useState("mcp");
-  const [activeCard, setActiveCard] = useState("53ai");
-  const [showKey, setShowKey] = useState(false);
-  const [apiKey, setApiKey] = useState<ApiKey | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [activeMenu, setActiveMenu] = useState(defaultMenu)
+  const [activeCard, setActiveCard] = useState('53ai')
+  const [showKey, setShowKey] = useState(false)
+  const [apiKey, setApiKey] = useState<ApiKey | null>(null)
+  const [loading, setLoading] = useState(false)
 
   const installationCommandTemplate = `请帮我安装/更新「53AI Brain」技能，具体步骤如下：
 
@@ -76,121 +81,124 @@ export function GeneralSettingsModal({
       }
     }
   }
-}`;
+}`
 
   const installationCommand = installationCommandTemplate.replace(
-    "{我的MCP密钥}",
-    apiKey?.key || "",
-  );
+    '{我的MCP密钥}',
+    apiKey?.key || ''
+  )
   useEffect(() => {
-    if (!open) return;
-    setLoading(true);
+    if (!open) return
+    setLoading(true)
     personalApiKeysApi
       .list()
       .then((keys) => {
         if (keys && keys.length > 0) {
-          setApiKey(keys[0]);
+          setApiKey(keys[0])
         } else {
           return personalApiKeysApi.create().then((res) => {
-            setApiKey(res.data);
-          });
+            setApiKey(res.data)
+          })
         }
       })
       .catch(() => {
-        message.error("获取 MCP 密钥失败");
+        message.error(t('settings.mcp_key_load_failed'))
       })
       .finally(() => {
-        setLoading(false);
-      });
-  }, [open]);
+        setLoading(false)
+      })
+  }, [open])
+
+  useEffect(() => {
+    if (open) setActiveMenu(defaultMenu)
+  }, [open, defaultMenu])
 
   const handleCopyCommand = async () => {
-    const success = await copyToClip(installationCommand);
+    const success = await copyToClip(installationCommand)
     if (success) {
-      message.success("安装指令已复制");
+      message.success(t('settings.install_command_copied'))
     }
-  };
+  }
 
   const handleCopyTemplate = async () => {
-    const success = await copyToClip(installationCommandTemplate);
+    const success = await copyToClip(installationCommandTemplate)
     if (success) {
-      message.success("安装指令已复制");
+      message.success(t('settings.install_command_copied'))
     }
-  };
+  }
 
   const handleCopyKey = async () => {
     if (apiKey?.key) {
-      const success = await copyToClip(apiKey.key);
+      const success = await copyToClip(apiKey.key)
       if (success) {
-        message.success("MCP密钥已复制");
+        message.success(t('settings.mcp_key_copied'))
       }
     }
-  };
+  }
 
   const handleResetKey = () => {
     Modal.confirm({
-      title: "重置 MCP 密钥",
-      content: "重置后当前密钥将立即失效，确定要重置吗？",
-      okText: "确定重置",
-      cancelText: "取消",
+      title: t('settings.reset_mcp_key'),
+      content: t('settings.reset_mcp_key_confirm'),
+      okText: t('settings.reset_mcp_key_ok'),
+      cancelText: t('action.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {
-        if (!apiKey) return;
+        if (!apiKey) return
         try {
-          await personalApiKeysApi.delete(apiKey.id);
-          const res = await personalApiKeysApi.create();
-          setApiKey(res.data);
-          message.success("MCP密钥已重置");
+          await personalApiKeysApi.delete(apiKey.id)
+          const res = await personalApiKeysApi.create()
+          setApiKey(res.data)
+          message.success(t('settings.mcp_key_reset'))
         } catch {
-          message.error("重置 MCP 密钥失败");
+          message.error(t('settings.reset_mcp_key_failed'))
         }
-      },
-    });
-  };
+      }
+    })
+  }
 
   const renderContent = () => {
-    if (activeMenu !== "mcp") {
+    if (activeMenu === 'email') return <EmailAccountsPanel />
+    if (activeMenu === 'webhook') return <WebhookToolsPanel />
+
+    if (activeMenu !== 'mcp') {
       return (
         <div className="flex items-center justify-center h-full text-gray-400">
-          正在开发中...
+          {t('settings.feature_unavailable')}
         </div>
-      );
+      )
     }
 
     return (
       <div className="flex flex-col h-full">
-        <h2 className="text-xl font-medium text-[#1D1E1F] mb-6">MCP与接入</h2>
+        <h2 className="text-base font-medium text-[#1D1E1F] mb-4">{t('settings.menu_mcp')}</h2>
 
         {/* Cards */}
         <div className="grid grid-cols-4 md:grid-cols-2 lg:grid-cols-4 gap-2 md:gap-4 mb-2.5">
           {MCP_CARDS.map((card) => (
             <div
               key={card.key}
-              className={`p-2 md:p-5 rounded-xl border cursor-pointer transition-all ${
+              className={`cursor-pointer rounded-lg border p-2 transition-colors md:p-4 ${
                 activeCard === card.key
-                  ? "border-blue-500 "
-                  : "border-transparent hover:border-blue-300"
-              } ${!card.available ? "bg-[#FAFAFA]" : ""}`}
+                  ? 'border-[#2563EB]'
+                  : 'border-[#E5E7EB] hover:border-[#C9CDD4]'
+              } ${!card.available ? 'bg-[#FAFAFA]' : ''}`}
               onClick={() => {
                 if (!card.available) {
-                  message.info("敬请期待");
-                  return;
+                  message.info(t('settings.coming_soon_detail'))
+                  return
                 }
-                setActiveCard(card.key);
+                setActiveCard(card.key)
               }}
             >
               <div className="flex md:items-center md:gap-2 md:mb-5 max-md:flex-col max-md:items-center max-md:gap-1">
-                <SafeImage
-                  className="w-6 h-6 md:w-9 md:h-9"
-                  src={card.icon}
-                  alt={card.name}
-                />
-                <span className="text-xs md:text-base text-[#1D1E1F] max-md:text-center max-md:leading-tight">
-                  {card.name}
+                <SafeImage className="w-6 h-6 md:w-9 md:h-9" src={card.icon} alt={t(card.name)} />
+                <span className="text-[13px] text-[#1D1E1F] md:text-base max-md:text-center max-md:leading-tight">
+                  {t(card.name)}
                 </span>
               </div>
-              <p className="text-xs text-[#6B7280] leading-relaxed max-md:hidden">
-                {card.description}
+              <p className="text-[13px] text-[#6B7280] leading-relaxed max-md:hidden">
+                {t(card.description)}
               </p>
             </div>
           ))}
@@ -198,49 +206,47 @@ export function GeneralSettingsModal({
 
         {/* Setup Container */}
         {MCP_CARDS.find((c) => c.key === activeCard)?.available && (
-          <div className="flex-1 border border-gray-200 rounded-xl px-4 md:px-10 py-5 md:py-7 overflow-y-auto relative">
-            <h3 className="text-xl font-medium text-[#1D1E1F] mb-6">
-              安装包含53AI MCP的Skill
+          <div className="relative flex-1 overflow-y-auto rounded-lg border border-[#E5E7EB] px-4 py-5 md:px-10 md:py-7">
+            <h3 className="mb-4 text-base font-medium text-[#1D1E1F]">
+              {t('settings.install_skill_title')}
             </h3>
 
             <div>
-              <div className="text-base text-[#1D1E1F] mb-7">
-                1. 支持主流工具
+              <div className="mb-4 text-[13px] font-medium text-[#1D1E1F]">
+                {t('settings.support_tools')}
               </div>
               <div className="flex items-center gap-3 flex-wrap">
                 {[
                   {
-                    name: "OpenClaw",
-                    logo: "/images/vibe/openclaw.png",
+                    name: 'OpenClaw',
+                    logo: '/images/vibe/openclaw.png'
                   },
                   {
-                    name: "QClaw",
-                    logo: "/images/vibe/qclaw.png",
+                    name: 'QClaw',
+                    logo: '/images/vibe/qclaw.png'
                   },
                   {
-                    name: "WorkBuddy",
-                    logo: "/images/vibe/workbuddy.png",
+                    name: 'WorkBuddy',
+                    logo: '/images/vibe/workbuddy.png'
                   },
                   {
-                    name: "CodeBuddy",
-                    logo: "/images/vibe/codebuddy.png",
+                    name: 'CodeBuddy',
+                    logo: '/images/vibe/codebuddy.png'
                   },
                   {
-                    name: "Cursor",
-                    logo: "/images/vibe/cursor.png",
+                    name: 'Cursor',
+                    logo: '/images/vibe/cursor.png'
                   },
                   {
-                    name: "VS Code",
-                    logo: "/images/vibe/vscode.png",
-                  },
+                    name: 'VS Code',
+                    logo: '/images/vibe/vscode.png'
+                  }
                 ].map((tool) => (
                   <div
                     key={tool.name}
-                    className="h-12 flex items-center gap-3 px-4 bg-[#F8F9FA] rounded-xl"
+                    className="flex h-12 items-center gap-3 rounded-lg border border-[#E5E7EB] px-4 transition-colors hover:border-[#C9CDD4]"
                   >
-                    <div
-                      className={`w-8 h-8 rounded-sm flex items-center justify-center`}
-                    >
+                    <div className={`w-8 h-8 rounded-sm flex items-center justify-center`}>
                       <SafeImage
                         kind="tool"
                         src={tool.logo}
@@ -248,9 +254,7 @@ export function GeneralSettingsModal({
                         className="w-full h-full object-contain"
                       />
                     </div>
-                    <span className="text-base text-[#1D1E1F]">
-                      {tool.name}
-                    </span>
+                    <span className="text-base text-[#1D1E1F]">{tool.name}</span>
                   </div>
                 ))}
               </div>
@@ -259,34 +263,32 @@ export function GeneralSettingsModal({
             <div className="border-b my-10"></div>
 
             <div className="mb-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-              <div className="text-base text-[#1D1E1F]">
-                2. 复制以下 Skill 安装指令，发送给 AI 工具即可完成接入
-              </div>
+              <div className="text-[13px] text-[#1D1E1F]">{t('settings.copy_skill_hint')}</div>
               <Button type="primary" shape="round" onClick={handleCopyCommand}>
-                一键复制安装指令
+                {t('settings.copy_install_command')}
               </Button>
             </div>
 
-            <div className="bg-[#F7F8FA] rounded-xl mb-4 overflow-hidden">
+            <div className="mb-4 overflow-hidden rounded-lg border border-[#E5E7EB]">
               <Collapse
-                defaultActiveKey={["1"]}
+                defaultActiveKey={['1']}
                 ghost
                 expandIconPosition="end"
                 items={[
                   {
-                    key: "1",
+                    key: '1',
                     styles: {
                       header: {
-                        backgroundColor: "#EDEFF2",
+                        backgroundColor: '#F7F8FA'
                       },
                       body: {
-                        backgroundColor: "#F5F7FA",
-                      },
+                        backgroundColor: '#FFFFFF'
+                      }
                     },
 
                     label: (
-                      <span className="text-base !font-medium text-[#1D1E1F]">
-                        查看安装指令
+                      <span className="text-[13px] !font-medium text-[#1D1E1F]">
+                        {t('settings.view_install_command')}
                       </span>
                     ),
                     extra: (
@@ -294,8 +296,8 @@ export function GeneralSettingsModal({
                         name="copy"
                         className="text-gray-400 hover:text-gray-600 mr-2 cursor-pointer"
                         onClick={(e) => {
-                          e.stopPropagation();
-                          handleCopyTemplate();
+                          e.stopPropagation()
+                          handleCopyTemplate()
                         }}
                       />
                     ),
@@ -303,56 +305,48 @@ export function GeneralSettingsModal({
                       <div className="text-sm text-gray-600 whitespace-pre-wrap bg-transparent pb-4">
                         {installationCommandTemplate}
                       </div>
-                    ),
-                  },
+                    )
+                  }
                 ]}
               />
             </div>
 
-            <div className="bg-[#F7F8FA] rounded-xl mb-4 overflow-hidden">
+            <div className="mb-4 overflow-hidden rounded-lg border border-[#E5E7EB]">
               <Collapse
                 ghost
                 expandIconPosition="end"
                 items={[
                   {
-                    key: "1",
+                    key: '1',
                     styles: {
                       header: {
-                        backgroundColor: "#EDEFF2",
+                        backgroundColor: '#F7F8FA'
                       },
                       body: {
-                        backgroundColor: "#F5F7FA",
-                      },
+                        backgroundColor: '#FFFFFF'
+                      }
                     },
                     label: (
-                      <span className="text-base !font-medium text-[#1D1E1F]">
-                        查看我的MCP密钥
+                      <span className="text-[13px] !font-medium text-[#1D1E1F]">
+                        {t('settings.view_my_mcp_key')}
                       </span>
                     ),
                     children: (
                       <div className="flex flex-wrap items-center gap-3 pb-4 pt-2">
                         <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
-                          <span className="text-sm text-[#1D1E1F]">
-                            我的MCP密钥:
-                          </span>
+                          <span className="text-sm text-[#1D1E1F]">{t('settings.my_mcp_key')}</span>
                           <span className="text-sm font-mono text-gray-600 break-all min-w-0">
                             {loading
-                              ? "加载中..."
+                              ? t('common.loading')
                               : showKey
-                                ? apiKey?.key || "暂无密钥"
+                                ? apiKey?.key || t('settings.no_mcp_key')
                                 : apiKey?.key
-                                  ? "••••••••••••••••••••••••"
-                                  : "暂无密钥"}
+                                  ? '••••••••••••••••••••••••'
+                                  : t('settings.no_mcp_key')}
                           </span>
                           <Button
                             type="text"
-                            icon={
-                              showKey ? (
-                                <EyeInvisibleOutlined />
-                              ) : (
-                                <EyeOutlined />
-                              )
-                            }
+                            icon={showKey ? <EyeInvisibleOutlined /> : <EyeOutlined />}
                             onClick={() => setShowKey(!showKey)}
                             className="text-gray-400 hover:text-gray-600"
                           />
@@ -370,39 +364,38 @@ export function GeneralSettingsModal({
                             onClick={handleResetKey}
                             className="text-gray-500 hover:text-gray-700 ml-2 border border-gray-200 rounded-md px-3 bg-white"
                           >
-                            重置
+                            {t('settings.reset')}
                           </Button>
                         </div>
                       </div>
-                    ),
-                  },
+                    )
+                  }
                 ]}
               />
             </div>
 
-            <div className="text-xs text-[#888994] mt-6">
-              * 请妥善保管MCP密钥，不要分享给他人或提交到公开代码仓库
-            </div>
+            <div className="mt-4 text-[13px] text-[#6b7280]">{t('settings.mcp_key_warning')}</div>
           </div>
         )}
       </div>
-    );
-  };
+    )
+  }
 
   return (
     <Modal
       open={open}
       onCancel={onCancel}
+      destroyOnHidden
       footer={null}
       width={1440}
       className="general-settings-modal"
       styles={{
-        body: { padding: 0, height: "80vh"  },
+        body: { padding: 0, height: '80vh' },
         container: {
-          borderRadius: "12px",
-          overflow: "hidden",
-          padding: 0,
-        },
+          borderRadius: '12px',
+          overflow: 'hidden',
+          padding: 0
+        }
       }}
       centered
     >
@@ -410,21 +403,21 @@ export function GeneralSettingsModal({
         {/* Sidebar */}
         <div className="w-full md:w-[224px] bg-[#F8FAFC] flex-shrink-0">
           <div className="text-base font-medium text-[#1D1E1F] my-4 px-5 max-md:my-3">
-            通用设置
+            {t('settings.title')}
           </div>
           <div className="flex flex-row md:flex-col gap-1 px-2 md:px-4 max-md:pb-3">
             {MENUS.map((menu) => (
               <div
                 key={menu.key}
                 onClick={() => setActiveMenu(menu.key)}
-                className={`h-8 flex items-center gap-2 px-3 rounded-lg cursor-pointer transition-colors text-[#373A3D] ${
-                  activeMenu === menu.key ? "bg-[#EFEFF0] " : ""
+                className={`flex h-8 cursor-pointer items-center gap-2 rounded-lg px-3 text-[#373A3D] transition-colors ${
+                  activeMenu === menu.key ? 'bg-[#EFEFF0]' : 'hover:bg-[#F1F3F5]'
                 }`}
               >
                 <div className="size-4 flex-center">
                   <SvgIcon name={menu.icon} size={16} />
                 </div>
-                <span className="text-sm">{menu.label}</span>
+                <span className="text-sm">{t(menu.label)}</span>
               </div>
             ))}
           </div>
@@ -436,5 +429,5 @@ export function GeneralSettingsModal({
         </div>
       </div>
     </Modal>
-  );
+  )
 }

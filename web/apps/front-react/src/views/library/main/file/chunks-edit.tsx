@@ -29,20 +29,19 @@ export function ChunksEditView() {
   const { id, fid } = useParams<{ id: string; fid: string }>();
 
   // Subscribe to store state correctly using selectors
-  const files = useLibraryStore((state) => state.files);
-  const currentFileId = useLibraryStore((state) => state.currentFileId);
   const fileViewType = useLibraryStore((state) => state.fileViewType);
   const isRestore = useLibraryStore((state) => state.isRestore);
   const restoreContent = useLibraryStore((state) => state.restoreContent);
   const setCurrentFileId = useLibraryStore((state) => state.setCurrentFileId);
   const loadFile = useLibraryStore((state) => state.loadFile);
-  const currentFile = files.find((item) => item.id === currentFileId);
+  // 走 store getter，兼容深链接直达（文件不在按层加载的 files 中）
+  const currentFile = useLibraryStore((state) => state.currentFile());
 
   // State
   const [editContent, setEditContent] = useState("");
   const [initialContent, setInitialContent] = useState("");
   const [isSaving, setIsSaving] = useState(false);
-  const [isInit, setIsInit] = useState(false);
+  const [, setIsInit] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const lockTimerRef = useRef<NodeJS.Timeout | null>(null);
   const justSavedRef = useRef(false);
@@ -164,9 +163,8 @@ export function ChunksEditView() {
       setInitialContent(res?.content || "");
     }
     // Ensure currentFile is available before marking as ready
-    const currentFileFromStore = useLibraryStore.getState().files.find(
-      (item) => item.id === useLibraryStore.getState().currentFileId,
-    );
+    // 走 getter（含详情缓存），深链接直达时文件不在 files 里
+    const currentFileFromStore = useLibraryStore.getState().currentFile();
     if (currentFileFromStore) {
       setIsInit(true);
       setIsReady(true);
@@ -399,18 +397,13 @@ export function ChunksEditView() {
         if (!file) return;
       }
 
-      // Get currentFile from store directly (not from closure) to ensure it's fresh
-      const currentFileId = useLibraryStore.getState().currentFileId;
-      let currentFileFromStore = useLibraryStore.getState().files.find(
-        (item) => item.id === currentFileId,
-      );
+      // Get currentFile from store getter directly (fresh + 含详情缓存，兼容深链接)
+      let currentFileFromStore = useLibraryStore.getState().currentFile();
 
       // If file not found in store, load it
       if (!currentFileFromStore) {
         await loadFile(fid || "");
-        currentFileFromStore = useLibraryStore.getState().files.find(
-          (item) => item.id === currentFileId,
-        );
+        currentFileFromStore = useLibraryStore.getState().currentFile();
         if (!currentFileFromStore) {
           message.error(t("common.load_file_failed"));
           navigate(-1);
@@ -418,7 +411,7 @@ export function ChunksEditView() {
         }
       }
 
-      const { success, message: editMessage } = await startEditing();
+      const { success } = await startEditing();
       if (!success) {
         navigate(-1);
         return;

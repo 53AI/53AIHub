@@ -70,6 +70,7 @@ func (ActionOpportunityRecord) TableName() string { return "action_opportunities
 type ActionOpportunityDeliverableRecord struct {
 	Type      string `json:"type"`
 	Title     string `json:"title"`
+	Format    string `json:"format,omitempty"`
 	SortOrder int    `json:"sort_order"`
 }
 

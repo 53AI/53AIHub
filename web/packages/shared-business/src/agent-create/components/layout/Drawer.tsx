@@ -50,7 +50,9 @@ export const AgentDrawer = forwardRef<AgentDrawerRef, {
     const isNewAgent = !numericAgentId
 
     // 更新 channel config
-    Object.keys(channelConfig).forEach((key) => delete channelConfig[key])
+    Object.keys(channelConfig).forEach((key) => {
+      delete channelConfig[key]
+    })
 
     Object.assign(channelConfig, data.channel_config || {})
     channelConfig.name = channelConfig.name || data.label || ''

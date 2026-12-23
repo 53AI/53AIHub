@@ -36,13 +36,6 @@ function init(config: Partial<SDKConfig>): SDKInstance {
   return instance;
 }
 
-/**
- * Get current instance
- */
-function getInstance(): SDKInstance | null {
-  return instance;
-}
-
 // Create global API
 const api: AgentPluginSDKAPI = {
   init,

@@ -78,6 +78,8 @@ export interface IShareContext {
 /** Messages API 接口 */
 export interface IMessagesApi {
   loadMessages(conversationId: string, params: { offset: number; limit: number }): Promise<any>;
+  /** 删除单条消息（问题+回答）：编辑并重新发送时先删原消息再发新消息 */
+  deleteMessage?(id: string | number): Promise<any>;
 }
 
 /** Chunk 弹窗 API 接口 */

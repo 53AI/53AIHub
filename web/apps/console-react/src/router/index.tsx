@@ -1,7 +1,7 @@
 import { Suspense, lazy } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Spin } from "antd";
-import { AppErrorBoundary } from "@km/shared-components-react";
+import { AppErrorBoundary, ErrorFallback } from "@km/shared-components-react";
 import { LayoutShell } from "@/layout/Layout";
 import { RequireAuth } from "./guards";
 import { handleChunkLoadError } from "@km/shared-utils";
@@ -21,8 +21,12 @@ function lazyWithCatch<T extends React.ComponentType<any>>(
     importFn().catch((error) => {
       const err = error instanceof Error ? error : new Error(String(error));
       if (handleChunkLoadError(err)) {
-        // 返回一个永远 pending 的 Promise，阻止后续渲染
-        return new Promise(() => {}) as Promise<{ default: T }>;
+        // 不能返回「永不 resolve 的 Promise」：自动刷新失败时它会一直挂在
+        // Suspense 里转圈，用户看到的就是永久白屏 + spinner。改成渲染错误
+        // 兜底 UI（带「立即刷新」按钮），用户随时能自己触发一次刷新。
+        return {
+          default: (() => <ErrorFallback kind="update" />) as unknown as T,
+        };
       }
       throw error;
     }),
@@ -30,6 +34,9 @@ function lazyWithCatch<T extends React.ComponentType<any>>(
 }
 
 // 懒加载页面组件 - 减少首屏 JS 体积
+const LoginPage = lazyWithCatch(() =>
+  import("@/views/login/index").then((m) => ({ default: m.LoginPage })),
+);
 const RegisterForm = lazyWithCatch(() =>
   import("@/views/login/components/RegisterForm").then((m) => ({
     default: m.RegisterForm,
@@ -49,7 +56,10 @@ const InfoPage = lazyWithCatch(() =>
 const ConfigPage = lazyWithCatch(() =>
   import("@/views/config/index").then((m) => ({ default: m.ConfigPage })),
 );
-const SystemLogRefactoredPage = lazy(() =>
+const SsoPage = lazyWithCatch(() =>
+  import("@/views/sso/index").then((m) => ({ default: m.SsoPage })),
+);
+const SystemLogRefactoredPage = lazyWithCatch(() =>
   import("@/views/system-log-refactored/index").then((m) => ({
     default: m.SystemLogRefactoredPage,
   })),
@@ -66,6 +76,9 @@ const ToolkitCreatePage = lazyWithCatch(() =>
 );
 const SMTPPage = lazyWithCatch(() =>
   import("@/views/smtp/index").then((m) => ({ default: m.SMTPPage })),
+);
+const DomainPage = lazyWithCatch(() =>
+  import("@/views/domain/index").then((m) => ({ default: m.DomainPage })),
 );
 const NavigationPage = lazyWithCatch(() =>
   import("@/views/navigation/index").then((m) => ({
@@ -95,6 +108,9 @@ const SubscriptionPage = lazyWithCatch(() =>
 );
 const KnowledgePage = lazyWithCatch(() =>
   import("@/views/knowledge/index").then((m) => ({ default: m.KnowledgePage })),
+);
+const CapacityPage = lazyWithCatch(() =>
+  import("@/views/capacity/index").then((m) => ({ default: m.CapacityPage })),
 );
 const PromptPage = lazyWithCatch(() =>
   import("@/views/prompt/index").then((m) => ({ default: m.PromptPage })),
@@ -149,7 +165,9 @@ const AppSettingPage = lazyWithCatch(() =>
 const ChatPage = lazyWithCatch(() =>
   import("@/views/assistant/chat/index").then((m) => ({ default: m.ChatPage })),
 );
-
+const RecordingPage = lazyWithCatch(() =>
+  import("@/views/recording/index").then((m) => ({ default: m.RecordingPage })),
+);
 const SkillsPage = lazyWithCatch(() => import("@/views/skills/index"));
 const SkillDetailPage = lazyWithCatch(() => import("@/views/skills/Detail"));
 const TemplateStylePage = lazyWithCatch(() =>
@@ -184,6 +202,14 @@ export function AppRouter() {
         <Suspense fallback={<PageLoading />}>
           <Routes>
           {/* Login routes */}
+          <Route
+            path="/login"
+            element={
+              <RequireAuth>
+                <LoginPage />
+              </RequireAuth>
+            }
+          />
           <Route
             path="/register"
             element={
@@ -244,8 +270,12 @@ export function AppRouter() {
             {/* Config */}
             <Route path="config" element={<ConfigPage />} />
             <Route path="info" element={<InfoPage />} />
+            <Route path="domain" element={<DomainPage />} />
             <Route path="template-style" element={<TemplateStylePage />} />
             <Route path="statistics" element={<StatisticsPage />} />
+
+            {/* SSO */}
+            <Route path="sso/*" element={<SsoPage />} />
 
             {/* System */}
             <Route path="system-log" element={<SystemLogRefactoredPage />} />
@@ -265,6 +295,7 @@ export function AppRouter() {
 
             {/* Knowledge */}
             <Route path="knowledge" element={<KnowledgePage />} />
+            <Route path="capacity" element={<CapacityPage />} />
 
             {/* Prompt */}
             <Route path="prompt" element={<PromptPage />} />
@@ -301,6 +332,8 @@ export function AppRouter() {
             <Route path="assistant/map" element={<AssistantMapPage />} />
             <Route path="assistant/app-setting" element={<AppSettingPage />} />
 
+            {/* Recording */}
+            <Route path="recording" element={<RecordingPage />} />
           </Route>
 
           {/* SvgPage */}

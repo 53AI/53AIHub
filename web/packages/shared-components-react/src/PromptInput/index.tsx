@@ -230,7 +230,7 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
     const value =
       controlledValue !== undefined ? controlledValue : internalValue
 
-    const tokenTimerRef = useRef<NodeJS.Timeout>()
+    const tokenTimerRef = useRef<ReturnType<typeof setTimeout>>()
     const calcToken = useCallback(() => {
       if (!showToken) return
       clearTimeout(tokenTimerRef.current)
@@ -261,7 +261,7 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
         const items = tooltipDomRef.current.querySelectorAll(".tooltip-item")
         switch (event.key) {
           case "ArrowDown":
-          case "ArrowUp":
+          case "ArrowUp": {
             event.preventDefault()
             event.stopPropagation()
             const direction = event.key === "ArrowDown" ? 1 : -1
@@ -271,6 +271,7 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
             )
             updateSelectedItem(items)
             break
+          }
           case "Enter":
             event.preventDefault()
             event.stopPropagation()

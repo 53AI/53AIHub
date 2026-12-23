@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import { useSettingStore } from './setting'
-import { useEnterpriseStore } from './enterprise'
 import { ENTERPRISE_SYNC_FROM, type EnterpriseSyncFrom } from '@/constants/enterprise'
 
 const SYNC_VALUE_KEY = 'sso_sync_from'
@@ -24,30 +23,33 @@ const defaultSyncValue: SyncValueState = {
   value: ENTERPRISE_SYNC_FROM.DEFAULT,
 }
 
+// 共享在途请求：并发调用 loadSyncSetting 时复用同一个 Promise，
+// 保证每个 await 方都等到 syncValue 真正写入，而不是提前拿到默认值 0。
+let pendingLoad: Promise<void> | null = null
+
 export const useSsoStore = create<SsoState>((set, get) => ({
   syncValue: defaultSyncValue,
   isLoading: false,
 
-  async loadSyncSetting() {
-    // 防抖：正在加载时跳过
-    if (get().isLoading) return
-
-    const enterprise = useEnterpriseStore.getState()
-    const info = enterprise.info as { is_install_wecom?: boolean; is_install_dingtalk?: boolean }
-
-    // 如果企业信息还没加载完成，不加载
-    if (!info.is_install_wecom && !info.is_install_dingtalk) return
+  loadSyncSetting() {
+    // 已有在途请求时直接复用，保证并发调用方都等到 syncValue 写入完成，
+    // 避免 await 提前 resolve 拿到默认的 0。
+    if (pendingLoad) return pendingLoad
 
     set({ isLoading: true })
-    try {
-      const settingStore = useSettingStore.getState()
-      const value = await settingStore.get(SYNC_VALUE_KEY) as SyncValueState | undefined
-      set({
-        syncValue: value || defaultSyncValue,
-      })
-    } finally {
-      set({ isLoading: false })
-    }
+    pendingLoad = (async () => {
+      try {
+        const settingStore = useSettingStore.getState()
+        const value = await settingStore.get(SYNC_VALUE_KEY) as SyncValueState | undefined
+        set({
+          syncValue: value || defaultSyncValue,
+        })
+      } finally {
+        set({ isLoading: false })
+        pendingLoad = null
+      }
+    })()
+    return pendingLoad
   },
 
   async saveSyncSetting(value: string) {

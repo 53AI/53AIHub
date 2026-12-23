@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -51,6 +52,18 @@ type EnhancedMessage struct {
 	FileName       string                      `json:"file_name,omitempty"`         // 关联文件名
 	DocumentName   string                      `json:"document_name,omitempty"`     // 关联文档名称（文件或 Wiki）
 	ProcessRecords []*model.MessageProcessStep `json:"process_records"`             // 过程记录（技能运行步骤）
+	ResearchTrigger *ResearchTriggerInfo       `json:"research_trigger,omitempty"`  // 邮件/Webhook 触发摘要
+}
+
+// ResearchTriggerInfo 是邮件/Webhook 触发的研究运行摘要，随消息一并返回供前端渲染触发卡片。
+type ResearchTriggerInfo struct {
+	TriggerType   string `json:"trigger_type"`
+	TriggeredAt   int64  `json:"triggered_at"`
+	TaskName      string `json:"task_name"`
+	Subject       string `json:"subject,omitempty"`
+	Sender        string `json:"sender,omitempty"`
+	Payload       string `json:"payload"`
+	PayloadFormat string `json:"payload_format"`
 }
 
 type MessageListRequest struct {
@@ -68,7 +81,7 @@ type MessageListRequest struct {
 	// 全部=不传；指定内容=3,4,7；知识文档=1；动态知识=6；知识文档+动态知识=5；
 	// 知识文档+知识图谱=8；知识文档+动态知识+知识图谱=9；联网搜索=2。
 	// 取值语义见 model/message.go 的 KnowledgeType* 常量注释。
-	KnowledgeTypes  []int  `json:"knowledge_type" form:"knowledge_type" collection_format:"csv" example:"3,4,5"`
+	KnowledgeTypes []int  `json:"knowledge_type" form:"knowledge_type" collection_format:"csv" example:"3,4,5"`
 	StartDate      *int64 `json:"start_date" form:"start_date" example:"1640995200"`
 	EndDate        *int64 `json:"end_date" form:"end_date" example:"1641081600"`
 	AgentID        *int64 `json:"agent_id" example:"1"`
@@ -164,9 +177,188 @@ func attachProcessRecords(enhancedMessages []*EnhancedMessage, processRecordMap 
 	}
 }
 
+// attachResearchTriggers 按消息精确派生邮件/Webhook 触发摘要：
+// message.ID → agent_runs.message_id → agent_runs.run_id → research_runs.agent_run_id；
+// 运行尚未把 agent_run_id 写回 research_runs 时，回退用 messages.request_id 匹配 research_runs.request_id。
+// 只查本批消息关联的 run，全部用 GORM 参数绑定，不新增联表迁移。
+func attachResearchTriggers(ctx context.Context, enhancedMessages []*EnhancedMessage, eid int64) {
+	if model.DB == nil || len(enhancedMessages) == 0 {
+		return
+	}
+	messageIDs := make([]int64, 0, len(enhancedMessages))
+	requestIDs := make([]string, 0, len(enhancedMessages))
+	for _, em := range enhancedMessages {
+		if em == nil || em.Message == nil {
+			continue
+		}
+		if em.ID > 0 {
+			messageIDs = append(messageIDs, em.ID)
+		}
+		if rid := strings.TrimSpace(em.RequestId); rid != "" {
+			requestIDs = append(requestIDs, rid)
+		}
+	}
+
+	runIDByMessage := make(map[int64]string)
+	var runs []model.ResearchRunRecord
+	if len(messageIDs) > 0 {
+		var agentRuns []model.AgentRun
+		if err := model.DB.WithContext(ctx).
+			Where("eid = ? AND message_id IN ?", eid, messageIDs).Find(&agentRuns).Error; err != nil {
+			logger.Warnf(ctx, "attachResearchTriggers query agent_runs failed: %v", err)
+		} else {
+			agentRunIDs := make([]string, 0, len(agentRuns))
+			for _, ar := range agentRuns {
+				runIDByMessage[ar.MessageID] = ar.RunID
+				agentRunIDs = append(agentRunIDs, ar.RunID)
+			}
+			if len(agentRunIDs) > 0 {
+				var byAgentRun []model.ResearchRunRecord
+				if err := model.DB.WithContext(ctx).
+					Where("eid = ? AND agent_run_id IN ?", eid, agentRunIDs).Find(&byAgentRun).Error; err != nil {
+					logger.Warnf(ctx, "attachResearchTriggers query research_runs failed: %v", err)
+				} else {
+					runs = append(runs, byAgentRun...)
+				}
+			}
+		}
+	}
+	if len(requestIDs) > 0 {
+		var byRequestID []model.ResearchRunRecord
+		if err := model.DB.WithContext(ctx).
+			Where("eid = ? AND request_id IN ?", eid, requestIDs).Find(&byRequestID).Error; err != nil {
+			logger.Warnf(ctx, "attachResearchTriggers query research_runs by request_id failed: %v", err)
+		} else {
+			runs = append(runs, byRequestID...)
+		}
+	}
+	if len(runs) == 0 {
+		return
+	}
+
+	// agentRunID / requestID → run（仅 email/webhook，且只保留每个 message 最新的一条）
+	type runInfo struct {
+		TriggerType string
+		TriggeredAt int64
+		TaskID      int64
+		Payload     string
+	}
+	latestByAgentRun := make(map[string]runInfo)
+	latestByRequestID := make(map[string]runInfo)
+	for _, run := range runs {
+		if run.TriggerType != model.ResearchTriggerSourceEmail && run.TriggerType != model.ResearchTriggerSourceWebhook {
+			continue
+		}
+		info := runInfo{
+			TriggerType: run.TriggerType,
+			TriggeredAt: run.ScheduledAt,
+			TaskID:      run.TaskID,
+			Payload:     string(run.ContextHint),
+		}
+		if agentRunID := strings.TrimSpace(run.AgentRunID); agentRunID != "" {
+			if prev, ok := latestByAgentRun[agentRunID]; !ok || info.TriggeredAt > prev.TriggeredAt {
+				latestByAgentRun[agentRunID] = info
+			}
+		}
+		if requestID := strings.TrimSpace(run.RequestID); requestID != "" {
+			if prev, ok := latestByRequestID[requestID]; !ok || info.TriggeredAt > prev.TriggeredAt {
+				latestByRequestID[requestID] = info
+			}
+		}
+	}
+	if len(latestByAgentRun) == 0 && len(latestByRequestID) == 0 {
+		return
+	}
+
+	// 批量取任务名
+	taskIDs := make([]int64, 0, len(latestByAgentRun)+len(latestByRequestID))
+	for _, info := range latestByAgentRun {
+		taskIDs = append(taskIDs, info.TaskID)
+	}
+	for _, info := range latestByRequestID {
+		taskIDs = append(taskIDs, info.TaskID)
+	}
+	taskNameByID := make(map[int64]string)
+	taskStringIDByID := make(map[int64]string)
+	var tasks []model.ResearchTaskRecord
+	if err := model.DB.WithContext(ctx).Select("id, task_id, name").Where("id IN ?", taskIDs).Find(&tasks).Error; err == nil {
+		for _, task := range tasks {
+			taskNameByID[task.ID] = task.Name
+			taskStringIDByID[task.ID] = task.TaskID
+		}
+	}
+
+	// 邮件入向：按 task 维度批量取留档，补真实发件人。留档无 run 外键，按 task 关联。
+	taskStringIDs := make([]string, 0, len(taskStringIDByID))
+	for _, tid := range taskStringIDByID {
+		taskStringIDs = append(taskStringIDs, tid)
+	}
+	var inboundRows []model.ResearchInboundMessage
+	if len(taskStringIDs) > 0 {
+		if err := model.DB.WithContext(ctx).
+			Where("eid = ? AND task_id IN ?", eid, taskStringIDs).Find(&inboundRows).Error; err != nil {
+			logger.Warnf(ctx, "attachResearchTriggers query inbound messages failed: %v", err)
+		}
+	}
+	inboundByTask := make(map[string][]model.ResearchInboundMessage)
+	for _, row := range inboundRows {
+		inboundByTask[row.TaskID] = append(inboundByTask[row.TaskID], row)
+	}
+
+	for _, em := range enhancedMessages {
+		if em == nil || em.Message == nil {
+			continue
+		}
+		info, ok := latestByAgentRun[runIDByMessage[em.ID]]
+		if !ok {
+			// 运行中 research_runs.agent_run_id 还没回写，用 message.request_id 精确匹配。
+			info, ok = latestByRequestID[strings.TrimSpace(em.RequestId)]
+		}
+		if !ok {
+			continue
+		}
+		trigger := &ResearchTriggerInfo{
+			TriggerType:   info.TriggerType,
+			TriggeredAt:   info.TriggeredAt,
+			TaskName:      taskNameByID[info.TaskID],
+			Payload:       info.Payload,
+			PayloadFormat: "text",
+		}
+		if info.TriggerType == model.ResearchTriggerSourceWebhook {
+			trigger.PayloadFormat = "json"
+		} else {
+			// 邮件：ContextHint = subject + "\n" + text，尝试拆出首行作为 subject。
+			if idx := strings.Index(info.Payload, "\n"); idx >= 0 {
+				trigger.Subject = strings.TrimSpace(info.Payload[:idx])
+				trigger.Payload = strings.TrimSpace(info.Payload[idx+1:])
+			}
+			// 用留档补全真实发件人（同任务下按正文/主题匹配最近一条）
+			tid := taskStringIDByID[info.TaskID]
+			for _, row := range inboundByTask[tid] {
+				if row.Text == model.LongText(trigger.Payload) ||
+					(trigger.Subject != "" && strings.HasPrefix(string(row.Text), trigger.Subject)) {
+					trigger.Sender = row.SenderEmail
+					if trigger.Subject == "" {
+						trigger.Subject = row.Subject
+					}
+					break
+				}
+			}
+		}
+		em.ResearchTrigger = trigger
+	}
+}
+
 func buildEnhancedMessages(messages []*model.Message, fileMap, wikiMap map[int64]string, processRecordMap map[int64][]*model.MessageProcessStep) []*EnhancedMessage {
 	enhancedMessages := convertToEnhancedMessages(messages, fileMap, wikiMap)
 	attachProcessRecords(enhancedMessages, processRecordMap)
+	return enhancedMessages
+}
+
+func buildEnhancedMessagesWithTriggers(ctx context.Context, messages []*model.Message, fileMap, wikiMap map[int64]string, processRecordMap map[int64][]*model.MessageProcessStep, eid int64) []*EnhancedMessage {
+	enhancedMessages := convertToEnhancedMessages(messages, fileMap, wikiMap)
+	attachProcessRecords(enhancedMessages, processRecordMap)
+	attachResearchTriggers(ctx, enhancedMessages, eid)
 	return enhancedMessages
 }
 
@@ -347,7 +539,7 @@ func GetMessagesByUserAndAgent(c *gin.Context) {
 }
 
 // @Summary Get messages by user and agent
-// @Description Get messages between user and specific agent with pagination and keyword search. 返回的消息包含RAG检索统计数据（如果存在）
+// @Description 普通用户仅可查看自己的消息，企业管理员可查看本企业用户的消息。支持分页和关键词搜索，返回内容包含 RAG 检索统计数据（如果存在）。
 // @Tags Message
 // @Accept json
 // @Produce json
@@ -359,6 +551,7 @@ func GetMessagesByUserAndAgent(c *gin.Context) {
 // @Param offset query int false "Pagination offset" default(0)
 // @Param limit query int false "Pagination limit" default(10)
 // @Success 200 {object} model.CommonResponse{data=MessagesResponse} "Success"
+// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{user_id}/agents/{agent_id}/messages [get]
 func GetUserMessages(c *gin.Context) {
 	agent_id, err := strconv.ParseInt(c.Param("agent_id"), 10, 64)
@@ -378,8 +571,8 @@ func GetUserMessages(c *gin.Context) {
 		return
 	}
 
-	if user.Eid != config.GetEID(c) {
-		c.JSON(http.StatusForbidden, model.NotFound.ToResponse(nil))
+	if user.Eid != config.GetEID(c) || (!model.IsAdmin(config.GetUserRole(c)) && config.GetUserId(c) != user_id) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 
@@ -432,8 +625,8 @@ func GetUserMessages(c *gin.Context) {
 // @Param offset query int false "Pagination offset" default(0)
 // @Param limit query int false "Pagination limit" default(10)
 // @Param direction query string false "Direction (desc=newest first, asc=oldest first)" default(desc)
-// @Param before_id query int false "Cursor: 取 id 小于该值的一条（上一条），传此参数时忽略 offset/direction"
-// @Param after_id query int false "Cursor: 取 id 大于该值的一条（下一条），传此参数时忽略 offset/direction"
+// @Param before_id query string false "Cursor: 取 id 小于该值的一条（上一条），支持 HashID 或数字，传此参数时忽略 offset/direction" example(ZTSbMU)
+// @Param after_id query string false "Cursor: 取 id 大于该值的一条（下一条），支持 HashID 或数字，传此参数时忽略 offset/direction" example(ZTSbMU)
 // @Success 200 {object} model.CommonResponse{data=MessagesResponse} "Success"
 // @Router /api/conversations/{conversation_id}/messages [get]
 func GetMessagesByConversation(c *gin.Context) {
@@ -460,24 +653,6 @@ func GetMessagesByConversation(c *gin.Context) {
 	var messages []*model.Message
 	var count int64
 
-	var getConversation func() error
-	if common.IsAdmin(c) {
-		getConversation = func() error {
-			_, err := model.AdminGetConversationByID(eid, conversation_id)
-			return err
-		}
-	} else {
-		getConversation = func() error {
-			_, err := model.GetConversationByIDWithVisitor(eid, config.GetUserId(c), conversation_id, session.GetVisitorID(c))
-			return err
-		}
-	}
-
-	if err := getConversation(); err != nil {
-		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
-		return
-	}
-
 	// 游标模式：按 message id 取会话内相邻消息（上一条 / 下一条）。
 	// 详情抽屉翻页只需 1 条，避免前端为了翻页拉取整段会话。
 	// HashID 参数已由 middleware.RequestDecoder 解码为数字，这里直接用。
@@ -488,15 +663,47 @@ func GetMessagesByConversation(c *gin.Context) {
 		cursorDirection = "after"
 	}
 
+	// 部分访客/API 提问人的消息存在、但 conversations 表无对应会话记录，
+	// 游标翻页若做会话归属校验会误报 404，因此此前跳过校验；但底层查询仅按
+	// eid + conversation_id 过滤，导致普通用户可用裸数字 conversation_id 枚举读取他人消息。
+	// 修复：非管理员在游标查询中追加 user_id/visitor_id 归属约束（管理员后台翻页放行）。
+	// 非游标分支（用户拉取自己的会话历史）保留原有归属校验不变。
+	if cursorDirection == "" {
+		var getConversation func() error
+		if common.IsAdmin(c) {
+			getConversation = func() error {
+				_, err := model.AdminGetConversationByID(eid, conversation_id)
+				return err
+			}
+		} else {
+			getConversation = func() error {
+				_, err := model.GetConversationByIDWithVisitor(eid, config.GetUserId(c), conversation_id, session.GetVisitorID(c))
+				return err
+			}
+		}
+
+		if err := getConversation(); err != nil {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+			return
+		}
+	}
+
 	if cursorDirection != "" {
 		cursorLimit := messageListRequest.Limit
 		if cursorLimit <= 0 {
 			cursorLimit = 1
 		}
+		var scope []model.MessageOwnerScope
+		if !common.IsAdmin(c) {
+			scope = append(scope, model.MessageOwnerScope{
+				UserID:    config.GetUserId(c),
+				VisitorID: session.GetVisitorID(c),
+			})
+		}
 		if cursorDirection == "before" {
-			messages, err = model.GetMessagesByConversationIDWithDirectionBefore(eid, conversation_id, *messageListRequest.BeforeID, cursorLimit, "desc")
+			messages, err = model.GetMessagesByConversationIDWithDirectionBefore(eid, conversation_id, *messageListRequest.BeforeID, cursorLimit, "desc", scope...)
 		} else {
-			messages, err = model.GetMessagesByConversationIDWithDirectionAfter(eid, conversation_id, *messageListRequest.AfterID, cursorLimit, "asc")
+			messages, err = model.GetMessagesByConversationIDWithDirectionAfter(eid, conversation_id, *messageListRequest.AfterID, cursorLimit, "asc", scope...)
 		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
@@ -565,7 +772,7 @@ func GetMessagesByConversation(c *gin.Context) {
 	}
 	processRecordMap = mergeProcessRecordsWithToolCalls(processRecordMap, toolCallMap)
 
-	enhancedMessages := buildEnhancedMessages(messages, fileMap, nil, processRecordMap)
+	enhancedMessages := buildEnhancedMessagesWithTriggers(c.Request.Context(), messages, fileMap, nil, processRecordMap, eid)
 
 	c.JSON(http.StatusOK, model.Success.ToResponse(&MessagesResponse{
 		Count:    count,
@@ -606,6 +813,46 @@ func GetMessageByID(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, model.Success.ToResponse(message))
+}
+
+// DeleteMessageByID godoc
+// @Summary 删除单条消息
+// @Description 删除用户自己的一条消息（问题与回答在同一条记录中，一并删除），用于"编辑并重新发送"时先移除原轮次。仅本人或管理员可删。
+// @Tags 消息
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path int true "消息ID"
+// @Success 200 {object} model.CommonResponse "Success"
+// @Router /api/messages/{id} [delete]
+func DeleteMessageByID(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(nil))
+		return
+	}
+
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+
+	message, err := model.GetMessageByID(eid, id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+		return
+	}
+
+	// 只能删除自己的消息，管理员除外
+	if message.UserID != userID && !common.IsAdmin(c) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
+	}
+
+	if err := model.DeleteMessage(eid, id); err != nil {
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+
+	c.JSON(http.StatusOK, model.Success.ToResponse(nil))
 }
 
 // MessageStatsRequest 消息统计请求参数

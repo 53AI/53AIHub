@@ -63,6 +63,22 @@ const KmModelsJSON = `{
                             "model_id": "Qwen/Qwen2.5-7B-Instruct",
                             "model_name": "Qwen/Qwen2.5-7B-Instruct",
                             "deep_thinking": false
+                        },
+                        {
+                            "model_id": "zai-org/GLM-5.3",
+                            "model_name": "GLM-5.3",
+                            "deep_thinking": true
+                        },
+                        {
+                            "model_id": "moonshotai/Kimi-K3",
+                            "model_name": "Kimi-K3",
+                            "deep_thinking": true,
+                            "vision": true
+                        },
+                        {
+                            "model_id": "MiniMaxAI/MiniMax-M3",
+                            "model_name": "MiniMax-M3",
+                            "deep_thinking": false
                         }
                     ]
                 },
@@ -514,6 +530,56 @@ const KmModelsJSON = `{
                             "deep_thinking": false,
                             "upstream_api_format": "chat_completions",
                             "supported_api_formats": ["chat_completions"]
+                        },
+                        {
+                            "model_id": "gpt-6.3-astra",
+                            "model_name": "GPT-6.3 Astra",
+                            "model_version": "2026-12-11",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses",
+                            "supported_api_formats": ["responses", "chat_completions"]
+                        },
+                        {
+                            "model_id": "gpt-6.2-astra",
+                            "model_name": "GPT-6.2 Astra",
+                            "model_version": "2026-11-17",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses",
+                            "supported_api_formats": ["responses", "chat_completions"]
+                        },
+                        {
+                            "model_id": "gpt-6.2-sol",
+                            "model_name": "GPT-6.2 Sol",
+                            "model_version": "2026-11-17",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses",
+                            "supported_api_formats": ["responses", "chat_completions"]
+                        },
+                        {
+                            "model_id": "gpt-6.1-terra",
+                            "model_name": "GPT-6.1 Terra",
+                            "model_version": "2026-10-26",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses",
+                            "supported_api_formats": ["responses", "chat_completions"]
+                        },
+                        {
+                            "model_id": "gpt-5-pro",
+                            "model_name": "GPT-5 Pro",
+                            "model_version": "2025-10-06",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses",
+                            "supported_api_formats": ["responses", "chat_completions"]
                         }
                     ]
                 },
@@ -705,6 +771,30 @@ const KmModelsJSON = `{
                             "vision": true,
                             "upstream_api_format": "responses",
                             "enabled_tools": ["function", "web_search"]
+                        },
+                        {
+                            "model_id": "deepseek-v4.1-flash-1214",
+                            "model_name": "DeepSeek-V4.1-Flash-1214",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "upstream_api_format": "responses",
+                            "enabled_tools": ["function", "web_search"]
+                        },
+                        {
+                            "model_id": "qwen4-max",
+                            "model_name": "Qwen4 Max",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses"
+                        },
+                        {
+                            "model_id": "qwen3.8-flash",
+                            "model_name": "Qwen3.8 Flash",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses"
                         }
                     ]
                 },
@@ -797,6 +887,30 @@ const KmModelsJSON = `{
                             "vision": true,
                             "upstream_api_format": "responses",
                             "enabled_tools": ["function", "web_search"]
+                        },
+                        {
+                            "model_id": "deepseek-v4-1-flash-261214",
+                            "model_name": "DeepSeek-V4.1-Flash-261214",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses"
+                        },
+                        {
+                            "model_id": "doubao-seed-2-1-lite-260915",
+                            "model_name": "Doubao-Seed-2.1-Lite-260915",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses"
+                        },
+                        {
+                            "model_id": "doubao-seed-evolving",
+                            "model_name": "Doubao-Seed-Evolving",
+                            "deep_thinking": true,
+                            "vision": true,
+                            "enabled_tools": ["function", "web_search"],
+                            "upstream_api_format": "responses"
                         }
                     ]
                 },
@@ -874,6 +988,24 @@ const KmModelsJSON = `{
                             "model_id": "moonshot-v1-128k-vision-preview",
                             "model_name": "Moonshot V1 128K Vision Preview",
                             "deep_thinking": false,
+                            "vision": true
+                        },
+                        {
+                            "model_id": "kimi-k3.1-pro",
+                            "model_name": "Kimi-K3.1-Pro",
+                            "deep_thinking": true,
+                            "vision": true
+                        },
+                        {
+                            "model_id": "kimi-k3",
+                            "model_name": "Kimi-K3",
+                            "deep_thinking": true,
+                            "vision": true
+                        },
+                        {
+                            "model_id": "kimi-k3.1-pro-highspeed",
+                            "model_name": "Kimi-K3.1-Pro-Highspeed",
+                            "deep_thinking": true,
                             "vision": true
                         }
                     ]
@@ -1055,6 +1187,11 @@ const KmModelsJSON = `{
                             "model_name": "GLM-4.7",
                             "deep_thinking": false,
                             "vision": false
+                        },
+                        {
+                            "model_id": "glm-5.4",
+                            "model_name": "GLM-5.4",
+                            "deep_thinking": true
                         }
                     ]
                 }
@@ -1098,6 +1235,18 @@ const KmModelsJSON = `{
                         {
                             "model_id": "kimi-k3",
                             "model_name": "Kimi-K3",
+                            "deep_thinking": true,
+                            "vision": true
+                        },
+                        {
+                            "model_id": "hy4-flash",
+                            "model_name": "HY4 Flash",
+                            "deep_thinking": true,
+                            "vision": true
+                        },
+                        {
+                            "model_id": "hy4",
+                            "model_name": "HY4",
                             "deep_thinking": true,
                             "vision": true
                         }

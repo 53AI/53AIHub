@@ -95,9 +95,6 @@ const showUpgradeDialog = (content: string) => {
     onOk: () => {
       showServiceDialog();
     },
-    onCancel: () => {
-      console.log("用户取消了升级");
-    },
   });
 };
 

@@ -17,12 +17,31 @@ type transcriptContactMeta struct {
 
 // transcriptSentence 对应 DashScope 转写 JSON 中 transcripts[].sentences[]。
 type transcriptSentence struct {
-	BeginTime   int64                  `json:"begin_time"`
-	EndTime     int64                  `json:"end_time"`
-	Text        string                 `json:"text"`
-	SpeakerID   int                    `json:"speaker_id"`
-	SpeakerName string                 `json:"speaker_name,omitempty"`
-	Contact     *transcriptContactMeta `json:"contact,omitempty"`
+	BeginTime        int64                  `json:"begin_time"`
+	EndTime          int64                  `json:"end_time"`
+	Text             string                 `json:"text"`
+	SpeakerID        int                    `json:"speaker_id"`
+	SpeakerIDPresent bool                   `json:"-"`
+	SpeakerName      string                 `json:"speaker_name,omitempty"`
+	Contact          *transcriptContactMeta `json:"contact,omitempty"`
+}
+
+// UnmarshalJSON records whether speaker_id was actually present. The zero value
+// is a valid speaker index, so it must not be confused with an omitted field.
+func (s *transcriptSentence) UnmarshalJSON(data []byte) error {
+	type plain transcriptSentence
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*s = transcriptSentence(decoded)
+	rawSpeakerID, exists := fields["speaker_id"]
+	s.SpeakerIDPresent = exists && strings.TrimSpace(string(rawSpeakerID)) != "null"
+	return nil
 }
 
 // transcriptBlock 对应 transcripts[] 元素。
@@ -175,30 +194,37 @@ func renderDashScopeTranscriptMarkdown(rawJSON string, title string) (string, er
 			}
 			lineCount++
 			speaker := ""
-			if s.SpeakerID >= 0 {
-				speaker = strings.TrimSpace(s.SpeakerName)
-				if speaker != "" {
-					speakerNameByID[s.SpeakerID] = speaker
-				} else if cached := speakerNameByID[s.SpeakerID]; cached != "" {
-					speaker = cached
-				} else {
-					speaker = speakerLabelByIndex(s.SpeakerID)
+			speakerKey := -2 // -2 表示没有可确认的 speaker；不能把缺失 speaker_id 当成 0。
+			if s.SpeakerIDPresent {
+				if s.SpeakerID >= 0 {
+					speakerKey = s.SpeakerID
+					speaker = strings.TrimSpace(s.SpeakerName)
+					if speaker != "" {
+						speakerNameByID[s.SpeakerID] = speaker
+					} else if cached := speakerNameByID[s.SpeakerID]; cached != "" {
+						speaker = cached
+					} else {
+						speaker = speakerLabelByIndex(s.SpeakerID)
+					}
 				}
-				// 注释逐句取：同一 speaker 的不同片段可能绑不同人员，缓存人名但绝不缓存注释
-				if s.Contact != nil && s.Contact.ID != "" {
-					speaker += buildContactComment(s.Contact.ID)
-				}
+			} else if name := strings.TrimSpace(s.SpeakerName); name != "" {
+				speakerKey = -1
+				speaker = name
+			}
+			// 注释逐句取：同一 speaker 的不同片段可能绑不同人员，缓存人名但绝不缓存注释。
+			if speaker != "" && s.Contact != nil && s.Contact.ID != "" {
+				speaker += buildContactComment(s.Contact.ID)
 			}
 			// Short consecutive fragments from the same speaker become one display turn.
 			// The formal JSON retains every original sentence and millisecond timestamp.
-			join := data.CorrectionVersion != "" && currentText != "" && s.SpeakerID >= 0 && currentID == s.SpeakerID &&
+			join := data.CorrectionVersion != "" && currentText != "" && speakerKey != -2 && currentID == speakerKey &&
 				currentSpeaker == speaker && s.BeginTime >= currentEnd &&
 				s.BeginTime-currentEnd <= 1200 && len([]rune(currentText))+len([]rune(text)) <= 220
 			if join {
 				currentText += text
 			} else {
 				flush()
-				currentStart, currentText, currentID, currentSpeaker = s.BeginTime, text, s.SpeakerID, speaker
+				currentStart, currentText, currentID, currentSpeaker = s.BeginTime, text, speakerKey, speaker
 			}
 			currentEnd = s.EndTime
 		}
@@ -241,8 +267,15 @@ func GetTranscriptMarkdown(ctx context.Context, eid, fileID int64, stripComments
 
 	if md == "" {
 		raw, err := loadTranscriptTextRaw(ctx, eid, fileID)
-		if err != nil {
-			return "", "", fmt.Errorf("读取转写失败: %w", err)
+		if err != nil || strings.TrimSpace(raw) == "" {
+			// 正式转写尚未产出或尚未写入有效内容时，先展示上传时保存的客户端候选。
+			// 一旦服务端 ASR 成功，Summary(-1) / FileBody 会优先命中，自动替换候选。
+			candidate, candidateErr := model.GetRecordingClientTranscriptCandidate(ctx, eid, fileID)
+			if candidateErr == nil && strings.TrimSpace(candidate) != "" {
+				raw = candidate
+			} else if err != nil {
+				return "", "", fmt.Errorf("读取转写失败: %w", err)
+			}
 		}
 		rendered, rerr := RenderTranscriptMarkdown(raw, title)
 		if rerr != nil {

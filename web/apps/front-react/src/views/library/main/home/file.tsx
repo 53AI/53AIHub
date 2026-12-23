@@ -33,21 +33,26 @@ export function FileHomeView() {
   const permissionLabel = getPermissionLabel(libraryStore.library?.permission);
 
   // 语料权限：全库文件中权限达到 edit_all（可编辑知识&语料）的数量
-  const corpusScopeCount = useMemo(
-    () =>
-      libraryStore.files.filter(
-        (f) => (f.permission ?? 0) >= PERMISSION_TYPE.edit_all,
-      ).length,
-    [libraryStore.files],
-  );
+  // 目录树已改为按层懒加载，store.files 只有已展开的目录，这里改用轻量 ids 接口统计
+  const [corpusScopeCount, setCorpusScopeCount] = useState(0);
+  useEffect(() => {
+    if (!libraryId) return;
+    let cancelled = false;
+    filesApi
+      .ids({ library_id: libraryId, type: 'file', permission_min: PERMISSION_TYPE.edit_all })
+      .then((ids) => {
+        if (!cancelled) setCorpusScopeCount(Array.isArray(ids) ? ids.length : 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryId]);
 
-  // Filter files that still exist in the library
+  // 最近更新：接口只返回仍存在的文件，无需再与已加载节点取交集（懒加载后 store.files 不全）
   const showFiles = useMemo(() => {
-    return recentlyFiles
-      .filter((item) => libraryStore.files.find((file) => file.id === item.id))
-      .slice(0, 10)
-      .map(formatFile);
-  }, [recentlyFiles, libraryStore.files]);
+    return recentlyFiles.slice(0, 10).map(formatFile);
+  }, [recentlyFiles]);
 
   // Load recently updated files
   const loadRecentlyFiles = async () => {

@@ -7,6 +7,8 @@ import {
   useMemo,
 } from "react";
 import { Checkbox, Switch, Button, Slider, message, Spin } from "antd";
+import { DeleteOutlined } from "@ant-design/icons";
+import { SafeImage, SvgIcon } from "@km/shared-components-react";
 import { t } from "@/locales";
 import agentsApi from "@/api/modules/agents/index";
 import { AGENT_USAGES } from "@/constants/agent";
@@ -17,6 +19,8 @@ import platformSettingsApi from "@/api/modules/platform-settings";
 import { transformPlatformSetting } from "@/api/modules/platform-settings/transform";
 import type { PlatformSetting } from "@/api/modules/platform-settings/types";
 import promptApi from "@/api/modules/prompt";
+import skillApi from "@/api/modules/skill";
+import { SkillPicker } from "@/components/SkillPicker";
 import { GROUP_TYPE } from "@/constants/group";
 import { MODEL_USE_TYPE } from "@/constants/platform/config";
 import { useEnterpriseStore } from "@/stores/modules/enterprise";
@@ -27,6 +31,24 @@ import SelectPlus from "@/components/SelectPlus";
 import QuickerDialog, { QuickerDialogRef } from "./components/QuickerDialog";
 import SlideDialog, { SlideDialogRef } from "./components/SlideDialog";
 import { deepCopy, assign } from "@/utils";
+
+/** 定时研究智能体最多挂载技能数，与 workbench 保持一致 */
+const MAX_SKILLS_COUNT = 6;
+
+/** 研究任务强制使用的内置技能，研究智能体必须挂载且不可移除 */
+const RESEARCH_REQUIRED_SKILL_NAME = 'continuous-research';
+
+/** 计算技能绑定差异：按 skill_library_id 区分待新增与待删除 */
+export const diffSkillChanges = (
+  current: any[],
+  initial: any[],
+): { toAdd: any[]; toDelete: any[] } => {
+  const key = (s: any) => s.skill_library_id || s.id;
+  return {
+    toAdd: current.filter((s) => !initial.some((i) => key(i) === key(s))),
+    toDelete: initial.filter((i) => !current.some((s) => key(s) === key(i))),
+  };
+};
 
 export interface ChatSettingRef {
   handleStatusChange: (enable: boolean) => void;
@@ -133,6 +155,7 @@ const getDefaultSettings = (enterpriseName: string, agentUsage: number) => ({
 
 export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
   ({ agentUsage = AGENT_USAGES.KM_FILE_CHAT, onAgentChange, onLoading }, ref) => {
+    const isResearchAgent = agentUsage === AGENT_USAGES.RESEARCH;
     const enterpriseStore = useEnterpriseStore();
     const [isLoading, setIsLoading] = useState(false);
     const [agent, setAgent] = useState<AgentInfo | null>(null);
@@ -145,6 +168,16 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
     const [quickCommandList, setQuickCommandList] = useState<any[]>([]);
     const [slideGroup, setSlideGroup] = useState<any>(null);
     const [slideCommandList, setSlideCommandList] = useState<any[]>([]);
+    // 定时研究智能体挂载的内置技能：current 当前选择，initial 已保存绑定
+    const [skills, setSkills] = useState<any[]>([]);
+    const [initialSkills, setInitialSkills] = useState<any[]>([]);
+    // 研究任务强制技能，单独展示为只读锁定卡，不参与增删
+    const [lockedSkill, setLockedSkill] = useState<any | null>(null);
+    const handleSkillRemove = (skillLibraryId: string | number) => {
+      setSkills((prev: any[]) =>
+        prev.filter((s) => (s.skill_library_id || s.id) !== skillLibraryId),
+      );
+    };
     const [searchOptions, setSearchOptions] = useState<any[]>([]);
     const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
 
@@ -407,6 +440,36 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
 
     const handleSave = async (noverify = false, formData?: any) => {
       const data = deepCopy(formData || form);
+      // 模型配置快照：研究智能体只保留一个模型，关闭深度思考，
+      // 避免 modelsSave 把旧的 deep 配置再提交一次。
+      const settingsSnapshot = deepCopy(data.settings || {});
+      if (isResearchAgent) {
+        if (data.settings?.deep_thinking_config) {
+          data.settings.deep_thinking_config.enable = false;
+        }
+        if (settingsSnapshot.deep_thinking_config) {
+          settingsSnapshot.deep_thinking_config.enable = false;
+        }
+      }
+
+      // 研究智能体的挂载技能与模型配置无关，先于模型校验提交，
+      // 避免快/深思考未配模型时早退导致技能绑定丢失。
+      if (isResearchAgent && data.agent_id) {
+        const { toAdd, toDelete } = diffSkillChanges(skills, initialSkills);
+        for (const skill of toAdd) {
+          const libraryId = skill.skill_library_id || skill.id;
+          if (libraryId) {
+            await skillApi.addAgentBuiltinSkill(data.agent_id, String(libraryId));
+          }
+        }
+        for (const skill of toDelete) {
+          if (skill.binding_id) {
+            await skillApi.deleteAgentBuiltinSkill(data.agent_id, String(skill.binding_id));
+          }
+        }
+        setInitialSkills(skills);
+      }
+
       if (!noverify) {
         const fastValue = getFastReasoningValue().split("_53aikm_");
         if (data.settings.fast_reasoning_config?.enable) {
@@ -467,7 +530,7 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
         agent_id = result.agent_id;
         setForm((prev: any) => ({ ...prev, agent_id }));
       }
-      await modelsSave(agent_id, form);
+      await modelsSave(agent_id, { ...form, settings: settingsSnapshot });
     };
 
     const loadData = async () => {
@@ -501,6 +564,15 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
           loadModelList(agentData.agent_id, newForm);
           loadQuickCommandList();
           loadSlideCommandList();
+          if (isResearchAgent) {
+            const boundSkills = await skillApi.getAgentBuiltinSkills(agentData.agent_id);
+            const locked = boundSkills.find(
+              (s: any) => (s.skill_name || s.display_name) === RESEARCH_REQUIRED_SKILL_NAME,
+            ) || null;
+            setLockedSkill(locked);
+            setSkills(boundSkills.filter((s: any) => s !== locked));
+            setInitialSkills(boundSkills.filter((s: any) => s !== locked));
+          }
         } else {
           await handleSave(true, newForm);
         }
@@ -532,18 +604,20 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                 </div>
               </div>
               <div className="mb-2">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    checked={form.settings?.fast_reasoning_config?.enable}
-                    disabled
-                  />
-                  <div className="text-sm text-primary">
-                    {t("model.fast_reasoning")}
+                {!isResearchAgent && (
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      checked={form.settings?.fast_reasoning_config?.enable}
+                      disabled
+                    />
+                    <div className="text-sm text-primary">
+                      {t("model.fast_reasoning")}
+                    </div>
+                    <span className="text-xs text-placeholder">
+                      {t("model.fast_reasoning_desc")}
+                    </span>
                   </div>
-                  <span className="text-xs text-placeholder">
-                    {t("model.fast_reasoning_desc")}
-                  </span>
-                </div>
+                )}
                 <ModelSelectPopover
                   value={getFastReasoningValue()}
                   channelId={form.settings?.fast_reasoning_config?.channel_id}
@@ -567,52 +641,56 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                   }
                 />
 
-                <div className="flex items-center gap-2 mt-2">
-                  <Checkbox
-                    checked={form.settings?.deep_thinking_config?.enable}
-                    onChange={(e) =>
-                      setForm((prev: any) => ({
-                        ...prev,
-                        settings: {
-                          ...prev.settings,
-                          deep_thinking_config: {
-                            ...prev.settings.deep_thinking_config,
-                            enable: e.target.checked,
-                          },
-                        },
-                      }))
-                    }
-                  />
-                  <div className="text-sm text-primary">
-                    {t("model.deep_thinking")}
-                  </div>
-                  <span className="text-xs text-placeholder">
-                    {t("model.deep_thinking_desc")}
-                  </span>
-                </div>
-                {form.settings?.deep_thinking_config?.enable && (
-                  <ModelSelectPopover
-                    value={getDeepThinkingValue()}
-                    channelId={form.settings?.deep_thinking_config?.channel_id}
-                    modelName={form.settings?.deep_thinking_config?.model_name}
-                    temperature={
-                      form.settings?.deep_thinking_config?.temperature
-                    }
-                    type={MODEL_USE_TYPE.REASONING}
-                    onChange={setDeepThinkingValue}
-                    onTemperatureChange={(val) =>
-                      setForm((prev: any) => ({
-                        ...prev,
-                        settings: {
-                          ...prev.settings,
-                          deep_thinking_config: {
-                            ...prev.settings.deep_thinking_config,
-                            temperature: val,
-                          },
-                        },
-                      }))
-                    }
-                  />
+                {!isResearchAgent && (
+                  <>
+                    <div className="flex items-center gap-2 mt-2">
+                      <Checkbox
+                        checked={form.settings?.deep_thinking_config?.enable}
+                        onChange={(e) =>
+                          setForm((prev: any) => ({
+                            ...prev,
+                            settings: {
+                              ...prev.settings,
+                              deep_thinking_config: {
+                                ...prev.settings.deep_thinking_config,
+                                enable: e.target.checked,
+                              },
+                            },
+                          }))
+                        }
+                      />
+                      <div className="text-sm text-primary">
+                        {t("model.deep_thinking")}
+                      </div>
+                      <span className="text-xs text-placeholder">
+                        {t("model.deep_thinking_desc")}
+                      </span>
+                    </div>
+                    {form.settings?.deep_thinking_config?.enable && (
+                      <ModelSelectPopover
+                        value={getDeepThinkingValue()}
+                        channelId={form.settings?.deep_thinking_config?.channel_id}
+                        modelName={form.settings?.deep_thinking_config?.model_name}
+                        temperature={
+                          form.settings?.deep_thinking_config?.temperature
+                        }
+                        type={MODEL_USE_TYPE.REASONING}
+                        onChange={setDeepThinkingValue}
+                        onTemperatureChange={(val) =>
+                          setForm((prev: any) => ({
+                            ...prev,
+                            settings: {
+                              ...prev.settings,
+                              deep_thinking_config: {
+                                ...prev.settings.deep_thinking_config,
+                                temperature: val,
+                              },
+                            },
+                          }))
+                        }
+                      />
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -699,6 +777,7 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
             </div>
 
             {/* Question Rewrite */}
+            {!isResearchAgent && (
             <div className="flex mb-4">
               <div className="flex-none w-[100px] h-8 flex items-center justify-between gap-2">
                 <div className="text-sm text-primary">
@@ -726,8 +805,10 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                 </span>
               </div>
             </div>
+            )}
 
-            {/* Generate Summary */}
+            {/* Generate Summary（研究智能体不需要） */}
+            {!isResearchAgent && (
             <div className="flex mb-4">
               <div className="flex-none w-[100px] h-8 flex items-center justify-between gap-2">
                 <div className="text-sm text-primary">
@@ -755,8 +836,101 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                 </span>
               </div>
             </div>
+            )}
+
+            {/* 定时研究智能体挂载的内置技能（与 workbench 技能配置同款） */}
+            {isResearchAgent && (
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="text-sm font-medium text-primary">
+                  {t("module.research_skills")}
+                </div>
+                <SkillPicker
+                  value={skills}
+                  translate={t}
+                  disabled={skills.length >= MAX_SKILLS_COUNT}
+                  onChange={(next) => setSkills(next)}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                {/* 研究任务强制技能：常驻只读，不可删除 */}
+                <div className="rounded-lg px-2 py-3 flex items-center justify-between bg-white">
+                  <div className="flex-1 min-w-0 flex items-center gap-2">
+                    {lockedSkill?.logo ? (
+                      <SafeImage
+                        className="size-8 rounded-full overflow-hidden shrink-0"
+                        src={lockedSkill.logo}
+                        alt=""
+                        fallback="/images/default_agent.png"
+                      />
+                    ) : (
+                      <div className="size-8 bg-[#F0F2F5] rounded flex items-center justify-center shrink-0">
+                        <SvgIcon name="lightning" size="18" color="#2563EB" />
+                      </div>
+                    )}
+                    <div className="flex-1 flex flex-col gap-0.5 overflow-hidden">
+                      <div className="text-sm text-primary truncate">
+                        {lockedSkill?.display_name || RESEARCH_REQUIRED_SKILL_NAME}
+                      </div>
+                      <div className="text-xs text-secondary truncate">
+                        {t("module.research_skill_locked")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                {skills.map((skill: any) => {
+                  const skillLibraryId = skill.skill_library_id || skill.id;
+                  return (
+                    <div
+                      key={skillLibraryId}
+                      className="rounded-lg px-2 py-3 flex items-center justify-between bg-white group"
+                    >
+                      <div className="flex-1 min-w-0 flex items-center gap-2">
+                        {skill.logo ? (
+                          <SafeImage
+                            className="size-8 rounded-full overflow-hidden shrink-0"
+                            src={skill.logo}
+                            alt=""
+                            fallback="/images/default_agent.png"
+                          />
+                        ) : null}
+                        <div className={`size-8 bg-[#F0F2F5] rounded flex items-center justify-center shrink-0 ${skill.logo ? "hidden" : ""}`}>
+                          <SvgIcon name="lightning" size="18" color="#2563EB" />
+                        </div>
+                        <div className="flex-1 flex flex-col gap-0.5 overflow-hidden">
+                          <div className="text-sm text-primary truncate">
+                            {skill.display_name || skill.skill_name}
+                          </div>
+                          {skill.description && (
+                            <div className="text-xs text-secondary truncate">
+                              {skill.description}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <Button
+                        color="danger"
+                        variant="link"
+                        className="invisible group-hover:visible"
+                        icon={<DeleteOutlined />}
+                        type="link"
+                        data-testid="skill-remove"
+                        onClick={() => handleSkillRemove(skillLibraryId)}
+                      />
+                    </div>
+                  );
+                })}
+                {skills.length === 0 && (
+                  <div className="text-sm text-placeholder text-center py-2">
+                    {t("no_data")}
+                  </div>
+                )}
+              </div>
+            </div>
+            )}
 
             {/* Suggested Questions */}
+            {!isResearchAgent && (
             <div className="flex mb-4">
               <div className="flex-none w-[100px] h-8 flex items-center justify-between gap-2">
                 <div className="text-sm text-primary">
@@ -784,8 +958,10 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                 </span>
               </div>
             </div>
+            )}
 
             {/* Quick Command */}
+            {!isResearchAgent && (
             <div className="flex mb-4">
               <div className="flex-none w-[100px] h-8 flex items-center justify-between gap-2">
                 <div className="text-sm text-primary">
@@ -806,8 +982,10 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                 </Button>
               </div>
             </div>
+            )}
 
             {/* Slide Command */}
+            {!isResearchAgent && (
             <div className="flex mb-4">
               <div className="flex-none w-[100px] h-8 flex items-center justify-between gap-2">
                 <div className="text-sm text-primary">
@@ -828,6 +1006,7 @@ export const ChatSetting = forwardRef<ChatSettingRef, ChatSettingProps>(
                 </Button>
               </div>
             </div>
+            )}
           </div>
 
           <div className="mt-6">

@@ -45,18 +45,20 @@ export function parseRegenerateParams(
     specifiedContent: (message as any).specified_content,
     sourceMessage: message,
     // 从 specifiedFiles 中提取动态知识（type === 'wiki'）
-    // 修复:不要从 isspace 推断 wikiType。isspace 同时被普通知识库空间使用,
-    // 改用 iswiki 标记区分「动态知识页面」,其它归为「动态知识空间」。
+    // wikiType 优先取持久化的 wikiType；写入端(useChatSend)实际标记的是 ispage/isspace，
+    // iswiki 全仓无写入方，不能作为唯一依据，否则 page 会被误判为 space。
+    // space_id 必须保留：buildKnowledgeSourcePayload 需要它补全 wiki 检索的空间范围。
     wikis: ((message as any).specified_files || [])
       .filter((f: any) => f.type === 'wiki')
       .map((f: any) => ({
         id: f.id,
         name: f.name,
         icon: f.icon,
-        wikiType: f.iswiki ? 'page' as const : 'space' as const,
+        wikiType: f.wikiType ?? (f.ispage || f.iswiki ? 'page' as const : 'space' as const),
         title: f.title,
         slug: f.slug,
         summary: f.summary,
+        space_id: f.space_id,
         type: 'wiki'
       })),
   };

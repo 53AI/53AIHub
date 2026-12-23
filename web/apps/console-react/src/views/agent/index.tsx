@@ -35,9 +35,10 @@ import {
   isOpenClawCompatibleAgentType
 } from "@km/shared-business/agent-create";
 import type { AgentPlatformOption, CreateAgentDialogResult } from "@km/shared-business/agent-create";
-import { consoleAgentAdapter } from "@/adapters/agent-create-adapter";
+
 import ScopeDisplay from "@/components/ScopeDisplay";
 import { SvgIcon, Search, IconAction, SafeImage } from "@km/shared-components-react";
+import PresetIconPicker from "@/components/PresetIconPicker";
 import { img_host } from "@/utils/config";
 import { buildOpenClawEnterpriseAgentPayload } from "./openclaw-create";
 import {
@@ -88,7 +89,6 @@ interface AgentState extends AgentData {
 export function AgentPage() {
   const navigate = useNavigate();
   const dialogRef = useRef<any>(null);
-  const uploadImageRef = useRef<{ trigger: () => void }>(null);
   const groupTabsRef = useRef<GroupTabsRef>(null);
 
   // 默认状态（稳定引用）
@@ -118,16 +118,14 @@ export function AgentPage() {
   const [addVisible, setAddVisible] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<number | undefined>(undefined);
   const [groupList, setGroupList] = useState<Group[]>([]);
-  const [internalGroupOptions, setInternalGroupOptions] = useState<
+  const [, setInternalGroupOptions] = useState<
     Record<number, string>
   >({});
   const [authProviders, setAuthProviders] = useState<ProviderItem[]>([]);
-  const [initialized, setInitialized] = useState(false);
+  const [, setInitialized] = useState(false);
   // ScopeDisplay 共享字典:全局 hook 自动 dedup,任意调用方只触发 3 个请求
   const scopeDict = useScopeDictionary();
 
-  // 从适配器获取图片上传组件
-  const ImageUploadComponent = consoleAgentAdapter.ImageUploadComponent;
 
   const { guard: guardAgentVersion } = useVersion({
     module: VERSION_MODULE.AGENT,
@@ -736,7 +734,6 @@ export function AgentPage() {
           current: filterForm.page,
           pageSize: filterForm.page_size,
           total: tableTotal,
-          showSizeChanger: true,
           showTotal: (total) => t("table_footer_text", { total }),
           onChange: (page, pageSize) => {
             updateState({ page, page_size: pageSize });
@@ -762,25 +759,17 @@ export function AgentPage() {
         groupValue={selectedGroupId}
         onGroupChange={setSelectedGroupId}
         groupOptions={groupOptions}
+        defaultLogo={`${img_host}/agent/workbench.png`}
         t={t}
-        avatarSlot={ImageUploadComponent ? ({ value, onChange }) => (
-          <div className="flex flex-col items-center gap-2">
-            <ImageUploadComponent
-              ref={uploadImageRef}
-              value={value}
-              onChange={onChange}
-              className="!w-[72px] !h-[72px]"
-            />
-            <Button
-              className="w-[72px] text-xs"
-              onClick={() => uploadImageRef.current?.trigger()}
-            >
-              {t("change_avatar")}
-            </Button>
-          </div>
-        ) : undefined}
+        avatarSlot={({ value, onChange }) => (
+          <PresetIconPicker
+            value={value}
+            defaultIconUrl={`${img_host}/agent/workbench.png`}
+            onChange={onChange}
+            className="!size-[72px] rounded-lg"
+          />
+        )}
       />
-
       <GroupDialog
         ref={dialogRef}
         groupType={GROUP_TYPE.AGENT}

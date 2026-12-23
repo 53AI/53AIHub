@@ -1,6 +1,5 @@
-import { useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button } from 'antd'
 import {
   CreateAgentDialog,
   createFrontTypeOptions,
@@ -8,12 +7,12 @@ import {
   getOpenClawCompatibleAgentMetadata,
 } from '@km/shared-business/agent-create'
 import type { CreateAgentDialogResult } from '@km/shared-business/agent-create'
-import { frontAgentAdapter } from '@/adapters/agent-create-adapter'
 import agentsApi from '@/api/modules/agents'
 import channelApi from '@/api/modules/channel'
 import { t } from '@/locales'
 import { img_host } from '@/utils/config'
 import { buildOpenClawPersonalAgentPayload } from './openclaw-create'
+import { AgentAvatarSlot } from './AgentAvatarSlot'
 
 interface AddMyListProps {
   visible: boolean
@@ -23,36 +22,13 @@ interface AddMyListProps {
 
 export function AddMyList({ visible, onClose, onSuccess }: AddMyListProps) {
   const navigate = useNavigate()
-  const uploadImageRef = useRef<{ trigger: () => void }>(null)
-
-  // 从适配器获取图片上传组件
-  const ImageUploadComponent = frontAgentAdapter.ImageUploadComponent
 
   const types = useMemo(() => createFrontTypeOptions(), [])
-
   const platformsByType = useMemo(() => createFrontPlatformsByType(img_host), [])
 
-  // 自定义头像上传组件（带裁剪），使用适配器的组件保持与编辑页一致
-  const avatarSlot = useMemo(() => {
-    if (!ImageUploadComponent) return undefined
-    return ({ value, onChange }: { value: string; onChange: (logo: string) => void }) => (
-      <div className="flex flex-col items-center gap-2">
-        <ImageUploadComponent
-          ref={uploadImageRef}
-          className="!size-[72px]"
-          value={value}
-          onChange={onChange}
-        />
-        <Button
-          className="w-[72px] text-xs"
-          onClick={() => uploadImageRef.current?.trigger()}
-        >
-          {t('agent.change_avatar')}
-        </Button>
-      </div>
-    )
-  }, [ImageUploadComponent])
-
+  const avatarSlot = ({ value, onChange }: { value: string; onChange: (logo: string) => void }) => (
+    <AgentAvatarSlot value={value} onChange={onChange} />
+  )
   // 处理确认
   const handleConfirm = async (data: CreateAgentDialogResult) => {
     try {
@@ -93,6 +69,7 @@ export function AddMyList({ visible, onClose, onSuccess }: AddMyListProps) {
       types={types}
       platformsByType={platformsByType}
       avatarSlot={avatarSlot}
+      defaultLogo={`${img_host}/agent/workbench.png`}
       t={t}
     />
   )

@@ -1,42 +1,65 @@
-import type { IAgentCreateAdapter, AgentFormData, GroupOption, AgentFormRef, ChannelOption } from '@km/shared-business/agent-create'
-import { AgentForm, buildKnowledgeSourcePayload } from '@km/shared-business/agent-create'
+import { XBubbleAssistant, XBubbleList, XBubbleUser, XIcon, XSender } from '@km/hub-ui-x-react'
+import type {
+  AgentFormData,
+  AgentFormRef,
+  ChannelOption,
+  GroupOption,
+  IAgentCreateAdapter,
+  KnowledgeScopeTreeNode
+} from '@km/shared-business/agent-create'
 import {
+  AgentForm,
+  buildKnowledgeSourcePayload,
   getOpenClawCompatibleChannelType,
   isOpenClawCompatibleAgentType,
   normalizeOpenClawCompatibleCustomConfig,
   resolveOpenClawCompatibleAgentLogo,
-  resolveOpenClawCompatibleAgentTypeFromRecord,
+  resolveOpenClawCompatibleAgentTypeFromRecord
 } from '@km/shared-business/agent-create'
-import { agentApi, transform53aiBotItem, transformTencentAppItem, transformAppBuilderBotItem, transformCozeBotItem, transformCozeWorkspaceItem } from '@/api/modules/agent'
+import { PromptInput } from '@km/shared-components-react'
+import { copyToClip } from '@km/shared-utils'
+import {
+  agentApi,
+  transform53aiBotItem,
+  transformAppBuilderBotItem,
+  transformCozeBotItem,
+  transformCozeWorkspaceItem,
+  transformTencentAppItem
+} from '@/api/modules/agent'
 import agentsApi from '@/api/modules/agents'
-import { groupApi } from '@/api/modules/group'
-import providersApi, { transformProviderList } from '@/api/modules/providers'
 import channelApi, { transformSelectData } from '@/api/modules/channel'
-import { AGENT_TYPES, getAgentByAgentType, BACKEND_AGENT_TYPE, AGENT_MODES, MODEL_USE_TYPE } from '@/constants/platform/config'
-import type { AgentType } from '@/constants/platform/config'
+import { conversationApi } from '@/api/modules/conversation'
+import { groupApi } from '@/api/modules/group'
+import { librariesApi } from '@/api/modules/libraries'
+import platformSettingsApi, { transformPlatformSetting } from '@/api/modules/platform-settings'
+import providersApi, { transformProviderList } from '@/api/modules/providers'
+import { skillApi } from '@/api/modules/skill'
+import { spacesApi } from '@/api/modules/spaces'
+import uploadApi from '@/api/modules/upload'
+import { GroupTabs } from '@/components/GroupTabs'
+import { MarkdownEditor } from '@/components/Markdown/editor'
+import { ModelSelectPopover } from '@/components/Model/select-popover'
+import { PageLayoutContent } from '@/components/PageLayout'
+import { SelectPlus } from '@/components/SelectPlus'
+import { SkillPicker } from '@/components/SkillPicker'
+import { ImageUpload } from '@/components/Upload/image'
+import { AGENT_USAGES } from '@/constants/agent'
 import { GROUP_TYPE } from '@/constants/group'
 import { CHANNEL_TYPE_VALUE_MAP } from '@/constants/platform/channel'
-import { AGENT_USAGES } from '@/constants/agent'
-import { PageLayoutContent } from '@/components/PageLayout'
-import { ConsoleOpenClawEmbeddedChatWorkspace } from '@/views/agent/create-v2/OpenClawEmbeddedChatWorkspace'
+import type { AgentType } from '@/constants/platform/config'
+import {
+  AGENT_MODES,
+  AGENT_TYPES,
+  BACKEND_AGENT_TYPE,
+  getAgentByAgentType,
+  MODEL_USE_TYPE
+} from '@/constants/platform/config'
 import { t } from '@/locales'
+import { useConversationStore, useEnterpriseStore } from '@/stores'
 import { generateRandomId } from '@/utils'
-import { copyToClip } from '@km/shared-utils'
-import { lib_host, api_host, img_host, isOpLocal, isPrivatePrem } from '@/utils/config'
+import { api_host, img_host, isOpLocal, isPrivatePrem, lib_host } from '@/utils/config'
 import { buildPreviewUrl, normalizePreviewHost } from '@/utils/preview'
-import { ImageUpload } from '@/components/Upload/image'
-import { GroupTabs } from '@/components/GroupTabs'
-import { useEnterpriseStore, useConversationStore } from '@/stores'
-import { conversationApi } from '@/api/modules/conversation'
-import uploadApi from '@/api/modules/upload'
-import { XBubbleList, XBubbleUser, XBubbleAssistant, XIcon, XSender } from '@km/hub-ui-x-react'
-import { SkillPicker } from '@/components/SkillPicker'
-import { skillApi } from '@/api/modules/skill'
-import { MarkdownEditor } from '@/components/Markdown/editor'
-import { PromptInput } from '@/components/Prompt/input'
-import { SelectPlus } from '@/components/SelectPlus'
-import { ModelSelectPopover } from '@/components/Model/select-popover'
-import platformSettingsApi, { transformPlatformSetting } from '@/api/modules/platform-settings'
+import { ConsoleOpenClawEmbeddedChatWorkspace } from '@/views/agent/create-v2/OpenClawEmbeddedChatWorkspace'
 
 // ==================== 数据转换 ====================
 
@@ -44,7 +67,7 @@ const DEFAULT_COMPLETION_PARAMS = {
   temperature: 0.2,
   top_p: 0.75,
   presence_penalty: 0.5,
-  frequency_penalty: 0.5,
+  frequency_penalty: 0.5
 }
 
 const KNOWLEDGE_LOGO = `${img_host}/agent/knowledge.png`
@@ -72,14 +95,14 @@ async function saveModelsBatch(agentId: string | number, formData: AgentFormData
       modelList.push({
         channel_id: fastConfig.channel_id,
         channel_type: fastConfig.channel_type || 0,
-        model: fastConfig.model_name,
+        model: fastConfig.model_name
       })
     }
     if (skillConfig?.channel_id && skillConfig?.model_name) {
       modelList.push({
         channel_id: skillConfig.channel_id,
         channel_type: skillConfig.channel_type || 0,
-        model: skillConfig.model_name,
+        model: skillConfig.model_name
       })
     }
   } else if (agentType === AGENT_TYPES.KNOWLEDGE) {
@@ -91,14 +114,14 @@ async function saveModelsBatch(agentId: string | number, formData: AgentFormData
       modelList.push({
         channel_id: fastConfig.channel_id,
         channel_type: fastConfig.channel_type || 0,
-        model: fastConfig.model_name,
+        model: fastConfig.model_name
       })
     }
     if (deepConfig?.enable && deepConfig?.channel_id && deepConfig?.model_name) {
       modelList.push({
         channel_id: deepConfig.channel_id,
         channel_type: deepConfig.channel_type || 0,
-        model: deepConfig.model_name,
+        model: deepConfig.model_name
       })
     }
   }
@@ -106,7 +129,7 @@ async function saveModelsBatch(agentId: string | number, formData: AgentFormData
   if (modelList.length > 0) {
     await agentsApi.models.batch({
       agent_id: agentId,
-      models: modelList,
+      models: modelList
     })
   }
 }
@@ -204,7 +227,9 @@ export function transformToFormData(data: any): AgentFormData {
     name: data.name || '',
     group_id: +data.group_id || 0,
     description: data.description || '',
-    channel_type: isOpenclaw ? getOpenClawCompatibleChannelType(openClawAgentType || agentType) : (+data.channel_type || 0),
+    channel_type: isOpenclaw
+      ? getOpenClawCompatibleChannelType(openClawAgentType || agentType)
+      : +data.channel_type || 0,
     model,
     sort: +data.sort || 0,
     prompt: data.prompt || '',
@@ -215,9 +240,9 @@ export function transformToFormData(data: any): AgentFormData {
     use_cases: data.use_cases || [],
     configs: isOpenclaw
       ? data.configs
-      : (data.configs && Object.keys(data.configs).length > 0
+      : data.configs && Object.keys(data.configs).length > 0
         ? data.configs
-        : { completion_params: DEFAULT_COMPLETION_PARAMS }),
+        : { completion_params: DEFAULT_COMPLETION_PARAMS },
     enable: !!+data.enable || false,
     custom_config: isOpenclaw
       ? openClawCustomConfig!
@@ -232,7 +257,7 @@ export function transformToFormData(data: any): AgentFormData {
           app_builder_bot_id: '',
           chat53ai_agent_id: '',
           channel_config: data.channel_config || {},
-          ...(data.custom_config || {}),
+          ...(data.custom_config || {})
         },
     settings: isOpenclaw
       ? data.settings
@@ -244,13 +269,13 @@ export function transformToFormData(data: any): AgentFormData {
           relate_agents: [],
           input_fields: [],
           output_fields: [],
-          ...(data.settings || {}),
+          ...(data.settings || {})
         },
     // 时间戳字段
     created_time: data.created_time,
     updated_time: data.updated_time,
     // 保留原始的 agent_type 数字（0=对话, 1=补全, 2=助手）
-    backend_agent_type: data.backend_agent_type,
+    backend_agent_type: data.backend_agent_type
   }
 }
 
@@ -258,7 +283,6 @@ export function transformToFormData(data: any): AgentFormData {
 function transformToSaveData(formData: AgentFormData): any {
   const {
     agent_id,
-    bot_id,
     logo,
     name,
     group_id,
@@ -275,15 +299,16 @@ function transformToSaveData(formData: AgentFormData): any {
     configs,
     custom_config,
     settings,
-    enable,
+    enable
   } = formData
 
   // Openclaw 类型：保持原始数据，不填充默认值
   const isOpenclaw = isOpenClawCompatibleAgentType(custom_config?.agent_type)
 
   // 助理型平台（workbench/knowledge）
-  const isAssistantType = custom_config?.agent_type === AGENT_TYPES.WORKBENCH ||
-                           custom_config?.agent_type === AGENT_TYPES.KNOWLEDGE
+  const isAssistantType =
+    custom_config?.agent_type === AGENT_TYPES.WORKBENCH ||
+    custom_config?.agent_type === AGENT_TYPES.KNOWLEDGE
 
   const data: any = {
     agent_id: agent_id || 0,
@@ -304,7 +329,7 @@ function transformToSaveData(formData: AgentFormData): any {
     configs,
     custom_config,
     settings,
-    enable,
+    enable
   }
 
   // 根据平台类型处理 model
@@ -325,10 +350,11 @@ function transformToSaveData(formData: AgentFormData): any {
     case AGENT_TYPES.COZE_AGENT_CN:
       data.model = custom_config.coze_bot_id || ''
       break
-    case AGENT_TYPES.COZE_WORKFLOW_CN:
+    case AGENT_TYPES.COZE_WORKFLOW_CN: {
       const params = new URLSearchParams(custom_config.coze_bot_url?.split('?')[1] || '')
       data.model = `workflow-${params.get('workflow_id')}` || ''
       break
+    }
     case AGENT_TYPES.APP_BUILDER:
       data.model = custom_config.app_builder_bot_id || ''
       break
@@ -344,7 +370,7 @@ function transformToSaveData(formData: AgentFormData): any {
     case AGENT_TYPES.YUANQI:
       data.model = model || ''
       break
-    case AGENT_TYPES.WORKBENCH:
+    case AGENT_TYPES.WORKBENCH: {
       // 小助理：从 settings.fast_reasoning_config 获取 model
       data.agent_usage = AGENT_USAGES?.WORK_AI || 4
       const workbenchFastConfig = settings?.fast_reasoning_config
@@ -353,7 +379,8 @@ function transformToSaveData(formData: AgentFormData): any {
         data.channel_type = workbenchFastConfig.channel_type || 0
       }
       break
-    case AGENT_TYPES.KNOWLEDGE:
+    }
+    case AGENT_TYPES.KNOWLEDGE: {
       // AI搜问：从 settings.fast_reasoning_config 获取 model
       data.agent_usage = AGENT_USAGES?.KM_AI_SEARCH || 1
       const knowledgeFastConfig = settings?.fast_reasoning_config
@@ -362,6 +389,7 @@ function transformToSaveData(formData: AgentFormData): any {
         data.channel_type = knowledgeFastConfig.channel_type || 0
       }
       break
+    }
   }
 
   // 设置 agent_type
@@ -414,7 +442,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
     AGENT_TYPES.OPENCLAW,
     AGENT_TYPES.QCLAW,
     AGENT_TYPES.CODEX,
-    AGENT_TYPES.MANUS,
+    AGENT_TYPES.MANUS
   ] as AgentType[],
 
   defaultPlatform: AGENT_TYPES.PROMPT as AgentType,
@@ -429,7 +457,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
     'file_parse',
     'image_parse',
     'opening_statement',
-    'suggested_questions',
+    'suggested_questions'
   ],
 
   // ========== API 操作 ==========
@@ -443,16 +471,22 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
 
     // 并行加载注册用户分组和内部用户分组
     const [subscriptionGroups, internalGroups] = await Promise.all([
-      (enterprise.is_independent || enterprise.is_industry)
-        ? groupApi.list({ params: { group_type: GROUP_TYPE.USER } }).then(list => (list || []).map((item: any) => item.group_id))
+      enterprise.is_independent || enterprise.is_industry
+        ? groupApi
+            .list({ params: { group_type: GROUP_TYPE.USER } })
+            .then((list) => (list || []).map((item: any) => item.group_id))
         : Promise.resolve([]),
-      (enterprise.is_enterprise || enterprise.is_industry)
-        ? groupApi.list({ params: { group_type: GROUP_TYPE.INTERNAL_USER } }).then(list => (list || []).map((item: any) => item.group_id))
-        : Promise.resolve([]),
+      enterprise.is_enterprise || enterprise.is_industry
+        ? groupApi
+            .list({ params: { group_type: GROUP_TYPE.INTERNAL_USER } })
+            .then((list) => (list || []).map((item: any) => item.group_id))
+        : Promise.resolve([])
     ])
 
     // 更新 data 中的分组字段，根据分组类型拆分
-    data.subscription_group_ids = allGroupIds.filter((id: number) => subscriptionGroups.includes(id))
+    data.subscription_group_ids = allGroupIds.filter((id: number) =>
+      subscriptionGroups.includes(id)
+    )
     data.user_group_ids = allGroupIds.filter((id: number) => internalGroups.includes(id))
 
     const formData = transformToFormData(data)
@@ -464,7 +498,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
       formData.settings = {
         ...formData.settings,
         skills: skills || [],
-        initial_skills: skills || [],  // 保存原始列表，用于发布时对比差异
+        initial_skills: skills || [] // 保存原始列表，用于发布时对比差异
       }
     }
 
@@ -495,7 +529,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
     const list = await groupApi.list({ params: { group_type: GROUP_TYPE.AGENT } })
     return (list || []).map((item: any) => ({
       value: +item.group_id || 0,
-      label: item.group_name || '',
+      label: item.group_name || ''
     }))
   },
 
@@ -517,9 +551,9 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
       other: '',
       model_mapping: '',
       custom_config: '',
-      provider_id: 0,
+      provider_id: 0
     }
-    let result
+    let result: Awaited<ReturnType<typeof channelApi.update>>
     if (channel_id) {
       result = await channelApi.update(channel_id, payload)
     } else {
@@ -537,11 +571,23 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
       name: config?.name || '',
       channelName: config?.channelName || '',
       channelType: config?.channelType || 0,
-      mode: config?.mode || 'chat',
+      mode: config?.mode || 'chat'
     }
   },
 
-  async getPlatformConfig(params: { platform: AgentType; type?: string; provider_id?: number; agent_id?: string; workspace_id?: string; channel_id?: number; bot_id?: string | number; group_id?: number; keyword?: string; offset?: number; limit?: number }): Promise<any> {
+  async getPlatformConfig(params: {
+    platform: AgentType
+    type?: string
+    provider_id?: number
+    agent_id?: string
+    workspace_id?: string
+    channel_id?: number
+    bot_id?: string | number
+    group_id?: number
+    keyword?: string
+    offset?: number
+    limit?: number
+  }): Promise<any> {
     const { platform, type, provider_id, agent_id } = params
 
     if (type === 'providers') {
@@ -636,29 +682,34 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
 
   markdownEditorConfig: {
     cdn: `${lib_host}/js/vditor`,
-    apiHost: api_host,
+    apiHost: api_host
   },
 
   apiHost: api_host,
 
   // ========== 企业信息 ==========
 
-  get isIndependent() { return useEnterpriseStore.getState().info.is_independent },
-  get isIndustry() { return useEnterpriseStore.getState().info.is_industry },
-  get isEnterprise() { return useEnterpriseStore.getState().info.is_enterprise },
+  get isIndependent() {
+    return useEnterpriseStore.getState().info.is_independent
+  },
+  get isIndustry() {
+    return useEnterpriseStore.getState().info.is_industry
+  },
+  get isEnterprise() {
+    return useEnterpriseStore.getState().info.is_enterprise
+  },
 
   // 本地版（op-local）与私有化版（VITE_PRIVATE_PREM=true）隐藏知识图谱入口
-  get hideKnowledgeGraph() { return isOpLocal || isPrivatePrem },
-
-  // 本地版（op-local）与私有化版（VITE_PRIVATE_PREM=true）隐藏动态知识（Wiki）入口，并强制关闭
-  get hideWiki() { return isOpLocal || isPrivatePrem },
+  get hideKnowledgeGraph() {
+    return isOpLocal || isPrivatePrem
+  },
 
   // ========== 分组类型常量 ==========
 
   GROUP_TYPE: {
     USER: GROUP_TYPE.USER,
     INTERNAL_USER: GROUP_TYPE.INTERNAL_USER,
-    AGENT: GROUP_TYPE.AGENT,
+    AGENT: GROUP_TYPE.AGENT
   },
 
   // ========== 分组标签组件 ==========
@@ -703,11 +754,11 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
         thinking_mode: params.thinking_mode,
         knowledgeSource: params.knowledgeSource,
         library: params.library,
-        agentInfo: params.agentInfo,
+        agentInfo: params.agentInfo
       } as any,
       hideError: true,
       onDownloadProgress: params.onDownloadProgress,
-      signal: params.signal,
+      signal: params.signal
     })
   },
 
@@ -722,7 +773,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
       url: buildPreviewUrl(res.data.preview_key) ?? '',
       size: res.data.size,
       name: res.data.file_name,
-      mime_type: res.data.mime_type,
+      mime_type: res.data.mime_type
     }
   },
 
@@ -747,8 +798,8 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
             vision: model.vision || false,
             enabled_tools: model.enabled_tools,
             upstream_api_format: model.upstream_api_format,
-            deep_thinking: model.deep_thinking || false,
-          })),
+            deep_thinking: model.deep_thinking || false
+          }))
         })
       }
     }
@@ -757,20 +808,23 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
 
   loadDecisionModels: async () => {
     const list = await channelApi.listv2()
-    return (list || []).filter((item) => item.type === 1020 || item.type === 17).map((item) => {
-      const transformed = transformSelectData(item, MODEL_USE_TYPE.DECISION, undefined)
-      return {
-        value: String(item.channel_id),
-        label: transformed.platform_name || item.name || 'TypeSafe AI',
-        icon: '',
-        options: transformed.options.map((model: any) => ({
-          value: model.value,
-          model_value: model.model_value,
-          label: model.label,
-          icon: model.icon,
-        })),
-      }
-    }).filter((item) => item.options.length > 0)
+    return (list || [])
+      .filter((item) => item.type === 1020 || item.type === 17)
+      .map((item) => {
+        const transformed = transformSelectData(item, MODEL_USE_TYPE.DECISION, undefined)
+        return {
+          value: String(item.channel_id),
+          label: transformed.platform_name || item.name || 'TypeSafe AI',
+          icon: '',
+          options: transformed.options.map((model: any) => ({
+            value: model.value,
+            model_value: model.model_value,
+            label: model.label,
+            icon: model.icon
+          }))
+        }
+      })
+      .filter((item) => item.options.length > 0)
   },
 
   loadRerankModels: async () => {
@@ -790,8 +844,8 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
             label: model.label,
             icon: model.icon,
             vision: model.vision || false,
-            deep_thinking: model.deep_thinking || false,
-          })),
+            deep_thinking: model.deep_thinking || false
+          }))
         })
       }
     }
@@ -806,12 +860,12 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
         group_id: params.group_id,
         keyword: params.keyword,
         offset: params.offset,
-        limit: params.limit,
-      },
+        limit: params.limit
+      }
     })
     return {
       count: result.count || 0,
-      agents: result.agents || [],
+      agents: result.agents || []
     }
   },
 
@@ -829,7 +883,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
     XBubbleUser,
     XBubbleAssistant,
     XIcon,
-    XSender,
+    XSender
   },
 
   // ========== 其他组件 ==========
@@ -838,7 +892,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
     MarkdownEditor,
     PromptInput,
     SelectPlus,
-    ModelSelectPopover,
+    ModelSelectPopover
   },
 
   // ========== 加载平台设置 ==========
@@ -846,7 +900,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
   loadPlatformSettings: async () => {
     try {
       const result = await platformSettingsApi.find({
-        platform_key: 'bochaai',
+        platform_key: 'bochaai'
       })
       return (result || []).map(transformPlatformSetting)
     } catch (e) {
@@ -873,7 +927,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
       display_name: item.display_name,
       skill_name: item.skill_name,
       logo: item.logo,
-      description: item.description,
+      description: item.description
     }))
   },
 
@@ -889,7 +943,7 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
       display_name: newSkill?.display_name,
       skill_name: newSkill?.skill_name,
       logo: newSkill?.logo,
-      description: newSkill?.description,
+      description: newSkill?.description
     }
   },
 
@@ -897,9 +951,43 @@ export const consoleAgentAdapter: IAgentCreateAdapter = {
     await skillApi.deleteAgentBuiltinSkill(agentId, bindingId)
   },
 
+  // ========== 关联知识库树（Prompt 对话型智能体） ==========
+
+  loadKnowledgeScopeTree: async (): Promise<KnowledgeScopeTreeNode[]> => {
+    const [spaceRes, libraryList] = await Promise.all([
+      spacesApi.list({ view: 'admin', status: 0, offset: 0, limit: 200 }),
+      librariesApi.list({ view: 'admin', status: 0, offset: 0, limit: 999, with_file_count: 0 })
+    ])
+    const spaces = spaceRes?.spaces || []
+    const librariesBySpace = new Map<string, KnowledgeScopeTreeNode[]>()
+    for (const lib of libraryList || []) {
+      const spaceId = String(lib.space_id ?? '')
+      if (!spaceId) continue
+      const bucket = librariesBySpace.get(spaceId) || []
+      bucket.push({
+        id: String(lib.id),
+        name: lib.name || '',
+        type: 'library',
+        space_id: spaceId,
+        icon: lib.icon
+      })
+      librariesBySpace.set(spaceId, bucket)
+    }
+    return spaces.map((space) => {
+      const spaceId = String(space.id)
+      return {
+        id: spaceId,
+        name: space.name || '',
+        type: 'space' as const,
+        icon: space.icon,
+        children: librariesBySpace.get(spaceId) || []
+      }
+    })
+  },
+
   // ========== 复制到剪贴板 ==========
 
-  copyToClip,
+  copyToClip
 }
 
 export default consoleAgentAdapter

@@ -153,29 +153,50 @@ func GetOrganizationalUserList(params OrganizationUserListParams) (*Organization
 			Or("member_bindings.bindvalue LIKE ?", keyword))
 	}
 
-	if params.DID != 0 {
-		// 使用标准 JOIN 语法，让 GORM 自动处理字段名引用
-		query.Joins("LEFT JOIN member_department_relations ON member_department_relations.bid = member_bindings.id AND member_department_relations.eid = member_bindings.eid")
-		query.Where(clause.Eq{
+	relationsQuery := model.DB.Model(&model.MemberDepartmentRelation{}).
+		Select("1").
+		Where("member_department_relations.bid = member_bindings.id").
+		Where("member_department_relations.eid = member_bindings.eid").
+		Where(clause.Eq{
 			Column: clause.Column{Table: "member_department_relations", Name: "from"},
 			Value:  clause.Column{Table: "member_bindings", Name: "from"},
-		})
-		query.Where(clause.Eq{
-			Column: clause.Column{Table: "member_department_relations", Name: "did"},
-			Value:  params.DID,
-		})
-		query.Where("member_department_relations.deleted_at = ?", 0)
-	} else {
-		query.Where(`EXISTS (
-			SELECT 1
-			FROM member_department_relations
-			WHERE member_department_relations.bid = member_bindings.id
-			  AND member_department_relations.eid = member_bindings.eid
-			  AND member_department_relations.deleted_at = ?
-		)`, 0)
+		}).Where("member_department_relations.deleted_at = ?", 0)
+
+	if params.DID != 0 {
+		departments, err := model.GetDepartmentsByEID(params.EID, params.From)
+		if err != nil {
+			return nil, err
+		}
+
+		children := make(map[int64][]int64, len(departments))
+		selectedExists := false
+		for _, dept := range departments {
+			children[dept.PDID] = append(children[dept.PDID], dept.DID)
+			if dept.DID == params.DID {
+				selectedExists = true
+			}
+		}
+		if !selectedExists {
+			return &OrganizationUserListResponse{Data: []*OrganizationUserDataTemp{}}, nil
+		}
+
+		departmentIDs := []int64{params.DID}
+		seen := map[int64]struct{}{params.DID: {}}
+		for i := 0; i < len(departmentIDs); i++ {
+			for _, childID := range children[departmentIDs[i]] {
+				if _, ok := seen[childID]; ok {
+					continue
+				}
+				seen[childID] = struct{}{}
+				departmentIDs = append(departmentIDs, childID)
+			}
+		}
+		relationsQuery = relationsQuery.Where("member_department_relations.did IN ?", departmentIDs)
 	}
+	query.Where("EXISTS (?)", relationsQuery)
 	if params.UserStatus != -1 {
-		query.Where("users.status = ?", params.UserStatus)
+		// 企微/钉钉成员在 users 表可能无对应行，此时 status 为 NULL；按“未加入(0)”口径纳入筛选
+		query.Where("COALESCE(users.status, 0) = ?", params.UserStatus)
 	}
 	if params.Status != -1 {
 		query.Where("member_bindings.status = ?", params.Status)
@@ -196,9 +217,10 @@ func GetOrganizationalUserList(params OrganizationUserListParams) (*Organization
 	}
 
 	err := query.Debug().Offset(params.Offset).
-		Limit(params.Limit).Order("member_bindings.updated_time desc").
+		Limit(params.Limit).
+		Order("member_bindings.updated_time desc").
+		Order("member_bindings.id desc").
 		Find(&itemTmp).Error
-
 	if err != nil {
 		return nil, err
 	}

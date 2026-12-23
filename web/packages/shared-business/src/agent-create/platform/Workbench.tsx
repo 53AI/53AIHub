@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useEffect, useState, useRef } from "react";
+import { forwardRef, useImperativeHandle, useEffect, useState } from "react";
 import { Form, Button, Tooltip } from "antd";
 import { DeleteOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { useAgentForm, parseModelValue, encodeModelValue, validateModelConfig } from "../hooks";
@@ -42,7 +42,6 @@ export const Workbench = forwardRef<WorkbenchRef, WorkbenchProps>(
     const t = adapter.t || ((key: string) => key);
     const [modelOptions, setModelOptions] = useState<ChannelOption[]>([]);
     const [modelLoading, setModelLoading] = useState(false);
-    const skillPickerRef = useRef<any>(null);
 
     // 加载模型列表
     useEffect(() => {
@@ -288,7 +287,6 @@ export const Workbench = forwardRef<WorkbenchRef, WorkbenchProps>(
               <div className="text-sm font-medium text-primary">{t('work_ai.skill_config')}</div>
               {SkillPickerComponent && (
                 <SkillPickerComponent
-                  ref={skillPickerRef}
                   value={selectedSkills}
                   onChange={handleSkillsChange}
                   disabled={selectedSkills.length >= MAX_SKILLS_COUNT}

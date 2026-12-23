@@ -1,4 +1,4 @@
-import { Checkbox } from "antd";
+import { Typography,  Checkbox } from "antd";
 import type { SpaceItem } from "@/api/modules/spaces";
 import type { LibraryItem } from "@/api/modules/libraries";
 import type { FileItem } from "@/api/modules/files/types";
@@ -77,8 +77,8 @@ export function SelectionListItem({
     >
       <Checkbox checked={selected} />
       { icon ? icon : (iconSrc && <SafeImage src={iconSrc} className="size-5" alt="" />) }
-      <span className="flex-1 text-sm truncate">{item.name}</span>
-      {subtitle && <span className="text-xs text-[#999] truncate w-1/2">{subtitle}</span>}
+      <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm">{item.name}</Typography.Text>
+      {subtitle && <Typography.Text ellipsis={{ tooltip: subtitle }} className="text-xs text-[#999] w-1/2">{subtitle}</Typography.Text>}
     </div>
   );
 }

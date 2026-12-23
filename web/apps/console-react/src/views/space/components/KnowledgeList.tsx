@@ -178,7 +178,6 @@ export function KnowledgeList({ spaceId }: KnowledgeListProps) {
         current: pagination.page,
         pageSize: pagination.pageSize,
         total,
-        showSizeChanger: true,
         showTotal: (total) => t("table_footer_text", { total }),
         onChange: handlePageSizeChange,
         onShowSizeChange: handlePageSizeChange,

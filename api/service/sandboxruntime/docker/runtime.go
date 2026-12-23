@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -439,7 +440,15 @@ func (r *Runtime) ListFiles(ctx context.Context, session *sandboxruntime.Session
 		return nil, err
 	}
 	defer release()
-	rootDir := filepath.Join(session.Mounts.WorkspaceRoot, root)
+	bridge := r.getFsBridge(session)
+	rootDir, err := bridge.resolveHostPath(root)
+	if err != nil {
+		return nil, err
+	}
+	baseRoot, err := bridge.resolveHostPath(".")
+	if err != nil {
+		return nil, err
+	}
 	if !recursive {
 		ents, err := os.ReadDir(rootDir)
 		if err != nil {
@@ -447,11 +456,14 @@ func (r *Runtime) ListFiles(ctx context.Context, session *sandboxruntime.Session
 		}
 		out := make([]sandboxruntime.Artifact, 0, len(ents))
 		for _, ent := range ents {
+			if ent.Type()&fs.ModeSymlink != 0 {
+				continue
+			}
 			info, err := ent.Info()
 			if err != nil {
 				return nil, err
 			}
-			rel, _ := filepath.Rel(session.Mounts.WorkspaceRoot, filepath.Join(rootDir, ent.Name()))
+			rel, _ := filepath.Rel(baseRoot, filepath.Join(rootDir, ent.Name()))
 			out = append(out, sandboxruntime.Artifact{
 				Path:        filepath.ToSlash(rel),
 				FileName:    ent.Name(),
@@ -472,7 +484,10 @@ func (r *Runtime) ListFiles(ctx context.Context, session *sandboxruntime.Session
 		if path == rootDir {
 			return nil
 		}
-		rel, relErr := filepath.Rel(session.Mounts.WorkspaceRoot, path)
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		rel, relErr := filepath.Rel(baseRoot, path)
 		if relErr != nil {
 			return relErr
 		}

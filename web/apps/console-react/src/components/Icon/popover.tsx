@@ -96,7 +96,7 @@ export function IconPopover({
     if ((showBg ? bgValue : true) && defaultIcon) {
       setShowModelValue(false);
     }
-    if (!showModelValue) {
+    if (defaultIcon) {
       onIconParams?.({
         icon: defaultIcon,
         bgLight: bgValue?.light || "",
@@ -113,7 +113,7 @@ export function IconPopover({
     if ((showBg ? bgValue : true) && icon) {
       setShowModelValue(false);
     }
-    if (!showModelValue) {
+    if ((showBg ? bgValue : true) && icon) {
       onIconParams?.({
         icon,
         bgLight: bgValue?.light || "",
@@ -130,6 +130,7 @@ export function IconPopover({
 
   // Handle cropper confirm
   const handleConfirm = (data: { url: string }) => {
+    setShowModelValue(true);
     onIconParams?.({ icon: "", bgLight: "", bgDark: "" });
     onChange?.(data.url);
     onConfirm?.(data);
@@ -149,10 +150,7 @@ export function IconPopover({
 
   // Initialize - 完全匹配 Vue 的 onMounted 逻辑
   useEffect(() => {
-    if (value) {
-      setDefaultBg(null);
-      setDefaultIcon("");
-    } else {
+    if (!value) {
       handleShowIcon();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

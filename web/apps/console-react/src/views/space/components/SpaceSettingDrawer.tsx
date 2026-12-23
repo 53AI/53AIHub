@@ -13,6 +13,9 @@ import type { SpaceDisplayItem, SpaceItem } from "@/api/modules/spaces/types";
 import { BasicInfoTab } from "@/views/space/setting/pages/basic-info";
 import { MembersTab } from "@/views/space/setting/pages/members";
 import { KnowledgeTab } from "@/views/space/setting/pages/knowledge";
+import { ApiTab } from "@/views/space/setting/pages/api";
+import { KnowledgeGraphTab } from "@/views/space/setting/pages/knowledge-graph";
+import { DynamicTab } from "@/views/space/setting/pages/dynamic";
 import {
 	SPACE_SETTING_FOOTER_TAB_KEYS,
 	type SpaceSettingTabKey,
@@ -26,12 +29,17 @@ export interface SpaceSettingDrawerRef {
 	close: () => void;
 }
 
-export interface SpaceSettingDrawerProps {}
+export interface SpaceSettingDrawerProps {
+	onDeleted?: () => void;
+}
 
 const TAB_KEYS = [
 	"basic-info",
 	"members",
 	"knowledge",
+	"api",
+	"knowledge-graph",
+	"dynamic",
 ] as const;
 
 type TabKey = SpaceSettingTabKey;
@@ -40,6 +48,7 @@ function SpaceSettingDrawerInner(
 	props: SpaceSettingDrawerProps,
 	ref: React.ForwardedRef<SpaceSettingDrawerRef>,
 ) {
+	const { onDeleted } = props;
 	const [open, setOpen] = useState(false);
 	const [space, setSpace] = useState<SpaceItem | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -47,12 +56,17 @@ function SpaceSettingDrawerInner(
 
 	// 每个需要底部 footer 的 tab 一个 ref，drawer 直接调用其 save/reset
 	const basicInfoRef = useRef<TabActionsRef>(null);
+	const knowledgeGraphRef = useRef<TabActionsRef>(null);
+	const dynamicRef = useRef<TabActionsRef>(null);
 
 	const tabRefs: Record<SpaceSettingTabKey, React.RefObject<TabActionsRef | null>> = useMemo(
 		() => ({
 			"basic-info": basicInfoRef,
 			members: { current: null } as React.RefObject<TabActionsRef | null>,
 			knowledge: { current: null } as React.RefObject<TabActionsRef | null>,
+			api: { current: null } as React.RefObject<TabActionsRef | null>,
+			"knowledge-graph": knowledgeGraphRef,
+			dynamic: dynamicRef,
 		}),
 		[],
 	);
@@ -121,6 +135,11 @@ function SpaceSettingDrawerInner(
 		await loadSpace(space.id);
 	}, [space, loadSpace]);
 
+	const handleDeleted = useCallback(() => {
+		handleClose();
+		onDeleted?.();
+	}, [handleClose, onDeleted]);
+
 	const showFooter = SPACE_SETTING_FOOTER_TAB_KEYS.includes(activeTab);
 
 	const handleDrawerSave = useCallback(async () => {
@@ -154,6 +173,7 @@ function SpaceSettingDrawerInner(
 						<BasicInfoTab
 							space={space}
 							onRefresh={handleRefresh}
+							onDeleted={handleDeleted}
 							tabRef={basicInfoRef}
 							onStateChange={handleStateChange}
 						/>
@@ -171,6 +191,33 @@ function SpaceSettingDrawerInner(
 					label: t("space.setting.menu.knowledge"),
 					children: (
 						<KnowledgeTab space={space} onRefresh={handleRefresh} />
+					),
+				},
+				{
+					key: "api",
+					label: t("space.setting.menu.api"),
+					children: <ApiTab space={space} />,
+				},
+				{
+					key: "knowledge-graph",
+					label: t("space.setting.menu.knowledgeGraph"),
+					children: (
+						<KnowledgeGraphTab
+							spaceId={space.id}
+							tabRef={knowledgeGraphRef}
+							onStateChange={handleStateChange}
+						/>
+					),
+				},
+				{
+					key: "dynamic",
+					label: t("module.dynamic_knowledge"),
+					children: (
+						<DynamicTab
+							spaceId={space.id}
+							tabRef={dynamicRef}
+							onStateChange={handleStateChange}
+						/>
 					),
 				},
 			]

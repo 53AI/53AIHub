@@ -28,9 +28,6 @@ func ComposeSummaryInput(content string, maxChars int) string {
 	}
 
 	perWindowBudget := maxChars / windowCount
-	if perWindowBudget < 256 {
-		perWindowBudget = 256
-	}
 
 	parts := make([]string, 0, windowCount)
 	for windowIndex := 0; windowIndex < windowCount; windowIndex++ {
@@ -51,7 +48,7 @@ func ComposeSummaryInput(content string, maxChars int) string {
 	if stitched == "" {
 		return truncateRunes(content, maxChars)
 	}
-	return stitched
+	return truncateRunes(stitched, maxChars)
 }
 
 func estimateSummaryWindowCount(contentLen, blockCount, maxChars int) int {
@@ -140,6 +137,9 @@ func packSummaryInputBlocks(blocks []string, budget int) string {
 			break
 		}
 
+		if len(parts) > 0 {
+			used += 2
+		}
 		parts = append(parts, block)
 		used += blockLen
 	}

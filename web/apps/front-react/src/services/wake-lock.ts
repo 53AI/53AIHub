@@ -31,7 +31,9 @@ export class WakeLockService {
       sentinel.addEventListener('release', () => {
         this.status = 'released'
         this.sentinel = null
-        this.onReleasedCallbacks.forEach((cb) => cb())
+        this.onReleasedCallbacks.forEach((cb) => {
+          cb()
+        })
       })
 
       return true

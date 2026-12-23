@@ -98,21 +98,6 @@ export function RegisterForm({ onLogin }: RegisterFormProps) {
     }
   }
 
-  // Reset form
-  const reset = () => {
-    form.resetFields()
-    setAccountExists(false)
-    setIsAccountValid(false)
-  }
-
-  // Handle username type change
-  const handleUsernameTypeChange = () => {
-    form.setFieldValue('username', '')
-    form.setFieldValue('verification_code', '')
-    verificationCodeRef.current?.reset?.()
-    form.resetFields(['username', 'verification_code'])
-  }
-
   return (
     <Form
       form={form}

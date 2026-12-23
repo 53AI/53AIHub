@@ -143,6 +143,37 @@ func ListActionItemsForUserPage(ctx context.Context, eid, ownerID int64, filter 
 	return items, total, nil
 }
 
+// ResolveMeetingCanonicalIDs 把「会议范围」归一成 meeting canonical id 集合。
+//
+// 入参有两种来源，调用方可能只给其中一个：
+//   - meetingID：直接就是 meeting canonical id
+//   - recordingFileID：录音文件 id，需要经 CanonicalSourceIdentityRecord 映射
+//
+// 为什么要单独抽出来：ActionItemFilter 里的过滤条件写在两个分支里（各自带
+// 子查询），而成果角标要统计的是**另一张表**（action_result_assets），
+// 它需要同样的范围却拿不到那两个分支的结果。如果两边各写一份映射逻辑，
+// 迟早会分叉（比如一边支持 recordingFileID、另一边只支持 meetingID）。
+//
+// 返回空集合表示「不限定会议」（调用方没给范围）。
+func ResolveMeetingCanonicalIDs(ctx context.Context, eid int64, meetingID, recordingFileID string) ([]string, error) {
+	meetingID = strings.TrimSpace(meetingID)
+	recordingFileID = strings.TrimSpace(recordingFileID)
+	if meetingID != "" {
+		return []string{meetingID}, nil
+	}
+	if recordingFileID == "" {
+		return nil, nil
+	}
+	var ids []string
+	if err := DB.WithContext(ctx).Model(&CanonicalSourceIdentityRecord{}).
+		Where("eid = ? AND source_type = ? AND legacy_source_type = ? AND legacy_source_id = ?",
+			eid, SourceTypeMeeting, LegacySourceTypeRecordingFile, recordingFileID).
+		Pluck("canonical_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // GetActionPlanForBusinessItem preserves the actual business lifecycle link across plan revisions.
 // The highest revision can be an unapproved draft: it must never mask an executing Action or archived Result.
 func GetActionPlanForBusinessItem(ctx context.Context, eid, ownerID int64, opportunityID, stage string) (*ActionPlanAggregate, error) {

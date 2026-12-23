@@ -128,8 +128,12 @@ export function setupApiMocks() {
     aiLinkApi,
     groupApi,
     resetAll: () => {
-      Object.values(aiLinkApi.mocks).forEach((mock) => mock.mockClear())
-      Object.values(groupApi.mocks).forEach((mock) => mock.mockClear())
+      Object.values(aiLinkApi.mocks).forEach((mock) => {
+        mock.mockClear()
+      })
+      Object.values(groupApi.mocks).forEach((mock) => {
+        mock.mockClear()
+      })
     },
   }
 }

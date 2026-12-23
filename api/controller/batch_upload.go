@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/utils"
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
@@ -99,6 +100,14 @@ func (ctrl *BatchUploadController) InitBatchUpload(c *gin.Context) {
 		}
 	}
 
+	if err := checkStorageQuotaForLibrary(c, library, req.TotalSize); err != nil {
+		if writeStorageQuotaError(c, err) {
+			return
+		}
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
+		return
+	}
+
 	// 创建批量上传会话
 	batch, duplicateFiles, err := ctrl.manager.CreateBatch(eid, userID, &req)
 	if err != nil {
@@ -136,6 +145,7 @@ func (ctrl *BatchUploadController) InitBatchUpload(c *gin.Context) {
 // @Param file_upload_id formData string true "文件ID"
 // @Param duplicate_mode formData string false "同名文件处理模式: sequence(默认,自动添加序号), replace(删除原文件)"
 // @Param hash formData string false "文件哈希值，命中已有文件时跳过实际上传实现秒传"
+// @Param client_transcript formData string false "客户端 ASR 转写 JSON，仅用于个人录音文件的回退"
 // @Success 200 {object} model.CommonResponse "上传成功"
 // @Failure 400 {object} model.CommonResponse "请求参数错误"
 // @Failure 401 {object} model.CommonResponse "上传令牌无效"
@@ -151,7 +161,6 @@ func (ctrl *BatchUploadController) UploadFile(c *gin.Context) {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
 		return
 	}
-
 	// 获取上传参数
 	uploadToken := c.PostForm("upload_token")
 	fileID := c.PostForm("file_upload_id")
@@ -168,10 +177,42 @@ func (ctrl *BatchUploadController) UploadFile(c *gin.Context) {
 	}
 	relativePath := fileUpload.RelativePath
 
+	// 上传令牌校验后再处理可选客户端候选，避免未授权请求触发 JSON 解析。
+
 	// 验证上传令牌
 	if !ctrl.manager.ValidateUploadToken(batchID, uploadToken) {
 		c.JSON(http.StatusUnauthorized, model.AuthFailed.ToResponse(errors.New("无效的上传令牌")))
 		return
+	}
+
+	clientTranscriptJSON, transcriptErr := service.NormalizeClientTranscriptJSON(c.PostForm("client_transcript"))
+	if transcriptErr != nil {
+		// 候选转写是可选元数据，异常时只丢弃候选，不能阻断原始音频上传。
+		logger.SysWarnf("【录音】忽略无效批量上传客户端转写候选: batch_id=%s file_upload_id=%s err=%v", batchID, fileID, transcriptErr)
+		clientTranscriptJSON = ""
+	}
+	if clientTranscriptJSON != "" {
+		library, libraryErr := model.GetLibraryByID(batch.EID, batch.LibraryID)
+		if libraryErr != nil {
+			logger.SysWarnf("【录音】读取知识库失败，忽略客户端转写候选: batch_id=%s file_upload_id=%s err=%v", batchID, fileID, libraryErr)
+			clientTranscriptJSON = ""
+		} else if !library.IsPersonalLibrary() {
+			logger.SysWarnf("【录音】非个人知识库上传忽略客户端转写候选: batch_id=%s file_upload_id=%s", batchID, fileID)
+			clientTranscriptJSON = ""
+		} else {
+			ext := strings.ToLower(path.Ext(relativePath))
+			isRecordingAudio := false
+			for _, supportedExt := range service.RecordingAudioFormats {
+				if ext == supportedExt {
+					isRecordingAudio = true
+					break
+				}
+			}
+			if !isRecordingAudio {
+				logger.SysWarnf("【录音】非录音音频上传忽略客户端转写候选: batch_id=%s file_upload_id=%s ext=%s", batchID, fileID, ext)
+				clientTranscriptJSON = ""
+			}
+		}
 	}
 
 	// 秒传：按 hash 查找已存在的上传文件记录
@@ -184,23 +225,40 @@ func (ctrl *BatchUploadController) UploadFile(c *gin.Context) {
 				relativePath = fileUpload.RelativePath
 			}
 
+			library, libErr := model.GetLibraryByID(batch.EID, batch.LibraryID)
+			if libErr != nil {
+				c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("知识库不存在")))
+				return
+			}
+			if err := checkStorageQuotaForLibrary(c, library, existingUploadFile.Size); err != nil {
+				if writeStorageQuotaError(c, err) {
+					return
+				}
+				c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
+				return
+			}
+
 			task := &service.UploadTask{
-				BatchID:            batchID,
-				FileID:             fileID,
-				RelativePath:       relativePath,
-				UserID:             batch.UserID,
-				EID:                batch.EID,
-				LibraryID:          batch.LibraryID,
-				BasePath:           batch.BasePath,
-				OriginType:         batch.OriginType,
-				OriginSource:       batch.OriginSource,
-				OriginRefID:        batch.OriginRefID,
-				Nickname:           config.GetUserNickname(c),
-				IP:                 utils.GetClientIP(c),
-				DuplicateMode:      duplicateMode,
-				RecordingStartTime: fileUpload.RecordingStartTime,
+				BatchID:              batchID,
+				FileID:               fileID,
+				RelativePath:         relativePath,
+				UserID:               batch.UserID,
+				EID:                  batch.EID,
+				LibraryID:            batch.LibraryID,
+				BasePath:             batch.BasePath,
+				OriginType:           batch.OriginType,
+				OriginSource:         batch.OriginSource,
+				OriginRefID:          batch.OriginRefID,
+				Nickname:             config.GetUserNickname(c),
+				IP:                   utils.GetClientIP(c),
+				DuplicateMode:        duplicateMode,
+				RecordingStartTime:   fileUpload.RecordingStartTime,
+				ClientTranscriptJSON: clientTranscriptJSON,
 			}
 			if err := ctrl.manager.HandleInstantUpload(task, existingUploadFile); err != nil {
+				if writeStorageQuotaError(c, err) {
+					return
+				}
 				c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
 				return
 			}
@@ -212,18 +270,17 @@ func (ctrl *BatchUploadController) UploadFile(c *gin.Context) {
 		}
 	}
 
-	if config.DOCUMENT_SINGLE_FILE_MAX_SIZE > 0 {
-		if err := c.Request.ParseMultipartForm(64 << 20); err != nil {
-			c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(fmt.Errorf("文件上传信息过大: %v", err)))
-			return
-		}
-	}
-
 	// 获取上传文件
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
 		return
+	}
+	if config.DOCUMENT_SINGLE_FILE_MAX_SIZE > 0 {
+		if err := c.Request.ParseMultipartForm(64 << 20); err != nil {
+			c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(fmt.Errorf("文件上传信息过大: %v", err)))
+			return
+		}
 	}
 
 	if config.DOCUMENT_SINGLE_FILE_MAX_SIZE > 0 && fileHeader.Size > config.DOCUMENT_SINGLE_FILE_MAX_SIZE {
@@ -232,24 +289,38 @@ func (ctrl *BatchUploadController) UploadFile(c *gin.Context) {
 		return
 	}
 
+	library, err := model.GetLibraryByID(batch.EID, batch.LibraryID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("知识库不存在")))
+		return
+	}
+	if err := checkStorageQuotaForLibrary(c, library, fileHeader.Size); err != nil {
+		if writeStorageQuotaError(c, err) {
+			return
+		}
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
+		return
+	}
+
 	// 提交上传任务
 	task := &service.UploadTask{
-		BatchID:            batchID,
-		FileID:             fileID,
-		RelativePath:       relativePath,
-		FileHeader:         fileHeader,
-		UserID:             batch.UserID,
-		EID:                batch.EID,
-		LibraryID:          batch.LibraryID,
-		BasePath:           batch.BasePath,
-		OriginType:         batch.OriginType,
-		OriginSource:       batch.OriginSource,
-		OriginRefID:        batch.OriginRefID,
-		GroupID:            batch.GroupID,
-		Nickname:           config.GetUserNickname(c),
-		IP:                 utils.GetClientIP(c),
-		DuplicateMode:      duplicateMode,
-		RecordingStartTime: fileUpload.RecordingStartTime,
+		BatchID:              batchID,
+		FileID:               fileID,
+		RelativePath:         relativePath,
+		FileHeader:           fileHeader,
+		UserID:               batch.UserID,
+		EID:                  batch.EID,
+		LibraryID:            batch.LibraryID,
+		BasePath:             batch.BasePath,
+		OriginType:           batch.OriginType,
+		OriginSource:         batch.OriginSource,
+		OriginRefID:          batch.OriginRefID,
+		GroupID:              batch.GroupID,
+		Nickname:             config.GetUserNickname(c),
+		IP:                   utils.GetClientIP(c),
+		DuplicateMode:        duplicateMode,
+		RecordingStartTime:   fileUpload.RecordingStartTime,
+		ClientTranscriptJSON: clientTranscriptJSON,
 	}
 
 	err = ctrl.manager.SubmitUploadTask(task)

@@ -54,6 +54,12 @@ const (
 	STEP_SKILL_ROUTING = "skill_routing"
 	// 工具执行步骤
 	STEP_TOOL_EXECUTION = "tool_execution"
+	// 文档片段精读步骤（Agentic RAG）
+	STEP_DOCUMENT_READ = "document_read"
+	// 多模态截图前置解析步骤
+	STEP_VISUAL_EXTRACTION = "visual_extraction"
+	// 批量多题分治进度步骤
+	STEP_BATCH_QA_PROGRESS = "batch_qa_progress"
 )
 
 type ChatRequest struct {
@@ -90,6 +96,8 @@ type WikiSearchConfig struct {
 }
 
 type MessageStatsInfo struct {
+	knowledgeQA bool // 按知识问答策略筛选记忆，含未召回资料的请求。
+
 	ResponseStatus int    `json:"response_status"` // 回答状态：1=正常回答，2=拒答/超纲回复
 	ThinkingMode   int    `json:"thinking_mode"`   // 思考方式：1=快速回答，2=深度思考
 	KnowledgeScope string `json:"knowledge_scope"` // 知识范围
@@ -552,8 +560,8 @@ func buildIntentClassificationStepData(result *rag.IntentClassificationResult) m
 		intentData["intent"] = result.Intent
 		intentData["skill_name"] = result.SkillName
 		intentData["confidence"] = result.Confidence
-		if strings.TrimSpace(result.Reasoning) != "" {
-			intentData["reasoning"] = truncateRunes(strings.TrimSpace(result.Reasoning), 1200)
+		if reasoning := strings.TrimSpace(result.Reasoning); reasoning != "" && !result.FromDecisionModel {
+			intentData["reasoning"] = truncateRunes(reasoning, 1200)
 		}
 		if result.Keywords != nil {
 			intentData["keywords"] = result.Keywords
@@ -570,6 +578,9 @@ func buildIntentClassificationStepData(result *rag.IntentClassificationResult) m
 		if result.EnhancedRetrieval {
 			intentData["enhanced_retrieval"] = true
 			intentData["target_keywords"] = result.TargetKeywords
+		}
+		if result.MultiDocAggregation {
+			intentData["multi_doc_aggregation"] = true
 		}
 	}
 

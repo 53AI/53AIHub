@@ -30,7 +30,9 @@ const eventBus = {
    */
   emit(eventName: string, data?: any) {
     if (this.events[eventName] && this.events[eventName].length > 0) {
-      this.events[eventName].forEach((callback) => callback(data))
+      this.events[eventName].forEach((callback) => {
+        callback(data)
+      })
     }
 
     if (this.cacheableEvents.has(eventName)) {

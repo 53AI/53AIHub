@@ -4,6 +4,7 @@ import { useLibraryStore } from '@/stores/modules/library'
 import { PERMISSION_TYPE } from '@/components/KMPermission/constant'
 import { api_host } from "@/utils/config";
 import { enableBeforeUnloadProtection } from '@/utils/before-unload-guard'
+import { stripFileExt, withMarkdownSuffix } from '@/utils/fileExt'
 
 /** 文件名最大字符数限制 */
 const MAX_FILENAME_LENGTH = 150
@@ -35,10 +36,9 @@ export const canEdit = (permission: number) => permission >= PERMISSION_TYPE.edi
 /**
  * 获取显示名称（文件去掉扩展名）
  */
-export const getDisplayName = (name: string, isFile: boolean, fileExt?: string) => {
+export const getDisplayName = (name: string, isFile: boolean, fileExt?: string): string => {
   if (!isFile) return name
-  const realExt = fileExt === 'md' ? '' : '.' + fileExt
-  return name.replace(realExt || '.md', '')
+  return stripFileExt(name, fileExt)
 }
 
 /**
@@ -55,21 +55,15 @@ const generateUniqueName = (
   if (!isDuplicate) return newName
 
   // 获取显示名称（去掉扩展名）
-  let baseName = newName
-  if (options.isFile) {
-    const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-    baseName = newName.replace(realExt || '.md', '')
-  }
+  const baseName = options.isFile ? stripFileExt(newName, options.file.file_ext) : newName
 
   const pattern = new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\((\\d+)\\)$`)
   const numbers: number[] = []
 
   siblings.forEach(item => {
-    let itemName = item.name
-    if (options.isFile) {
-      const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-      itemName = item.name.replace('.md', '').replace(realExt, '')
-    }
+    const itemName = options.isFile
+      ? stripFileExt(item.name, options.file.file_ext)
+      : item.name
     const match = itemName.match(pattern)
     if (match && item.id !== options.file.id) {
       numbers.push(parseInt(match[1], 10))
@@ -81,8 +75,7 @@ const generateUniqueName = (
   const uniqueBaseName = `${baseName}(${nextNumber})`
 
   if (options.isFile) {
-    const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-    return `${uniqueBaseName}${realExt}.md`
+    return withMarkdownSuffix(uniqueBaseName, options.file.file_ext)
   }
   return uniqueBaseName
 }
@@ -208,16 +201,15 @@ export function useInlineEdit() {
     }
 
     // 计算新文件名
-    let newName: string
-    if (options.isFile) {
-      const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-      newName = `${trimmedValue}${realExt}.md`
-    } else {
-      newName = trimmedValue
-    }
+    const newName = options.isFile
+      ? withMarkdownSuffix(trimmedValue, options.file.file_ext)
+      : trimmedValue
 
-    // 如果没变化，直接退出
-    if (newName === options.file.name) {
+    // 如果没变化，直接退出（文件按显示名比较，避免扩展名大小写差异触发重命名）
+    const unchanged = options.isFile
+      ? stripFileExt(options.file.name, options.file.file_ext) === trimmedValue
+      : newName === options.file.name
+    if (unchanged) {
       exitEditMode(target)
       return
     }
@@ -327,15 +319,14 @@ export function useInlineEdit() {
 
       if (!trimmedValue) return
 
-      let newName: string
-      if (options.isFile) {
-        const realExt = options.file.file_ext === 'md' ? '' : '.' + options.file.file_ext
-        newName = `${trimmedValue}${realExt}.md`
-      } else {
-        newName = trimmedValue
-      }
+      const newName = options.isFile
+        ? withMarkdownSuffix(trimmedValue, options.file.file_ext)
+        : trimmedValue
 
-      if (newName === options.file.name) return
+      const unchanged = options.isFile
+        ? stripFileExt(options.file.name, options.file.file_ext) === trimmedValue
+        : newName === options.file.name
+      if (unchanged) return
 
       const uniqueName = generateUniqueName(newName, options, libraryStore)
       const newPath = `${options.file.base_path}/${uniqueName}`

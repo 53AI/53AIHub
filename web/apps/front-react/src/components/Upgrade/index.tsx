@@ -36,7 +36,7 @@ export const Upgrade = forwardRef<UpgradeRef, UpgradeProps>(({ onSuccess }, ref)
   const scrollbarRef = useRef<HTMLDivElement>(null)
 
   const [visible, setVisible] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [, setLoading] = useState(false)
   const [subscriptionOptions, setSubscriptionOptions] = useState<SubscriptionOption[]>([])
   const [activeGroupId, setActiveGroupId] = useState<string | number>('')
   const [activeTimeUnit, setActiveTimeUnit] = useState('month')

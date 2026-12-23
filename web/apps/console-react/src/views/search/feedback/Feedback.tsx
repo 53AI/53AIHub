@@ -1,4 +1,4 @@
-import { Table, Button, Tag, Tooltip, Select, Spin } from "antd";
+import { Table, Button, Tag, Tooltip, Select, Spin, message } from "antd";
 import { useEffect, useState, useRef } from "react";
 import { t } from "@/locales";
 import { feedbackApi } from "@/api/modules/feedback";
@@ -15,6 +15,7 @@ import { DateRangeFilter } from "@/components/Filter/date-range";
 import AskerFilter from "@/components/Filter/Asker";
 import { getLastTimeAsDay } from "@km/shared-utils";
 import { useEnterpriseStore } from "@/stores";
+import { useExportTask } from "@/hooks/useExportTask";
 
 interface FeedbackProps {
   agentId?: string | number;
@@ -60,20 +61,47 @@ export function Feedback({ agentId, type = "message" }: FeedbackProps) {
   const [tableLoading, setTableLoading] = useState(false);
   const feedbackConfigRef = useRef<FeedbackConfigDialogRef>(null);
   const feedbackDetailRef = useRef<DetailRef>(null);
-  const [configList, setConfigList] = useState<any>(null);
+  const [, setConfigList] = useState<any>(null);
   const [isCleared, setIsCleared] = useState(false);
   const [askerClearKey, setAskerClearKey] = useState(0);
   const [isClearIconAvailable, setIsClearIconAvailable] = useState(false);
+  const { exporting, startExport } = useExportTask();
+
+  // 按当前筛选条件导出全部反馈数据
+  const handleExport = () => {
+    if (!tableTotal) {
+      message.info(t("search-export.no_data"));
+      return;
+    }
+    startExport({
+      type: "feedback",
+      agent_id: String(agentId ?? ""),
+      uid: detailedForm.user_id ?? undefined,
+      filters: {
+        keyword: detailedForm.question || undefined,
+        feedback_type:
+          detailedForm.feedback_type === t("search-record.all")
+            ? undefined
+            : detailedForm.feedback_type,
+        reason:
+          detailedForm.reason === t("search-record.all")
+            ? undefined
+            : detailedForm.reason,
+        start_date: detailedDate[0],
+        end_date: detailedDate[1],
+      },
+    });
+  };
 
   const openFeedbackConfig = () => {
     feedbackConfigRef.current?.open();
   };
 
   // 获取反馈满意/不满意次数、数据统计时间
-  const loadFeedbackStatus = async () => {
+  const loadFeedbackStatus = async (dates = statisticsDate) => {
     const { stats } = await feedbackApi.getFeedbackStatus({
-      start_time: statisticsDate[0],
-      end_time: statisticsDate[1],
+      start_time: dates[0],
+      end_time: dates[1],
       agent_id: agentId || null,
     });
     setFeedbackListValues({
@@ -269,11 +297,11 @@ export function Feedback({ agentId, type = "message" }: FeedbackProps) {
     {
       title: t("operation"),
       key: "operation",
+      align: "right" as const,
       width: 60,
       render: (_: any, __: FeedbackDisplayItem, index: number) => (
         <IconAction
           variant="row"
-          className="invisible group-hover:visible"
           title={t("action.view")}
           onClick={() => handleOpenDetail(index)}
         >
@@ -319,8 +347,9 @@ export function Feedback({ agentId, type = "message" }: FeedbackProps) {
             value={statisticsDate}
             valueFormat={(date: Date) => new Date(date).getTime()}
             onChange={(val) => {
-              setStatisticsDate(val as [number, number]);
-              loadFeedbackStatus();
+              const newDates = val as [number, number];
+              setStatisticsDate(newDates);
+              loadFeedbackStatus(newDates);
             }}
           />
         </div>
@@ -456,6 +485,15 @@ export function Feedback({ agentId, type = "message" }: FeedbackProps) {
           >
             <SvgIcon name="clear" width="16px" />
           </Button>
+          <Button
+            className="flex-none"
+            icon={<SvgIcon name="download-one" width="16px" />}
+            loading={exporting}
+            disabled={!tableTotal}
+            onClick={handleExport}
+          >
+            {t("search-export.export")}
+          </Button>
         </div>
         <Spin spinning={tableLoading}>
           <div className="flex-1 overflow-y-auto bg-white rounded-lg mt-4">
@@ -472,7 +510,6 @@ export function Feedback({ agentId, type = "message" }: FeedbackProps) {
                 pageSize: detailedForm.limit,
                 current:
                   Math.floor(detailedForm.offset / detailedForm.limit) + 1,
-                showSizeChanger: true,
                 showQuickJumper: true,
                 showTotal: (total) => t("table_footer_text", { total }),
                 onChange: (page, pageSize) => {

@@ -22,7 +22,7 @@ export function EpubViewer({ url }: EpubViewerProps) {
   const [showToc, setShowToc] = useState(false)
   const [canGoPrev, setCanGoPrev] = useState(false)
   const [canGoNext, setCanGoNext] = useState(false)
-  const [currentTitle, setCurrentTitle] = useState('加载中...')
+  const [, setCurrentTitle] = useState('加载中...')
   const [tocItems, setTocItems] = useState<any[]>([])
   const [activeTocItem, setActiveTocItem] = useState('')
 
@@ -130,7 +130,7 @@ export function EpubViewer({ url }: EpubViewerProps) {
             setCanGoPrev(true)
             setCanGoNext(true)
           }
-        } catch (e) {
+        } catch (_e) {
           setCanGoPrev(true)
           setCanGoNext(true)
         }
@@ -184,7 +184,7 @@ export function EpubViewer({ url }: EpubViewerProps) {
       })
       renditionRef.current = rendition
 
-      let displayPromise
+      let displayPromise: Promise<unknown>
       if (useTocRef.current && tocItems.length > 0) {
         displayPromise = rendition.display(tocItems[0].href)
       } else if (spineItemsRef.current.length > 0) {

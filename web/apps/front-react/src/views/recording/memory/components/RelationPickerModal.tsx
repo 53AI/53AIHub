@@ -14,7 +14,7 @@ import { allEntityTypesParam } from './utils';
 // 「添加关联」选实体弹窗:tab 按 schema 顺序展开(全部 / 人物 / 事项 / 风险 / 原则),
 // 搜索 + 表格 + 分页 + 底部「已选择 X 个 / 取消 / 确定」。
 // excludeEntityId 在编辑模式下传入当前实体 id,避免把实体链到自己。
-// excludeFactsIds 传入当前实体已关联的实体 id 列表(已保存的 facts + 暂存中的 picks),
+// excludeFactsIds 传入当前实体已关联的实体 id 列表(已保存的 associated_memories + 暂存中的 picks),
 // 弹窗里禁用这些行,避免重复添加。
 export function RelationPickerModal({
   open,

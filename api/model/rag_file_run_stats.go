@@ -205,7 +205,7 @@ func UpdateFileCleaningRuleInfoHelper(db *gorm.DB, fileID int64, runID string, s
 	if len(jobs) > 0 {
 		allStandalone := true
 		for _, j := range jobs {
-			if !isStandalonePipelineJobType(j.Type) {
+			if !IsStandalonePipelineJobType(j.Type) {
 				allStandalone = false
 				break
 			}
@@ -237,8 +237,8 @@ func UpdateFileCleaningRuleInfoHelper(db *gorm.DB, fileID int64, runID string, s
 	pipelineID := int64(0)
 
 	for _, job := range jobs {
-		// 独立管线 job（图谱/wiki 独立任务）不参与文件详情统计
-		if isStandalonePipelineJobType(job.Type) {
+		// 独立管线 job（图谱/wiki/ES 对账等独立任务）不参与文件详情统计
+		if IsStandalonePipelineJobType(job.Type) {
 			continue
 		}
 		countedJobs++
@@ -295,7 +295,7 @@ func UpdateFileCleaningRuleInfoHelper(db *gorm.DB, fileID int64, runID string, s
 	currentIndex := -1
 	for i := range jobs {
 		job := &jobs[i]
-		if isStandalonePipelineJobType(job.Type) {
+		if IsStandalonePipelineJobType(job.Type) {
 			continue
 		}
 		if job.Status != RagJobStatusSuccess {
@@ -318,7 +318,7 @@ func UpdateFileCleaningRuleInfoHelper(db *gorm.DB, fileID int64, runID string, s
 	if currentIndex >= 0 {
 		for i := currentIndex + 1; i < len(jobs); i++ {
 			job := &jobs[i]
-			if isStandalonePipelineJobType(job.Type) {
+			if IsStandalonePipelineJobType(job.Type) {
 				continue
 			}
 			if job.Status == RagJobStatusPending || job.Status == RagJobStatusProcessing || job.Status == RagJobStatusPaused {
@@ -462,16 +462,6 @@ func ExtractFileIDFromJob(job *RagJob) int64 {
 		}
 	}
 	return 0
-}
-
-// isStandalonePipelineJobType 判断是否为独立管线 job 类型（图谱/ Wiki 独立任务）。
-// 独立管线 job 不计入文件详情（cleaning_rule_info）的 RAG 管线统计，避免污染文件 run_status。
-func isStandalonePipelineJobType(jobType string) bool {
-	switch jobType {
-	case "graph_pipeline_generation", "wiki_page_vectorization", "wiki_page_generation":
-		return true
-	}
-	return false
 }
 
 func getStepDisplayName(stepKey string) string {

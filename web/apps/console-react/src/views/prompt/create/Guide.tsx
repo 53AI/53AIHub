@@ -167,7 +167,7 @@ export function GuideView() {
       setUseCaseList(newCaseList);
       syncToStore(newCaseList, useSceneList);
       onCaseCancel();
-    } catch (error) {
+    } catch (_error) {
       // Validation failed
     }
   };
@@ -237,7 +237,7 @@ export function GuideView() {
       setUseSceneList(newSceneList);
       syncToStore(useCaseList, newSceneList);
       onSceneCancel();
-    } catch (error) {
+    } catch (_error) {
       // Validation failed
     }
   };

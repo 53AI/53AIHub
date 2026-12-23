@@ -84,8 +84,9 @@ export function KnowledgeLibrary() {
     {
       title: t('operation'),
       key: 'operation',
+      align: "right" as const,
       render: () => (
-        <div className="flex gap-2">
+        <div className="flex justify-end gap-2">
           <Button type="link">{t('action_view')}</Button>
           <Button type="link">{t('action_edit')}</Button>
           <Button type="link" danger>{t('action_delete')}</Button>
@@ -104,7 +105,7 @@ export function KnowledgeLibrary() {
           placeholder={t('library.search_placeholder')}
           className="w-[300px]"
         />
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => message.info(t('coming_soon'))}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => message.info(t('feature_coming_soon'))}>
           {t('action_add')}
         </Button>
       </div>

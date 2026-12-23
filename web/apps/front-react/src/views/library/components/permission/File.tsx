@@ -34,11 +34,18 @@ export default function FilePermission({
   // 正确订阅 Zustand store 的响应式属性
   const files = useLibraryStore((state) => state.files);
   const currentFileId = useLibraryStore((state) => state.currentFileId);
+  const currentFileDetail = useLibraryStore((state) => state.currentFileDetail);
   const libraryId = useLibraryStore((state) => state.library?.id);
 
   const currentFile = useMemo(() => {
-    return files.find((item) => item.id === currentFileId);
-  }, [files, currentFileId]);
+    // 优先取 files；深链接直接打开的文件层级深、不在按层懒加载的 files 里时，
+    // 兜底详情缓存（setCurrentFileId 把详情存进 currentFileDetail，不动 files），
+    // 否则 currentPermission 拿到 undefined，导出/历史/删除等按钮会被误判为无权限。
+    const fromFiles = files.find((item) => item.id === currentFileId);
+    if (fromFiles) return fromFiles;
+    if (currentFileDetail?.id === currentFileId) return currentFileDetail;
+    return undefined;
+  }, [files, currentFileId, currentFileDetail]);
 
   const currentPermission = useMemo(() => {
     return typeof permission === "undefined"

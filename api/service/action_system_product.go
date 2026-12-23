@@ -233,6 +233,11 @@ func (s *ActionRuntimeService) detectInsightActionOpportunities(ctx context.Cont
 		}
 		return nil, err
 	}
+
+	background.MaterialContext, err = recordingActionMaterialContext(ctx, eid, userID, file, background.MaterialContext, true)
+	if err != nil {
+		return nil, err
+	}
 	registry := actionCapabilityRegistry()
 	config, err := model.ValidateOrCreateRecordingConfig(eid)
 	if err != nil {
@@ -246,7 +251,9 @@ func (s *ActionRuntimeService) detectInsightActionOpportunities(ctx context.Cont
 		InsightGeneration: file.InsightGeneration,
 		InsightSummary:    insight,
 		MaterialContext:   background.MaterialContext,
-		SourceRefs:        actionSourceRefsDomain(sourceRefs),
+
+		ContextOnly: actionOpportunityPersonalizationContextForMeeting(ctx, eid, userID, file.ID, *background),
+		SourceRefs:  actionSourceRefsDomain(sourceRefs),
 		EvidenceRefs: []actionsystem.EvidenceRef{
 			{SourceType: model.SourceTypeInsight, SourceID: sourceInsightID, Excerpt: truncateActionText(insight, maxOpportunityExcerpt)},
 			{SourceType: model.SourceTypeMeeting, SourceID: sourceMeetingID, Excerpt: truncateActionText(background.MaterialContext, maxOpportunityExcerpt)},
@@ -710,12 +717,28 @@ func (s *ActionRuntimeService) UpdateActionPlan(ctx context.Context, eid, userID
 // enrichActionBaselineContext 在确认 Action 时补齐基础经营档案，并冻结到 ContextJSON。
 // 已存在的会议背景或用户补充背景优先；跨会议资料只供 context_only，不作为当前任务的事实证据。
 func enrichActionBaselineContext(ctx context.Context, eid, userID int64, snapshot *InsightActionContextSnapshot) {
+	if strings.TrimSpace(snapshot.PersonalMemory) == "" {
+		snapshot.PersonalMemory = loadActionSmartMemory(ctx, eid, userID)
+	}
 	if strings.TrimSpace(snapshot.Background.PersonalInfo) == "" {
 		snapshot.Background.PersonalInfo = truncateActionText(loadInsightPersonalContext(ctx, eid, userID, snapshot.SourceFileID).formatted(), 4000)
 	}
 	if strings.TrimSpace(snapshot.Background.CompanyInfo) == "" {
 		if enterprise, err := model.GetEnterpriseByID(eid); err == nil {
 			snapshot.Background.CompanyInfo = truncateActionText(formatCompanyBackground(enterprise), 4000)
+		}
+	}
+	if snapshot.SourceFileID > 0 {
+		if strings.TrimSpace(snapshot.DecisionContext) == "" {
+			decisionContext, err := buildActionDecisionContext(ctx, eid, userID, snapshot)
+			if err != nil {
+				logger.Warnf(ctx, "【行动上下文】编译会议决策上下文失败 eid=%d userID=%d fileID=%d err=%v", eid, userID, snapshot.SourceFileID, err)
+			} else {
+				snapshot.DecisionContext = decisionContext
+			}
+		}
+		if strings.TrimSpace(snapshot.DiscussionContext) == "" {
+			snapshot.DiscussionContext = loadMeetingDiscussionContext(ctx, eid, userID, snapshot.SourceFileID)
 		}
 	}
 }
@@ -749,23 +772,7 @@ func (s *ActionRuntimeService) ConfirmActionPlanWithSupplementalInfo(ctx context
 	if !actionCapabilityRegistry().Available(opportunityCapabilities(opportunity)) {
 		return nil, ErrActionCapabilityUnavailable
 	}
-	sourceContext, err := s.sourceContextForOpportunity(ctx, eid, userID, opportunity)
-	if err != nil {
-		return nil, err
-	}
-	runtimeConfig := s.config()
-	if err := validateRuntimeConfig(runtimeConfig, ActionTypeExecutePlan); err != nil {
-		return nil, err
-	}
-	snapshot := sourceContext.Snapshot
-	enrichActionBaselineContext(ctx, eid, userID, &snapshot)
-	snapshot.CapturedAt = time.Now().UTC().UnixMilli()
-	snapshot.SupplementalInfo = supplementalInfo
-	contextJSON, err := json.Marshal(snapshot)
-	if err != nil {
-		return nil, fmt.Errorf("serialize action context: %w", err)
-	}
-	// 幂等：Plan 已 confirmed 且有既有 Run → 直接返回，不新建 Task/Run（弱网重复 confirm）。
+	// 幂等重试先返回既有 Run，避免重复检索历史记忆、知识库和会议探讨上下文。
 	if aggregate.Record.Status == model.ActionPlanStatusConfirmed && strings.TrimSpace(aggregate.Record.ActionID) != "" {
 		if action, taskErr := model.GetActionForUser(ctx, eid, userID, aggregate.Record.ActionID); taskErr == nil {
 			runs, listErr := model.ListActionRunsByAction(ctx, eid, action.ActionID)
@@ -788,6 +795,22 @@ func (s *ActionRuntimeService) ConfirmActionPlanWithSupplementalInfo(ctx context
 				return &ActionPlanConfirmationView{Plan: planView, Action: actionView, Run: runView}, nil
 			}
 		}
+	}
+	sourceContext, err := s.sourceContextForOpportunity(ctx, eid, userID, opportunity)
+	if err != nil {
+		return nil, err
+	}
+	runtimeConfig := s.config()
+	if err := validateRuntimeConfig(runtimeConfig, ActionTypeExecutePlan); err != nil {
+		return nil, err
+	}
+	snapshot := sourceContext.Snapshot
+	enrichActionBaselineContext(ctx, eid, userID, &snapshot)
+	snapshot.CapturedAt = time.Now().UTC().UnixMilli()
+	snapshot.SupplementalInfo = supplementalInfo
+	contextJSON, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("serialize action context: %w", err)
 	}
 	actionID, err := model.GenerateActionID()
 	if err != nil {
@@ -895,7 +918,7 @@ func opportunityAggregate(eid, userID int64, opportunity actionsystem.ActionOppo
 		AIExecutableScore: opportunity.AIExecutableScore, RiskLevel: opportunity.RiskLevel, Priority: opportunity.Priority, Status: model.ActionOpportunityStatusCandidate,
 	}}
 	for index, item := range opportunity.Deliverables {
-		aggregate.Deliverables = append(aggregate.Deliverables, &model.ActionOpportunityDeliverableRecord{Type: item.Type, Title: item.Title, SortOrder: index})
+		aggregate.Deliverables = append(aggregate.Deliverables, &model.ActionOpportunityDeliverableRecord{Type: item.Type, Title: item.Title, Format: string(item.Format), SortOrder: index})
 	}
 	for _, key := range opportunity.RequiredCapabilities {
 		status := string(actionsystem.CapabilityUnavailable)
@@ -945,7 +968,7 @@ func planAggregate(eid, userID int64, plan actionsystem.ActionPlan) *model.Actio
 func opportunityDomain(aggregate *model.ActionOpportunityAggregate) actionsystem.ActionOpportunity {
 	result := actionsystem.ActionOpportunity{ID: aggregate.Record.OpportunityID, SourceType: aggregate.Record.SourceType, SourceID: aggregate.Record.SourceID, SourceInsightID: aggregate.Record.SourceInsightID, SourceMeetingID: aggregate.Record.SourceMeetingID, InsightGeneration: aggregate.Record.InsightGeneration, Title: aggregate.Record.Title, Type: actionsystem.OpportunityType(aggregate.Record.OpportunityType), TypeLabel: aggregate.Record.TypeLabel, Reason: aggregate.Record.Reason, Objective: aggregate.Record.Objective, DisplayDeliverable: aggregate.Record.DisplayDeliverable, HumanDependency: aggregate.Record.HumanDependency, AIExecutableScore: aggregate.Record.AIExecutableScore, RiskLevel: aggregate.Record.RiskLevel, Priority: aggregate.Record.Priority, SourceRefs: actionSourceRefsDomain(aggregate.SourceRefs)}
 	for _, item := range aggregate.Deliverables {
-		result.Deliverables = append(result.Deliverables, actionsystem.Deliverable{Type: item.Type, Title: item.Title})
+		result.Deliverables = append(result.Deliverables, actionsystem.Deliverable{Type: item.Type, Title: item.Title, Format: actionsystem.DeliverableFormat(item.Format)})
 	}
 	for _, item := range aggregate.Capabilities {
 		result.RequiredCapabilities = append(result.RequiredCapabilities, item.Capability)
@@ -1095,6 +1118,17 @@ func actionPlanDomain(aggregate *model.ActionPlanAggregate) actionsystem.ActionP
 	return plan
 }
 
+func actionPlanAllowsDeepResearch(plan actionsystem.ActionPlan) bool {
+	for _, permission := range plan.Permissions {
+		if permission.Capability == actionsystem.CapabilityDeepResearch &&
+			permission.Resource == "public_web" &&
+			permission.Approval == "pre-authorized" {
+			return true
+		}
+	}
+	return false
+}
+
 func buildActionPlanPrompt(opportunity actionsystem.ActionOpportunity, plan actionsystem.ActionPlan, contract canonicalPrimaryArtifactContract) string {
 	var builder strings.Builder
 	builder.WriteString("这是一个已经由用户确认的二号总裁 Action。请按以下 ActionPlan 执行，不要把人工待办、对外承诺或尚未确认的建议写成已发生事实。\n\n")
@@ -1106,7 +1140,18 @@ func buildActionPlanPrompt(opportunity actionsystem.ActionOpportunity, plan acti
 	for _, item := range plan.Deliverables {
 		builder.WriteString("- " + item.Type + "：" + item.Title + "\n")
 	}
-	builder.WriteString("如果执行过程中发现输入不足，只能标注缺口，不能改成另一个目标或交付物。\n</action_intent>\n\n")
+	builder.WriteString("若缺少关键输入：优先通过已授权上下文补齐；只有在 Plan 明确授权公开资料研究时，才可使用公开资料核验补齐。其他无法可靠补齐的内容列为待确认缺口。不得虚构，也不得擅自更换目标或交付物。\n</action_intent>\n\n")
+	builder.WriteString("<action_brief>\n")
+	builder.WriteString("服务对象：从已确认的 Plan 和原始证据识别谁会实际使用成果；未明确时写待确认，不把登录用户或已绑定的发言人自动认定为负责人。\n")
+	builder.WriteString("实际使用场景：围绕本次具体客户、事项、项目或经营障碍，说明成果用于哪一步判断、沟通或内部准备。\n")
+	builder.WriteString("交付要求：提供可直接使用的分析、方案、材料或决策依据，不要以泛泛而谈的行业建议和常识填充；事实不足时列具体缺口。\n")
+	researchAuthorized := actionPlanAllowsDeepResearch(plan)
+	if researchAuthorized {
+		builder.WriteString("公开资料研究权限：已授权（只读公开资料）。研究涉及当前市场、行业、企业、客户、竞品、产品、政策、价格或技术信息时，使用实时网页搜索，优先一手来源并核验关键事实。搜索查询只使用公开主体名和必要关键词，不得把会议转写、内部报价/利润/合同条款或长期记忆直接发送到外部搜索。\n")
+	} else {
+		builder.WriteString("公开资料研究权限：未授权。不得调用网页搜索；如果目标依赖当前外部信息，将具体缺口列为待确认，不要用常识或推测补齐。\n")
+	}
+	builder.WriteString("验收依据：严格遵循用户确认的交付物与验收标准，不凭空增加任务。\n</action_brief>\n\n")
 	builder.WriteString("<action_plan>\n目标：" + plan.Objective + "\nPlan业务背景（含待核实线索）：" + plan.Background + "\n范围：" + plan.Scope + "\n")
 	builder.WriteString("交付物：\n")
 	for _, item := range plan.Deliverables {
@@ -1135,7 +1180,7 @@ func buildActionPlanPrompt(opportunity actionsystem.ActionOpportunity, plan acti
 	}
 	builder.WriteString("当前 Run 只产出一个 Primary Business Artifact：\n")
 	builder.WriteString("标题：" + contract.Title + "\n格式：" + strings.ToUpper(string(contract.Format)) + "\n文件名：" + contract.Filename + "\n")
-	builder.WriteString("只生成这一个文件，检查清单、附录、数据表都作为它的一部分；真实格式必须与扩展名一致（不允许把 txt/csv/markdown 改扩展名）。不要调用 LibreOffice、GUI、预览或转换命令——Host 负责真实性校验、Host 侧的 canonical 命名、Artifact Persist 和 PDF 预览。生成后立即结束。")
+	builder.WriteString("只生成这一个文件，检查清单、附录、数据表和参考资料都作为它的一部分；真实格式必须与扩展名一致（不允许把 txt/csv/markdown 改扩展名）。不要调用 LibreOffice、GUI、预览或转换命令——Host 负责真实性校验、Host 侧的 canonical 命名、Artifact Persist 和 PDF 预览。文件生成后必须重新读取成果，按用户确认的验收标准检查内容、证据、逻辑和实际可用性，发现问题就修订一次，再结束。")
 	return builder.String()
 }
 

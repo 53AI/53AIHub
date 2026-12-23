@@ -13,7 +13,7 @@ import (
 )
 
 // Version 硬编码的系统版本号
-var Version = "v0.5.5"
+var Version = "v0.5.8"
 
 var chinaTimeZone = time.FixedZone("UTC+8", 8*60*60)
 
@@ -77,6 +77,18 @@ var SLOW_SQL_THRESHOLD_MS = env.Int("SLOW_SQL_THRESHOLD_MS", 200)
 var DebugEnabled = env.Bool("DEBUG", false)
 var OnlyOneLogFile = env.Bool("ONLY_ONE_LOG_FILE", false)
 
+// 链路追踪：阿里云 SLS 可观测链路（OTel SDK + SLS PutLogs 直写）。
+// TRACING_ENABLED=false（默认）时全部功能关闭且零开销。
+var TracingEnabled = env.Bool("TRACING_ENABLED", false)
+var TracingSampleRate = env.Float64("TRACING_SAMPLE_RATE", 1.0)
+var AliyunSLSServiceName = env.String("ALIYUN_SLS_SERVICE_NAME", "53AIHub")
+var AliyunSLSEndpoint = env.String("ALIYUN_SLS_ENDPOINT", "cn-hangzhou.log.aliyuncs.com")
+var AliyunSLSAccessKeyID = env.String("ALIYUN_SLS_ACCESS_KEY_ID", "")
+var AliyunSLSAccessKeySecret = env.String("ALIYUN_SLS_ACCESS_KEY_SECRET", "")
+var AliyunSLSProject = env.String("ALIYUN_SLS_PROJECT", "service-trace-log")
+var AliyunSLSLogstore = env.String("ALIYUN_SLS_LOGSTORE", "service-trace-traces")
+var AliyunSLSRegion = env.String("ALIYUN_SLS_REGION", "cn-hangzhou")
+
 // RAG source weights are rank-fusion experiment knobs. They are deliberately
 // environment-configurable so relevance can be tuned against a query set
 // without changing the retrieval contract.
@@ -86,6 +98,7 @@ var RAGSourceWeightWeb = env.Float64("RAG_SOURCE_WEIGHT_WEB", 1.0)
 var RAGSourceFusionRankConstant = env.Int("RAG_SOURCE_FUSION_RANK_CONSTANT", 60)
 var StartTime = formatChinaTime(time.Now(), "2006-01-02 15:04:05")
 var IS_SAAS = env.Bool("IS_SAAS", false)
+var StorageEnforcementEnabled = env.Bool("STORAGE_ENFORCEMENT_ENABLED", false)
 var ENTERPRISE_APPLY_AUTO_APPROVE = env.Bool("ENTERPRISE_APPLY_AUTO_APPROVE", true) // 默认自动批准企业申请
 var ApiHost = env.String("API_HOST", "http://127.0.0.1:3000")
 var SERVER_PORT = env.String("PORT", "3000")
@@ -113,6 +126,12 @@ var SchemaMigrateGuardEnabled = env.Bool("SCHEMA_MIGRATE_GUARD_ENABLED", true)
 var SchemaMigrateGuardMaxWaitSeconds = env.Int("SCHEMA_MIGRATE_GUARD_MAX_WAIT_SECONDS", 600)
 var SchemaMigrateGuardPollSeconds = env.Int("SCHEMA_MIGRATE_GUARD_POLL_SECONDS", 10)
 
+var LICENSE_KEY = env.String("LICENSE_KEY", "")
+var HUAWEI_AUTH_CODE = env.String("HUAWEI_AUTH_CODE", "")
+var LICENSE_DOMAIN = env.String("LICENSE_DOMAIN", "a.example.com")
+var LICENSE_VERIFY_URL = env.String("LICENSE_VERIFY_URL", "")
+var LICENSE_VERIFY_TIMEOUT_SECONDS = env.Int("LICENSE_VERIFY_TIMEOUT_SECONDS", 10)
+
 var ADMIN_EMAIL = env.String("ADMIN_EMAIL", "admin@53ai.com")
 var ADMIN_MOBILE = env.String("ADMIN_MOBILE", "")
 var ADMIN_PASSWORD = env.String("ADMIN_PASSWORD", "admin888")
@@ -136,7 +155,13 @@ func RedisIdleTimeoutMinutes() int  { return env.Int("REDIS_IDLE_TIMEOUT_MINUTES
 func RedisMaxConnAgeMinutes() int   { return env.Int("REDIS_MAX_CONN_AGE_MINUTES", 30) }
 
 var MAX_UPLOAD_FILE_SIZE_STRING = env.String("MAX_UPLOAD_FILE_SIZE", "30MB")
-var MAX_UPLOAD_FILE_SIZE, _ = helper.ParseSize(MAX_UPLOAD_FILE_SIZE_STRING)
+var MAX_UPLOAD_FILE_SIZE = func() int64 {
+	size, err := helper.ParseSize(MAX_UPLOAD_FILE_SIZE_STRING)
+	if err != nil || size <= 0 {
+		panic("invalid MAX_UPLOAD_FILE_SIZE: " + MAX_UPLOAD_FILE_SIZE_STRING)
+	}
+	return size
+}()
 
 var CHANNEL_RETRY_TIMES = env.Int64("CHANNEL_RETRY_TIMES", 3)
 var EnforceIncludeUsage = env.Bool("ENFORCE_INCLUDE_USAGE", false)

@@ -258,7 +258,6 @@ export function SystemLogRefactoredPage() {
           current: currentPage,
           pageSize: urlState.limit,
           total,
-          showSizeChanger: true,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
           showTotal: (total) => t("table_footer_text", { total }),
         }}

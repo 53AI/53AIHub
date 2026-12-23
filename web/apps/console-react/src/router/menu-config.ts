@@ -84,7 +84,14 @@ export const menuTree: MenuItemConfig[] = [
         title: 'module.ai_toolbox',
         icon: 'toolkit_v2',
         visible: (ctx: VisibilityContext) =>checkVersion(VERSION_MODULE.AILINK),
-      }
+      },
+      {
+        path: '/recording',
+        name: 'Recording',
+        title: 'module.recording',
+        icon: 'voice_filled',
+        visible: () => checkVersion(VERSION_MODULE.RECORDING),
+      },
     ],
   },
   {
@@ -136,6 +143,13 @@ export const menuTree: MenuItemConfig[] = [
         icon: 'platform',
       },
       {
+        path: '/sso',
+        name: 'SSO',
+        title: 'sso.title',
+        icon: 'sso',
+        visible: (ctx: VisibilityContext) => !ctx.isOpLocalEnv && !ctx.isIndependent,
+      },
+      {
         path: '/SMTP',
         name: 'SMTP',
         title: 'module.SMTP',
@@ -147,6 +161,12 @@ export const menuTree: MenuItemConfig[] = [
         name: 'SystemLog',
         title: 'module.system_log',
         icon: 'system_log',
+      },
+      {
+        path: '/capacity',
+        name: 'CapacityManagement',
+        title: 'capacity.title',
+        icon: 'data-filled',
       },
     ],
   },
@@ -179,6 +199,11 @@ export const hiddenRoutes: MenuItemConfig[] = [
   {
     path: '/info',
     name: 'Info',
+    hidden: true,
+  },
+  {
+    path: '/domain',
+    name: 'Domain',
     hidden: true,
   },
   {
@@ -257,6 +282,12 @@ export const hiddenRoutes: MenuItemConfig[] = [
           path: '/assistant/app-setting',
           name: 'AssistantAppSetting',
           title: '文档应用设置',
+          hidden: true,
+        },
+        {
+          path: '/graph',
+          name: 'Graph',
+          title: 'module.knowledge_graph',
           hidden: true,
         },
         {

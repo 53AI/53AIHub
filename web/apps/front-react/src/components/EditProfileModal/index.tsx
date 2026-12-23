@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import { Avatar, Input, Modal, Spin, message } from "antd";
-import { useUserStore } from "@/stores/modules/user";
-import { CropperDialog, type CropperDialogRef } from "@/components/CropperDialog";
-import { t } from "@/locales";
+import { Avatar, Input, Modal, message, Spin } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { CropperDialog, type CropperDialogRef } from '@/components/CropperDialog'
+import { t } from '@/locales'
+import { useUserStore } from '@/stores/modules/user'
 
 export interface EditProfileModalProps {
-  open: boolean;
-  onClose: () => void;
+  open: boolean
+  onClose: () => void
   /** 保存成功后的回调（全局弹窗用于解除后续自动弹出） */
-  onSuccess?: () => void;
+  onSuccess?: () => void
   /** 顶部提示文案，如「检测到昵称异常，请修改」 */
-  alertText?: string;
+  alertText?: string
   /** 弹窗标题，默认「编辑个人信息」 */
-  title?: string;
+  title?: string
 }
 
 /**
@@ -24,49 +24,53 @@ export function EditProfileModal({
   onClose,
   onSuccess,
   alertText,
-  title,
+  title
 }: EditProfileModalProps) {
-  const userStore = useUserStore();
-  const cropperRef = useRef<CropperDialogRef>(null);
-  const [avatarUploading, setAvatarUploading] = useState(false);
-  const [form, setForm] = useState({ nickname: "", avatar: "" });
+  const userStore = useUserStore()
+  const cropperRef = useRef<CropperDialogRef>(null)
+  const [avatarUploading, setAvatarUploading] = useState(false)
+  const [form, setForm] = useState({ nickname: '', avatar: '' })
 
   // 每次打开都用最新的用户信息回填，避免上次残留
   useEffect(() => {
-    if (!open) return;
+    if (!open) return
     setForm({
-      nickname: userStore.info.nickname || "",
-      avatar: userStore.info.avatar || "",
-    });
-  }, [open, userStore.info.nickname, userStore.info.avatar]);
+      nickname: userStore.info.nickname || '',
+      avatar: userStore.info.avatar || ''
+    })
+  }, [open, userStore.info.nickname, userStore.info.avatar])
 
   const handleChangeAvatar = () => {
-    if (avatarUploading) return;
-    cropperRef.current?.uploadFile();
-  };
+    if (avatarUploading) return
+    cropperRef.current?.uploadFile()
+  }
 
   const handleCropperConfirm = (data: { url: string }) => {
-    setForm((prev) => ({ ...prev, avatar: data.url }));
-  };
+    setForm((prev) => ({ ...prev, avatar: data.url }))
+  }
 
   const handleSave = async () => {
-    if (!form.nickname.trim()) return;
-    await userStore.update(form);
-    message.success(t("status.updated"));
-    onClose();
-    onSuccess?.();
-  };
+    if (!form.nickname.trim()) return
+    try {
+      await userStore.update(form)
+      message.success(t('status.updated'))
+      onClose()
+      onSuccess?.()
+    } catch {
+      // 保存失败时保留弹窗与已填内容，由调用方（store/api）给出错误提示
+    }
+  }
 
   return (
     <>
       <Modal
         open={open}
-        title={title ?? t("action.edit") + t("profile.info")}
+        title={title ?? t('action.edit') + t('profile.info')}
         onCancel={onClose}
         onOk={handleSave}
         okButtonProps={{
           disabled: !form.nickname.trim(),
-          loading: avatarUploading,
+          loading: avatarUploading
         }}
       >
         {alertText && (
@@ -75,9 +79,7 @@ export function EditProfileModal({
           </div>
         )}
         <div className="mt-4">
-          <div className="w-[73px] text-regular text-opacity-80">
-            {t("form.avatar")}
-          </div>
+          <div className="w-[73px] text-regular text-opacity-80">{t('form.avatar')}</div>
           <div
             className="mt-3 relative rounded-full w-[60px] h-[60px] overflow-hidden cursor-pointer"
             onClick={handleChangeAvatar}
@@ -87,23 +89,19 @@ export function EditProfileModal({
             </Spin>
             {!avatarUploading && (
               <div className="absolute bottom-0 left-0 right-0 h-5 flex justify-center items-center bg-black/60 text-white/80 text-xs">
-                {t("form.change")}
+                {t('form.change')}
               </div>
             )}
           </div>
         </div>
         <div className="mt-6">
-          <div className="w-[73px] text-regular text-opacity-80">
-            {t("form.nickname")}
-          </div>
+          <div className="w-[73px] text-regular text-opacity-80">{t('form.nickname')}</div>
           <Input
             className="mt-3 flex-1"
             maxLength={15}
             showCount
             value={form.nickname}
-            onChange={(e) =>
-              setForm((prev) => ({ ...prev, nickname: e.target.value }))
-            }
+            onChange={(e) => setForm((prev) => ({ ...prev, nickname: e.target.value }))}
           />
         </div>
       </Modal>
@@ -115,7 +113,7 @@ export function EditProfileModal({
         limitSize={2}
       />
     </>
-  );
+  )
 }
 
-export default EditProfileModal;
+export default EditProfileModal

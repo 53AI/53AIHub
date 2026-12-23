@@ -46,7 +46,7 @@ export const AuthListDrawer = forwardRef<
     name: "",
   });
   const [tableData, setTableData] = useState<AgentData[]>([]);
-  const [tableTotal, setTableTotal] = useState(0);
+  const [, setTableTotal] = useState(0);
   const [tableLoading, setTableLoading] = useState(false);
   const [originData, setOriginData] = useState<Record<string, any>>({});
   const [authorizeOpen, setAuthorizeOpen] = useState(false);
@@ -67,13 +67,9 @@ export const AuthListDrawer = forwardRef<
     }
   }, [filterForm, originData.provider_type]);
 
-  const refresh = useCallback(() => {
-    return loadList();
-  }, [loadList]);
-
   const open = useCallback(
     async (options: { data?: Record<string, any>; type?: number } = {}) => {
-      const { data = {}, type = PROVIDER_VALUES.DIFY } = options;
+      const { data = {} } = options;
       setFilterForm({ name: "" });
       setOriginData(data);
       setTableData([]);
@@ -186,7 +182,7 @@ export const AuthListDrawer = forwardRef<
       align: "right" as const,
       fixed: "end" as const,
       render: (_: any, row: AgentData) => (
-        <div className="flex gap-2 opacity-0 group-hover:opacity-100">
+        <div className="flex justify-end gap-2">
           <IconAction
             variant="row"
             title={t("action.edit")}

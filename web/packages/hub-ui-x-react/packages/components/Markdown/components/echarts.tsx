@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
-import Icon from '../../Icon/index.tsx';
+import Icon from '../../Icon';
 import { copyToClip } from '../../../utils/copy';
 import { downloadPng } from '../../../utils/download';
 import { showMessage } from '../../../utils/message';

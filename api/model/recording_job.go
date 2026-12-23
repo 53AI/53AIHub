@@ -2,6 +2,7 @@ package model
 
 import (
 	"crypto/sha256"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,7 +12,38 @@ import (
 
 	"github.com/53AI/53AIHub/config"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
+
+// RecordingClientTranscriptJSON uses a large text column without tying the model to MySQL.
+type RecordingClientTranscriptJSON string
+
+func (RecordingClientTranscriptJSON) GormDataType() string { return "string" }
+
+func (value *RecordingClientTranscriptJSON) Scan(src interface{}) error {
+	switch v := src.(type) {
+	case nil:
+		*value = ""
+	case string:
+		*value = RecordingClientTranscriptJSON(v)
+	case []byte:
+		*value = RecordingClientTranscriptJSON(string(v))
+	default:
+		return fmt.Errorf("cannot scan %T into RecordingClientTranscriptJSON", src)
+	}
+	return nil
+}
+
+func (value RecordingClientTranscriptJSON) Value() (driver.Value, error) {
+	return string(value), nil
+}
+
+func (RecordingClientTranscriptJSON) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "mysql" {
+		return "longtext"
+	}
+	return "text"
+}
 
 const (
 	RecordingJobStatusIdle                 = "idle"
@@ -39,37 +71,38 @@ const (
 )
 
 type RecordingJob struct {
-	ID                       int64  `json:"id" gorm:"primaryKey;autoIncrement"`
-	Eid                      int64  `json:"eid" gorm:"not null;index:idx_recording_jobs_eid_user_status,priority:1;index:idx_recording_jobs_eid_library_status,priority:1"`
-	OwnerInstance            string `json:"owner_instance" gorm:"size:64;not null;default:'';index"`
-	UserID                   int64  `json:"user_id" gorm:"not null;index:idx_recording_jobs_eid_user_status,priority:2"`
-	LibraryID                int64  `json:"library_id" gorm:"not null;index:idx_recording_jobs_eid_library_status,priority:2"`
-	DestinationFolderFileID  int64  `json:"destination_folder_file_id" gorm:"not null;default:0;index"`
-	Title                    string `json:"title" gorm:"size:255;not null;default:''"`
-	Status                   string `json:"status" gorm:"size:32;not null;default:'idle';index:idx_recording_jobs_eid_user_status,priority:3;index:idx_recording_jobs_eid_library_status,priority:3"`
-	TargetFormat             string `json:"target_format" gorm:"size:20;not null;default:'m4a'"`
-	SourceMimeType           string `json:"source_mime_type" gorm:"size:128;not null;default:''"`
-	UploadIntervalMs         int64  `json:"upload_interval_ms" gorm:"not null;default:3000"`
-	MaxDurationMs            int64  `json:"max_duration_ms" gorm:"not null;default:28800000"`
-	StartedAt                int64  `json:"started_at" gorm:"not null;default:0"`
-	PausedAt                 int64  `json:"paused_at" gorm:"not null;default:0"`
-	ResumedAt                int64  `json:"resumed_at" gorm:"not null;default:0"`
-	EndedAt                  int64  `json:"ended_at" gorm:"not null;default:0"`
-	LastActiveAt             int64  `json:"last_active_at" gorm:"not null;default:0"`
-	TotalRecordedMs          int64  `json:"total_recorded_ms" gorm:"not null;default:0"`
-	UploadedRecordedMs       int64  `json:"uploaded_recorded_ms" gorm:"not null;default:0"`
-	SegmentCount             int64  `json:"segment_count" gorm:"not null;default:0"`
-	UploadedSegmentCount     int64  `json:"uploaded_segment_count" gorm:"not null;default:0"`
-	LastSegmentIndex         int64  `json:"last_segment_index" gorm:"not null;default:-1"`
-	NextExpectedSegmentIndex int64  `json:"next_expected_segment_index" gorm:"not null;default:0"`
-	LastAcceptedSegmentIndex int64  `json:"last_accepted_segment_index" gorm:"not null;default:-1"`
-	RecoveryState            string `json:"recovery_state" gorm:"size:32;not null;default:'ready'"`
-	RecoveryError            string `json:"recovery_error" gorm:"type:text"`
-	LastRecoveredAt          int64  `json:"last_recovered_at" gorm:"not null;default:0"`
-	OutputFileID             int64  `json:"output_file_id" gorm:"not null;default:0;index"`
-	LastError                string `json:"last_error" gorm:"type:text"`
-	GroupID                  int64  `json:"group_id" gorm:"not null;default:0;index"`
-	InsightPerspective       string `json:"insight_perspective" gorm:"size:32;not null;default:auto;index"`
+	ID                       int64                         `json:"id" gorm:"primaryKey;autoIncrement"`
+	Eid                      int64                         `json:"eid" gorm:"not null;index:idx_recording_jobs_eid_user_status,priority:1;index:idx_recording_jobs_eid_library_status,priority:1"`
+	OwnerInstance            string                        `json:"owner_instance" gorm:"size:64;not null;default:'';index"`
+	UserID                   int64                         `json:"user_id" gorm:"not null;index:idx_recording_jobs_eid_user_status,priority:2"`
+	LibraryID                int64                         `json:"library_id" gorm:"not null;index:idx_recording_jobs_eid_library_status,priority:2"`
+	DestinationFolderFileID  int64                         `json:"destination_folder_file_id" gorm:"not null;default:0;index"`
+	Title                    string                        `json:"title" gorm:"size:255;not null;default:''"`
+	Status                   string                        `json:"status" gorm:"size:32;not null;default:'idle';index:idx_recording_jobs_eid_user_status,priority:3;index:idx_recording_jobs_eid_library_status,priority:3"`
+	TargetFormat             string                        `json:"target_format" gorm:"size:20;not null;default:'m4a'"`
+	SourceMimeType           string                        `json:"source_mime_type" gorm:"size:128;not null;default:''"`
+	UploadIntervalMs         int64                         `json:"upload_interval_ms" gorm:"not null;default:3000"`
+	MaxDurationMs            int64                         `json:"max_duration_ms" gorm:"not null;default:28800000"`
+	StartedAt                int64                         `json:"started_at" gorm:"not null;default:0"`
+	PausedAt                 int64                         `json:"paused_at" gorm:"not null;default:0"`
+	ResumedAt                int64                         `json:"resumed_at" gorm:"not null;default:0"`
+	EndedAt                  int64                         `json:"ended_at" gorm:"not null;default:0"`
+	LastActiveAt             int64                         `json:"last_active_at" gorm:"not null;default:0"`
+	TotalRecordedMs          int64                         `json:"total_recorded_ms" gorm:"not null;default:0"`
+	UploadedRecordedMs       int64                         `json:"uploaded_recorded_ms" gorm:"not null;default:0"`
+	SegmentCount             int64                         `json:"segment_count" gorm:"not null;default:0"`
+	UploadedSegmentCount     int64                         `json:"uploaded_segment_count" gorm:"not null;default:0"`
+	LastSegmentIndex         int64                         `json:"last_segment_index" gorm:"not null;default:-1"`
+	NextExpectedSegmentIndex int64                         `json:"next_expected_segment_index" gorm:"not null;default:0"`
+	LastAcceptedSegmentIndex int64                         `json:"last_accepted_segment_index" gorm:"not null;default:-1"`
+	RecoveryState            string                        `json:"recovery_state" gorm:"size:32;not null;default:'ready'"`
+	RecoveryError            string                        `json:"recovery_error" gorm:"type:text"`
+	LastRecoveredAt          int64                         `json:"last_recovered_at" gorm:"not null;default:0"`
+	OutputFileID             int64                         `json:"output_file_id" gorm:"not null;default:0;index"`
+	LastError                string                        `json:"last_error" gorm:"type:text"`
+	GroupID                  int64                         `json:"group_id" gorm:"not null;default:0;index"`
+	InsightPerspective       string                        `json:"insight_perspective" gorm:"size:32;not null;default:auto;index"`
+	ClientTranscriptJSON     RecordingClientTranscriptJSON `json:"-"`
 	BaseModel
 }
 

@@ -16,7 +16,7 @@ export const UIDialog = forwardRef<UIDialogRef, UIDialogProps>(
     const [visible, setVisible] = useState(false)
     const [title, setTitle] = useState('')
     const [label, setLabel] = useState('')
-    const [content, setContent] = useState('')
+    const [, setContent] = useState('')
     const [form] = Form.useForm()
 
     const open = (data: { title?: string; label?: string; content?: string }) => {

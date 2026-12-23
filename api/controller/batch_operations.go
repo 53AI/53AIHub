@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -123,6 +124,7 @@ func BatchUpdateChunks(c *gin.Context) {
 				result.Error = fmt.Sprintf("删除分块失败: %v", err)
 			} else {
 				result.Success = true
+				scheduleRAGChunkESReconcile(c, eid, chunk.FileID, "batch_knowledge_chunk_deleted")
 			}
 			results = append(results, result)
 			chunkerService.UnlockChunk(eid, chunkID)
@@ -159,6 +161,8 @@ func BatchUpdateChunks(c *gin.Context) {
 			chunkerService.UnlockChunk(eid, chunkID)
 			continue
 		}
+
+		rag.NotifyRAGChunkChange(context.Background(), eid, chunk.FileID, "batch_document_chunk_updated")
 
 		// 记录操作日志
 		err = model.CreateEditLog(eid, chunk.FileID, userID, chunkID, oldContent, updateReq.Content)

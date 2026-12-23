@@ -3,8 +3,8 @@ import type { CSSProperties, ReactNode } from 'react'
 
 export type SidePanelSide = 'left' | 'right'
 
-/** 视口宽度低于该值时自动启用悬浮模式（与应用移动端断点 md=768 保持一致） */
-const MOBILE_BREAKPOINT = 768
+/** 视口宽度低于该值时自动启用悬浮模式（lg=1024：面板较宽，需更早让出布局流，避免挤压主内容） */
+const OVERLAY_BREAKPOINT = 1024
 
 /** 监听视口宽度是否小于指定断点 */
 function useViewportUnder(breakpoint: number): boolean {
@@ -21,7 +21,7 @@ function useViewportUnder(breakpoint: number): boolean {
 	return under
 }
 
-export interface SidePanelProps {
+export type SidePanelProps = {
 	open: boolean
 	/** 面板所在侧。
 	 *  - "right": 面板在右侧，内层 `left-0` 锚定 → 视觉效果：左→右渐显
@@ -33,9 +33,13 @@ export interface SidePanelProps {
 	/** 过渡时长（毫秒），默认 300 */
 	duration?: number
 	className?: string
-	/** 悬浮模式开关，默认 true：移动端（视口 < 768）面板自动悬浮于内容之上，
+	/** 悬浮模式开关，默认 true：窄视口（视口 < 1024）下面板自动悬浮于内容之上，
 	 *  宽度不超过视口，调用方无需逐处传参；不需要悬浮的地方单独传 overlay={false} */
 	overlay?: boolean
+	/** 悬浮模式的视口断点（像素），默认 1024（lg 断点）。
+	 *  面板较宽、或所在区域还有常驻侧栏时，剩余内容会被挤到不可用，
+	 *  此时可调大该值让面板更早让出布局流。 */
+	overlayBreakpoint?: number
 	/** 关闭回调：悬浮模式下点击遮罩触发（仅悬浮模式生效）。
 	 * 无论是否传入，悬浮模式打开时都会渲染全屏遮罩（遮挡底层交互入口，
 	 * 如 ResponsiveSidebar 的移动端切换按钮，避免多个浮层同时打开） */
@@ -54,8 +58,8 @@ export interface SidePanelProps {
  * 通过 `width: 0 ↔ width` 的过渡实现「拉抽屉」效果；
  * 内部内容用绝对定位 + 固定宽度渲染，避免宽度过渡过程中触发 reflow 而抖动。
  *
- * 悬浮模式默认开启（overlay 默认 true）：移动端（视口 < 768）自动切换为 fixed 悬浮，
- * 宽度不超过视口；打开时始终渲染全屏遮罩（遮挡底层内容与交互入口），
+ * 悬浮模式默认开启（overlay 默认 true）：视口窄于 overlayBreakpoint（默认 1024，lg 断点）
+ * 时自动切换为 fixed 悬浮，宽度不超过视口；打开时始终渲染全屏遮罩（遮挡底层内容与交互入口），
  * 传入 onClose 后点击遮罩可关闭。不需要悬浮的地方传 overlay={false}。
  */
 const SidePanel: React.FC<SidePanelProps> = ({
@@ -65,6 +69,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
 	duration = 300,
 	className = '',
 	overlay = true,
+	overlayBreakpoint = OVERLAY_BREAKPOINT,
 	onClose,
 	keepMounted = false,
 	'data-testid': dataTestid,
@@ -72,11 +77,11 @@ const SidePanel: React.FC<SidePanelProps> = ({
 }) => {
 	const widthValue = typeof width === 'number' ? `${width}px` : width
 
-	// 悬浮开关默认开启，仅在移动端视口下生效；显式传 false 可关闭
-	const isMobileViewport = useViewportUnder(MOBILE_BREAKPOINT)
-	const useOverlay = overlay && isMobileViewport
+	// 悬浮开关默认开启，仅在断点以下视口生效；显式传 false 可关闭
+	const isNarrowViewport = useViewportUnder(overlayBreakpoint)
+	const useOverlay = overlay && isNarrowViewport
 
-	// 悬浮模式：fixed 定位悬浮在内容之上，宽度不超过视口（移动端使用）
+	// 悬浮模式：fixed 定位悬浮在内容之上，宽度不超过视口（窄视口使用）
 	if (useOverlay) {
 		return (
 			<>

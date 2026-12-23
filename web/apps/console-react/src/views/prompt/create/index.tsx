@@ -14,6 +14,8 @@ import StoreDialog, {
 } from "@/views/toolbox-refactored/components/StoreDialog";
 import { getSimpleDateFormatString } from '@km/shared-utils';
 import LinksDialog, { LinksDialogRef } from "../components/LinksDialog";
+import { DEFAULT_PROMPT_LOGO } from '../constants';
+
 export function PromptCreatePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -24,13 +26,13 @@ export function PromptCreatePage() {
   const basicInfoRef = useRef<PromptBasicInfoRef>(null);
 
   const [editVisible, setEditVisible] = useState(false);
+
   const [editBasicInfo, setEditBasicInfo] = useState({
     name: "",
     description: "",
-    logo: "",
+    logo: DEFAULT_PROMPT_LOGO,
     group_ids: [] as number[],
   });
-
   const formData = usePromptFormDataStore((state) => state.formData);
   const detailData = usePromptFormDataStore((state) => state.detailData);
   const loading = usePromptFormDataStore((state) => state.loading);
@@ -45,7 +47,6 @@ export function PromptCreatePage() {
   );
 
   const promptId = searchParams.get("prompt_id");
-  const isEdit = !!promptId;
 
   // 格式化保存时间（接受时间戳，默认当前时间）
   const formatSavedTime = (timestamp?: number) => {
@@ -144,7 +145,7 @@ export function PromptCreatePage() {
     setEditBasicInfo({
       name: formData.name || "",
       description: formData.description || "",
-      logo: formData.logo || "",
+      logo: formData.logo || DEFAULT_PROMPT_LOGO,
       group_ids: formData.group_ids || [],
     });
     setEditVisible(true);

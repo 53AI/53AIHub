@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/model"
 	jsonrepair "github.com/aichy126/json_repair"
@@ -29,6 +30,25 @@ const (
 	recordingMemoryMinSourceConfidence     = 0.6
 )
 
+type recordingMemoryClaimDefinition struct {
+	key  string
+	kind string
+}
+
+func recordingMemoryClaimDefinitions() []recordingMemoryClaimDefinition {
+	return []recordingMemoryClaimDefinition{
+		{"decisions", "decision"},
+		{"commitments", "commitment"},
+		{"actions", "action"},
+		{"risks", "risk"},
+		{"opportunities", "opportunity"},
+		{"viewpoints", "viewpoint"},
+		{"issues", "issue"},
+		{"open_questions", "open_question"},
+		{"key_quotes", "quote"},
+	}
+}
+
 var ErrRecordingMemoryForbidden = errors.New("recording memory is not visible")
 
 // meetingMemoryContext 是 Prompt 4 使用的稳定上下文，不直接把数据库行塞给模型。
@@ -36,6 +56,8 @@ type meetingMemoryContext struct {
 	MemoryID          int64
 	Kind              string
 	Content           string
+	SourceItemID      string
+	MinutesHash       string
 	RecallReason      string
 	AssertionState    string
 	LifecycleState    string
@@ -383,24 +405,9 @@ func recordingMemoryRecallPath(detail model.LongText) []string {
 }
 
 func buildRecordingMemoryItems(minutes map[string]interface{}) []recordingMemoryItem {
-	definitions := []struct {
-		key  string
-		kind string
-	}{
-		{"decisions", "decision"},
-		{"commitments", "commitment"},
-		{"actions", "action"},
-		{"risks", "risk"},
-		{"opportunities", "opportunity"},
-		{"viewpoints", "viewpoint"},
-		{"issues", "issue"},
-		{"open_questions", "open_question"},
-		{"key_quotes", "quote"},
-	}
-
 	items := make([]recordingMemoryItem, 0)
 	seenSourceKeys := make(map[string]int)
-	for _, definition := range definitions {
+	for _, definition := range recordingMemoryClaimDefinitions() {
 		rows, ok := minutes[definition.key].([]interface{})
 		if !ok {
 			continue
@@ -483,27 +490,53 @@ func attachRecordingMemoryStructuredLinks(items []recordingMemoryItem, minutes m
 	if len(bindings) == 0 && len(relations) == 0 {
 		return items
 	}
+	entityRefs := recordingMemoryEntityRefsByTempID(minutes)
 	for index := range items {
 		var detail map[string]interface{}
 		if err := json.Unmarshal([]byte(items[index].detailJSON), &detail); err != nil {
 			continue
 		}
 		links := map[string]interface{}{}
+		usedEntityIDs := make([]string, 0)
+		seenEntityIDs := make(map[string]struct{})
+		addEntityID := func(id string) {
+			if _, exists := seenEntityIDs[id]; exists {
+				return
+			}
+			seenEntityIDs[id] = struct{}{}
+			usedEntityIDs = append(usedEntityIDs, id)
+		}
+
 		matchingBindings := make([]interface{}, 0)
 		for _, binding := range bindings {
-			if strings.TrimSpace(stringValue(binding["claim_temp_id"])) == items[index].sourceItemID {
-				matchingBindings = append(matchingBindings, binding)
+			if strings.TrimSpace(stringValue(binding["claim_temp_id"])) != items[index].sourceItemID {
+				continue
 			}
+			entityID := strings.TrimSpace(stringValue(binding["entity_temp_id"]))
+			if entityRefs[entityID] == nil {
+				continue
+			}
+			matchingBindings = append(matchingBindings, binding)
+			addEntityID(entityID)
 		}
 		if len(matchingBindings) > 0 {
 			links["claim_entity_bindings"] = matchingBindings
 		}
+
 		matchingRelations := make([]interface{}, 0)
 		for _, relation := range relations {
 			relationSegments := memorySourceSegmentIDs(relation["source_segment_ids"])
-			if len(relationSegments) > 0 && hasAnyString(items[index].sourceSegmentIDs, relationSegments...) {
-				matchingRelations = append(matchingRelations, relation)
+			if len(relationSegments) == 0 || !hasAnyString(items[index].sourceSegmentIDs, relationSegments...) {
+				continue
 			}
+			fromID := firstNonEmptyString(stringValue(relation["from_entity_temp_id"]), stringValue(relation["from_temp_id"]))
+			toID := firstNonEmptyString(stringValue(relation["to_entity_temp_id"]), stringValue(relation["to_temp_id"]))
+			if entityRefs[fromID] == nil || entityRefs[toID] == nil {
+				continue
+			}
+			matchingRelations = append(matchingRelations, relation)
+			addEntityID(fromID)
+			addEntityID(toID)
 		}
 		if len(matchingRelations) > 0 {
 			links["memory_relations"] = matchingRelations
@@ -511,6 +544,12 @@ func attachRecordingMemoryStructuredLinks(items []recordingMemoryItem, minutes m
 		if len(links) == 0 {
 			continue
 		}
+
+		resolvedRefs := make([]interface{}, 0, len(usedEntityIDs))
+		for _, entityID := range usedEntityIDs {
+			resolvedRefs = append(resolvedRefs, entityRefs[entityID])
+		}
+		links["entity_refs"] = resolvedRefs
 		detail["structured_links"] = links
 		encoded, err := json.Marshal(detail)
 		if err == nil {
@@ -525,6 +564,7 @@ func attachRecordingMemoryStructuredLinks(items []recordingMemoryItem, minutes m
 // dangling evidence before links can enter Claim detail JSON or retrieval.
 func validatedRecordingMemoryLinks(minutes map[string]interface{}, claimIDs map[string]struct{}, claimSegments map[string][]string) (bindings, relations []map[string]interface{}) {
 	entityIDs := recordingMemoryEntityTempIDs(minutes)
+	entityTypes := recordingMemoryEntityTypesByTempID(minutes)
 	knownSegments := recordingMemoryKnownSegmentIDs(minutes)
 
 	for _, raw := range interfaceSlice(minutes["claim_entity_bindings"]) {
@@ -536,13 +576,15 @@ func validatedRecordingMemoryLinks(minutes map[string]interface{}, claimIDs map[
 		entityID := strings.TrimSpace(stringValue(binding["entity_temp_id"]))
 		role := strings.TrimSpace(stringValue(binding["role"]))
 		segments := memorySourceSegmentIDs(binding["source_segment_ids"])
-		if claimID == "" || entityID == "" || role == "" || len(segments) == 0 {
+		if claimID == "" || entityID == "" || !isAllowedRecordingMemoryBindingRole(role) || len(segments) == 0 {
 			continue
 		}
 		if _, ok := claimIDs[claimID]; !ok {
 			continue
 		}
-		if _, ok := entityIDs[entityID]; !ok || !allStringsInSet(segments, knownSegments) {
+		if _, ok := entityIDs[entityID]; !ok ||
+			!isAllowedRecordingMemoryBindingRoleForEntityType(role, entityTypes[entityID]) ||
+			!allStringsInSet(segments, knownSegments) {
 			continue
 		}
 		if claimEvidence := claimSegments[claimID]; len(claimEvidence) > 0 && !hasAnyString(claimEvidence, segments...) {
@@ -560,28 +602,155 @@ func validatedRecordingMemoryLinks(minutes map[string]interface{}, claimIDs map[
 		toID := firstNonEmptyString(stringValue(relation["to_entity_temp_id"]), stringValue(relation["to_temp_id"]))
 		relationType := strings.TrimSpace(stringValue(relation["relation_type"]))
 		segments := memorySourceSegmentIDs(relation["source_segment_ids"])
-		if fromID == "" || toID == "" || relationType == "" || len(segments) == 0 {
+		if fromID == "" || toID == "" || fromID == toID || !isAllowedRecordingMemoryRelationType(relationType) || len(segments) == 0 {
 			continue
 		}
 		if _, ok := entityIDs[fromID]; !ok {
 			continue
 		}
-		if _, ok := entityIDs[toID]; !ok || !allStringsInSet(segments, knownSegments) {
+		if _, ok := entityIDs[toID]; !ok || !allStringsInSet(segments, knownSegments) ||
+			!isAllowedRecordingMemoryRelationForEntityTypes(relationType, entityTypes[fromID], entityTypes[toID]) {
 			continue
+		}
+		if rawConfidence, exists := relation["confidence"]; exists {
+			confidence := floatValue(rawConfidence)
+			if confidence < 0 || confidence > 1 {
+				continue
+			}
 		}
 		relations = append(relations, relation)
 	}
 	return bindings, relations
 }
 
-func recordingMemoryEntityTempIDs(minutes map[string]interface{}) map[string]struct{} {
-	result := make(map[string]struct{})
-	for index, raw := range interfaceSlice(minutes["memory_entities"]) {
+func isAllowedRecordingMemoryRelationType(relationType string) bool {
+	switch strings.TrimSpace(relationType) {
+	case "owns", "depends_on", "blocks", "related_to", "reports_to",
+		"decided_by", "committed_by", "responsible_for", "raised_by":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedRecordingMemoryBindingRole(role string) bool {
+	switch strings.TrimSpace(role) {
+	case "subject", "owner", "decision_maker", "risk", "dependency", "stakeholder",
+		"committed_by", "responsible_for", "raised_by":
+		return true
+	default:
+		return false
+	}
+}
+func isAllowedRecordingMemoryBindingRoleForEntityType(role, entityType string) bool {
+	entityType = strings.ToLower(strings.TrimSpace(entityType))
+	switch strings.TrimSpace(role) {
+	case "decision_maker", "committed_by", "responsible_for", "raised_by":
+		return entityType == "person"
+	case "risk":
+		return entityType == "risk"
+	case "dependency":
+		return entityType == "matter"
+	default:
+		return true
+	}
+}
+
+// 新关系类型有固定方向，避免模型把"由谁决定/承诺/提出"反向连接。
+// 旧关系类型保持既有兼容策略，不在此处增加端点类型约束。
+func isAllowedRecordingMemoryRelationForEntityTypes(relationType, fromType, toType string) bool {
+	fromType = strings.ToLower(strings.TrimSpace(fromType))
+	toType = strings.ToLower(strings.TrimSpace(toType))
+	switch strings.TrimSpace(relationType) {
+	case "decided_by":
+		return fromType == "decision" && toType == "person"
+	case "committed_by":
+		return fromType == "commitment" && toType == "person"
+	case "responsible_for":
+		return fromType == "person" && (toType == "matter" || toType == "risk" || toType == "commitment" || toType == "decision")
+	case "raised_by":
+		return fromType == "risk" && toType == "person"
+	default:
+		return true
+	}
+}
+
+func recordingMemoryEntityTypesByTempID(minutes map[string]interface{}) map[string]string {
+	rows := interfaceSlice(minutes["memory_entities"])
+	counts := make(map[string]int, len(rows))
+	tempIDs := make([]string, len(rows))
+	entityTypes := make([]string, len(rows))
+	for index, raw := range rows {
 		row, ok := raw.(map[string]interface{})
 		if !ok {
 			continue
 		}
 		tempID := firstNonEmptyString(stringValue(row["temp_id"]), fmt.Sprintf("entity_%d", index+1))
+		if tempID == "" || len([]rune(tempID)) > 80 {
+			continue
+		}
+		tempIDs[index] = tempID
+		entityTypes[index] = strings.ToLower(strings.TrimSpace(stringValue(row["entity_type"])))
+		counts[tempID]++
+	}
+	result := make(map[string]string, len(rows))
+	for index, tempID := range tempIDs {
+		entityType := entityTypes[index]
+		if tempID == "" || counts[tempID] != 1 {
+			continue
+		}
+		if _, supported := model.RecordingMemoryEntitySchemas[entityType]; !supported {
+			continue
+		}
+		result[tempID] = entityType
+	}
+	return result
+}
+
+// recordingMemoryEntityRefsByTempID resolves only unique, supported entities with a usable name.
+func recordingMemoryEntityRefsByTempID(minutes map[string]interface{}) map[string]map[string]interface{} {
+	rows := interfaceSlice(minutes["memory_entities"])
+	validTypes := recordingMemoryEntityTypesByTempID(minutes)
+	refs := make(map[string]map[string]interface{}, len(validTypes))
+	for index, raw := range rows {
+		row, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		entityType := strings.ToLower(strings.TrimSpace(stringValue(row["entity_type"])))
+		tempID := firstNonEmptyString(stringValue(row["temp_id"]), fmt.Sprintf("entity_%d", index+1))
+		if tempID == "" || validTypes[tempID] != entityType {
+			continue
+		}
+		name := strings.TrimSpace(stringValue(row["canonical_name"]))
+		identityStatus := strings.ToLower(strings.TrimSpace(stringValue(row["identity_status"])))
+		switch identityStatus {
+		case "candidate", "confirmed", "manual_confirmed", "unresolved", "unconfirmed", "mention_only", "unknown":
+		default:
+			identityStatus = "unknown"
+		}
+		if name == "" {
+			name = strings.TrimSpace(stringValue(row["mention"]))
+			if name != "" {
+				identityStatus = "mention_only"
+			}
+		}
+		if name == "" || (entityType == "person" && isGeneratedSpeakerLabel(name)) {
+			continue
+		}
+		name = truncateRunes(name, 119)
+		refs[tempID] = map[string]interface{}{
+			"temp_id": tempID, "entity_type": entityType, "canonical_name": name,
+			"identity_status":       identityStatus,
+			"identity_policy_class": normalizeRecordingIdentityPolicyClass(stringValue(row["identity_policy_class"])),
+		}
+	}
+	return refs
+}
+
+func recordingMemoryEntityTempIDs(minutes map[string]interface{}) map[string]struct{} {
+	result := make(map[string]struct{})
+	for tempID := range recordingMemoryEntityTypesByTempID(minutes) {
 		result[tempID] = struct{}{}
 	}
 	return result
@@ -735,10 +904,28 @@ func parseMemoryDueAt(row map[string]interface{}) int64 {
 	if value, ok := row["due_at"].(float64); ok && value > 0 {
 		return int64(value)
 	}
-	// 当前纪要契约允许自然语言 deadline；只解析无歧义的标准日期，其他内容保留在 detail_json。
-	deadline := strings.TrimSpace(stringValue(row["deadline"]))
+
+	normalized := firstNonEmptyString(stringValue(row["deadline_normalized"]), stringValue(row["due_date_normalized"]))
+	confidence := floatValue(row["deadline_confidence"])
+	if confidence == 0 {
+		confidence = floatValue(row["due_date_confidence"])
+	}
+	if normalized != "" && confidence >= 0.8 {
+		if dueAt := parseMemoryAbsoluteDate(normalized); dueAt > 0 {
+			return dueAt
+		}
+	}
+
+	// 兼容旧纪要：原始 deadline/due_date 只有本身是无歧义绝对日期时才解析。
+	// 相对表达保留在 detail_json，不用服务器当前日期猜测。
+	original := firstNonEmptyString(stringValue(row["deadline"]), stringValue(row["due_date"]))
+	return parseMemoryAbsoluteDate(original)
+}
+
+func parseMemoryAbsoluteDate(value string) int64 {
+	value = strings.TrimSpace(value)
 	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
-		parsed, err := time.ParseInLocation(layout, deadline, time.UTC)
+		parsed, err := time.ParseInLocation(layout, value, time.UTC)
 		if err == nil {
 			return parsed.UnixMilli()
 		}
@@ -761,15 +948,19 @@ func decodeMemorySourceSegmentIDs(raw model.LongText) []string {
 // 新布局：纪要 JSON 存 Summary(template_id=0)（recording_current_context.go 依赖此读取）。
 // 旧布局回退：迁移前纪要 JSON 存 FileBody（有转写摘要时），Summary(0) 缺失则兼容读取。
 func loadMeetingMinutesJSON(eid, fileID int64) (string, error) {
-	if summary, err := model.GetSummaryByTemplateID(fileID, 0); err == nil && summary != nil {
-		return string(summary.SummaryContent), nil
+	if raw, err := loadCleanMinutesJSON(fileID); err == nil && raw != "" {
+		return raw, nil
 	}
 	if model.HasTranscriptSummary(fileID) {
 		fileBody, err := model.GetLastFileBodyByFileID(eid, fileID)
 		if err != nil {
 			return "", err
 		}
-		return fileBody.GetContent()
+		content, err := fileBody.GetContent()
+		if err != nil {
+			return "", err
+		}
+		return common.StripInternalComments(content), nil
 	}
 	return "", gorm.ErrRecordNotFound
 }
@@ -812,6 +1003,39 @@ func WarmRecentRecordingMemories(ctx context.Context, eid, ownerID int64, limit 
 	}
 }
 
+func recordingMemoryOverviewBaseQuery(ctx context.Context, eid, userID int64) *gorm.DB {
+	return model.DB.WithContext(ctx).Table("recording_memory_claims AS c").
+		Joins("JOIN files AS source_file ON source_file.id = c.file_id AND source_file.eid = c.eid").
+		Where("c.eid = ? AND c.owner_id = ? AND c.is_current = ? AND source_file.user_id = ? AND source_file.type = ? AND source_file.origin_type IN ? AND source_file.is_deleted = ?", eid, userID, true, userID, model.FILE_TYPE_FILE, model.RecordingOriginTypes(), false)
+}
+
+func recordingMemoryOverviewStats(ctx context.Context, eid, userID int64) (RecordingMemoryStats, error) {
+	baseQuery := func() *gorm.DB { return recordingMemoryOverviewBaseQuery(ctx, eid, userID) }
+	var stats RecordingMemoryStats
+	if err := baseQuery().Count(&stats.TotalClaims).Error; err != nil {
+		return stats, err
+	}
+	for _, query := range []struct {
+		target *int64
+		where  string
+		args   []interface{}
+	}{
+		{&stats.ConfirmedDecisions, "c.claim_kind = ? AND c.assertion_state = ?", []interface{}{"decision", "confirmed"}},
+		{&stats.ActiveCommitments, "c.claim_kind = ? AND c.lifecycle_state = ?", []interface{}{"commitment", recordingMemoryLifecycleOpen}},
+		{&stats.ActiveRisks, "c.claim_kind = ? AND c.lifecycle_state = ?", []interface{}{"risk", recordingMemoryLifecycleOpen}},
+		{&stats.NeedsConfirmation, "c.review_state = ?", []interface{}{recordingMemoryReviewPending}},
+		{&stats.EvidenceCoverage, "c.evidence_available = ?", []interface{}{true}},
+	} {
+		if err := baseQuery().Where(query.where, query.args...).Count(query.target).Error; err != nil {
+			return stats, err
+		}
+	}
+	if err := baseQuery().Distinct("c.file_id").Count(&stats.SourceMeetings).Error; err != nil {
+		return stats, err
+	}
+	return stats, nil
+}
+
 func (s *RecordingMemoryService) GetOverview(ctx context.Context, userID int64, kind, keyword string, limit int) (*RecordingMemoryOverview, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 30
@@ -840,32 +1064,10 @@ func (s *RecordingMemoryService) GetOverview(ctx context.Context, userID int64, 
 		return &RecordingMemoryOverview{Items: []RecordingMemoryClaimView{}, Kinds: []RecordingMemoryKindCount{}}, nil
 	}
 
-	base := model.DB.WithContext(ctx).Table("recording_memory_claims AS c").
-		Joins("JOIN files AS source_file ON source_file.id = c.file_id AND source_file.eid = c.eid").
-		Where("c.eid = ? AND c.owner_id = ? AND c.is_current = ? AND source_file.user_id = ? AND source_file.type = ? AND source_file.origin_type IN ? AND source_file.is_deleted = ?", s.eid, userID, true, userID, model.FILE_TYPE_FILE, model.RecordingOriginTypes(), false)
-	var stats RecordingMemoryStats
-	if err := base.Count(&stats.TotalClaims).Error; err != nil {
+	stats, err := recordingMemoryOverviewStats(ctx, s.eid, userID)
+	if err != nil {
 		return nil, err
 	}
-	for _, query := range []struct {
-		target *int64
-		where  string
-		args   []interface{}
-	}{
-		{&stats.ConfirmedDecisions, "c.claim_kind = ? AND c.assertion_state = ?", []interface{}{"decision", "confirmed"}},
-		{&stats.ActiveCommitments, "c.claim_kind = ? AND c.lifecycle_state = ?", []interface{}{"commitment", recordingMemoryLifecycleOpen}},
-		{&stats.ActiveRisks, "c.claim_kind = ? AND c.lifecycle_state = ?", []interface{}{"risk", recordingMemoryLifecycleOpen}},
-		{&stats.NeedsConfirmation, "c.review_state = ?", []interface{}{recordingMemoryReviewPending}},
-		{&stats.EvidenceCoverage, "c.evidence_available = ?", []interface{}{true}},
-	} {
-		if err := base.Where(query.where, query.args...).Count(query.target).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := base.Distinct("c.file_id").Count(&stats.SourceMeetings).Error; err != nil {
-		return nil, err
-	}
-
 	var meetingCount int64
 	if err := model.DB.WithContext(ctx).Model(&model.File{}).
 		Where("eid = ? AND user_id = ? AND type = ? AND is_deleted = ? AND origin_type IN ?", s.eid, userID, model.FILE_TYPE_FILE, false, model.RecordingOriginTypes()).
@@ -878,7 +1080,7 @@ func (s *RecordingMemoryService) GetOverview(ctx context.Context, userID int64, 
 	}
 
 	var kinds []RecordingMemoryKindCount
-	if err := base.Select("c.claim_kind AS kind, COUNT(*) AS count").Group("c.claim_kind").Order("count DESC").Scan(&kinds).Error; err != nil {
+	if err := recordingMemoryOverviewBaseQuery(ctx, s.eid, userID).Select("c.claim_kind AS kind, COUNT(*) AS count").Group("c.claim_kind").Order("count DESC").Scan(&kinds).Error; err != nil {
 		return nil, err
 	}
 

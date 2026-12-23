@@ -34,6 +34,7 @@ action.prev,上一步,上一步,Previous,前へ
 action.preview,预览,預覽,Preview,プレビュー
 action.reupload,重新上传,重新上傳,Re-upload,再アップロード
 action.reset_success,重置成功,重置成功,Reset successful,リセット成功
+action.retry,重试,重試,Retry,再試行
 action.save_failed,保存失败,保存失敗,Saving failed,保存失敗
 action.save_success,保存成功,保存成功,Saved successfully,保存に成功しました
 action.success,操作成功,操作成功,Operation successful,操作成功
@@ -843,6 +844,12 @@ internal_user.status.enabled,已加入,已加入,Joined,加入中
 internal_user.status.undefined,未加入,未加入,Not Joined,未加入
 status.draft,草稿,草稿,Draft,下書き
 internal_user.title,内部用户,內部用戶,Internal User,内部ユーザー
+internal_user.opendata_degraded,企微通讯录名称加载失败，已显示原始数据,企微通訊錄名稱載入失敗，已顯示原始資料,WeCom contact names failed to load. Showing raw data,WeCom連絡先名の読み込みに失敗しました。元のデータを表示しています
+internal_user.opendata_not_login,缺少有效的企微登录态，请先到前台用企业微信登录后再回来,缺少有效的企微登入態，請先到前台用企業微信登入後再回來,WeCom login session is missing. Please sign in with WeCom on the frontend first,企業微信のログイン状態がありません。先にフロントで企業微信にログインしてください
+internal_user.opendata_go_login,去前台登录,去前台登入,Sign in on frontend,フロントでログイン
+internal_user.opendata_version,企业微信版本过低，请升级企业微信后重试,企業微信版本過低，請升級企業微信後重試,Your WeCom client is too old. Please upgrade and retry,企業微信のバージョンが古すぎます。アップグレードしてから再試行してください
+internal_user.opendata_signature,企微签名校验失败，请刷新页面后重试,企微簽名校驗失敗，請刷新頁面後重試,WeCom signature verification failed. Please refresh the page and retry,企業微信の署名検証に失敗しました。ページを更新してから再試行してください
+internal_user.opendata_network,企微 JSSDK 加载失败，请检查网络后重试,企微 JSSDK 載入失敗，請檢查網路後重試,Failed to load the WeCom JSSDK. Please check your network and retry,企業微信 JSSDK の読み込みに失敗しました。ネットワークを確認してから再試行してください
 join_group,交流学习,交流學習,Join Group,交流学習
 join_group_desc,加入交流群，共同学习进步,加入交流群，共同學習進步,Join the group to learn and progress together,交流学習グループに参加して、一緒に学び、進歩しましょう
 jump_path,跳转地址,跳轉地址,Jump Address,ジャンプパス
@@ -1336,6 +1343,10 @@ module.weighted_score,权重计算,權重計算,Weighted Score,重み付け計�
 module.weighted_score_desc,通过调整分配的权重，重新排序策略确定是优先进行语义匹配还是关键字匹配。,通過調整分配的權重，重新排序策略確定是優先進行語義匹配還是關鍵字匹配。,"By adjusting the assigned weights, the reranking strategy determines whether to prioritize semantic matching or keyword matching.",重みを調整することで、再順序付け戦略が語義マッチング優先かキーワードマッチング優先かを決定します。
 module.writer,内容创作,內容創作,Content Creation,コンテンツ作成
 module.knowledge_graph,知识图谱,知識圖譜,Knowledge Graph,ナレッジグラフ
+module.research_assistant,定时任务智能体,定時任務智能體,Scheduled Task Agent,スケジュールタスクエージェント
+module.research_assistant_desc,配置联网搜索后供前台定时任务调用，任务创建时自动使用该智能体,設定聯網搜尋後供前台定時任務呼叫，任務建立時自動使用該智能體,Configure web search for scheduled research tasks; tasks use this Agent automatically,定时タスク用にWeb検索を設定、タスク作成時に自動で使用
+module.research_skills,挂载技能,掛載技能,Attached Skills,スキルをマウント
+module.research_skill_locked,定时任务专用 · 平台提供 · 不可移除,定時任務專用 · 平台提供 · 不可移除,Required for scheduled tasks · Provided by platform · Cannot be removed,定期タスク専用 · プラットフォーム提供 · 削除不可
 month,月,月,Month,月
 monthly,月,月,Month,月間
 more,更多,更多,More,もっと
@@ -1708,6 +1719,8 @@ search-record.time,提问时间,提問時間,Time,提問時間
 search-record.total_count,问答总数,搜索總數,Search Count,搜索總數
 search-record.total_count_unit,次,次,times,次
 search-record.user,提问人,提問人,User,提問人
+search-record.web_search_count,联网搜索使用次数,聯網搜索使用次數,Web Search Uses,ネット検索使用回数
+search-record.web_search_count_tip,截止到统计日期，AI搜索使用联网搜索的次数（1轮对话计为1次使用）,截止到統計日期，AI搜索使用聯網搜索的次數（1輪對話計為1次使用）,Number of AI Search web search uses up to the selected statistics date (one conversation counts as one use),統計日付まで、AI検索がインターネット検索を使用した回数（1回の会話を1回と数える）
 search-record.message_count,消息数量,消息數量,Message Count,メッセージ数
 search-record.conversation_total_count,会话总数,會話總數,Conversation Total Count,会話総数
 search-record.token_consumption,Token消耗,Token消耗,Token Consumption,Token消費
@@ -1724,6 +1737,12 @@ search-record.source_web,前台使用,前台使用,Frontend,フロントエン�
 search-record.source_console,后台使用,后台使用,Backend,フロントエンド
 search-record.api_user,API用户（{visitor}）,API用戶（{visitor}）,API user ({visitor}),APIユーザー（{visitor}）
 search-record.api_user_unknown,API用户,API用戶,API user,APIユーザー
+search-export.export,导出,導出,Export,エクスポート
+search-export.queued,导出任务已创建,匯出任務已建立,Export task created,エクスポートタスクを作成しました
+search-export.processing,正在生成导出文件...,正在產生匯出檔案...,Generating export file...,エクスポートファイルを生成中...
+search-export.success,导出完成，已开始下载,匯出完成，已開始下載,"Export ready, download started",エクスポート完了、ダウンロードを開始しました
+search-export.failed,导出失败,匯出失敗,Export failed,エクスポートに失敗しました
+search-export.no_data,当前筛选条件下没有数据,目前篩選條件下沒有資料,No data under current filters,現在のフィルター条件にデータがありません
 second,秒,秒,Second,秒
 select_agent,选择智能体,選擇智能體,Select Agent,エージェントを選択
 selected_tip,已选择 {total} 个,已選擇 {total} 個,Selected {total} items,選択済み {total} 個
@@ -2719,3 +2738,277 @@ integrate.bot_access.get_qrcode,获取二维码,獲取二維碼,Get QR code,QR�
 integrate.bot_access.bind_info,绑定信息,綁定信息,Bind Info,バインド情報
 integrate.bot_access.delete_bind,删除绑定,刪除綁定,Delete Bind,バインドを削除
 integrate.bot_access.not_logged_in,未登录,未登錄,Not logged in,未ログイン
+capacity.title,容量管控,容量管控,Storage Capacity,容量管理
+capacity.tab_rules,用量管控,用量管控,Quota Rules,使用量管理
+capacity.tab_libraries,知识库用量,知識庫用量,Knowledge Base Usage,ナレッジベース使用量
+capacity.tab_benefits,版本权益,版本權益,Plan Entitlements,プラン権益
+capacity.used,已使用,已使用,Used,使用済み
+capacity.enterprise_quota,企业总额度,企業總額度,Enterprise Quota,企業総容量
+capacity.unlimited,不限,不限,Unlimited,無制限
+capacity.license_only,License 容量：{size}（仅展示）,License 容量：{size}（僅展示）,License capacity: {size} (display only),ライセンス容量：{size}（表示のみ）
+capacity.library_count,共 {count} 个知识库,共 {count} 個知識庫,{count} knowledge bases,ナレッジベース {count} 件
+capacity.trend_title,用量趋势,用量趨勢,Usage trend,使用量推移
+capacity.no_trend,暂无趋势数据,暫無趨勢數據,No trend data,トレンドデータなし
+capacity.library_name,知识库,知識庫,Knowledge Base,ナレッジベース
+capacity.personal,个人库,個人庫,Personal,個人
+capacity.quota,额度,額度,Quota,容量
+capacity.usage,使用率,使用率,Usage,使用率
+capacity.rule,生效规则,生效規則,Applied Rule,適用ルール
+capacity.default_unlimited,默认不限,預設不限,Unlimited by default,デフォルト無制限
+capacity.scope,生效范围,生效範圍,Scope,適用範囲
+capacity.scope_all,全部知识库,全部知識庫,All knowledge bases,すべてのナレッジベース
+capacity.scope_personal,个人知识库,個人知識庫,Personal knowledge bases,個人ナレッジベース
+capacity.scope_libraries,指定知识库,指定知識庫,Selected knowledge bases,指定ナレッジベース
+capacity.mode,管控方式,管控方式,Control Mode,制御方式
+capacity.mode_limit,限额,限額,Limited,上限あり
+capacity.mode_unlimited,不限,不限,Unlimited,無制限
+capacity.priority,优先级,優先級,Priority,優先度
+capacity.updated_by,最后更新人,最後更新人,Updated by,最終更新者
+capacity.create_rule,新建规则,新建規則,Create Rule,ルール作成
+capacity.edit_rule,编辑规则,編輯規則,Edit Rule,ルール編集
+capacity.save_success,保存成功,保存成功,Saved,保存しました
+capacity.delete_success,删除成功,刪除成功,Deleted,削除しました
+capacity.delete_confirm,确定删除该规则？,確定刪除該規則？,Delete this rule?,このルールを削除しますか？
+capacity.rule_name,规则名称,規則名稱,Rule Name,ルール名
+capacity.rule_name_placeholder,例如：研发部知识库限额,例如：研發部知識庫限額,e.g. R&D knowledge base quota,例：開発部ナレッジベース上限
+capacity.libraries,知识库,知識庫,Knowledge Bases,ナレッジベース
+capacity.quota_gb,额度（GB）,額度（GB）,Quota (GB),容量（GB）
+capacity.quota_required,请输入额度,請輸入額度,Enter a quota,容量を入力してください
+capacity.feature_storage,存储容量,存儲容量,Storage Capacity,ストレージ容量
+capacity.feature_library,知识库数量,知識庫數量,Knowledge Bases,ナレッジベース数
+capacity.feature_document,文档数量,文檔數量,Documents,ドキュメント数
+capacity.feature_space,空间数量,空間數量,Spaces,スペース数
+capacity.feature_name,权益项,權益項,Entitlement,権益項目
+capacity.feature_value,当前值,當前值,Current Value,現在値
+capacity.benefits_saas_tip,企业总额度由运营后台的版本权益/企业覆盖决定，超出后上传会被拦截。,企業總額度由營運後台的版本權益/企業覆蓋決定，超出後上傳會被攔截。,The enterprise quota comes from the 53Dashboard plan/enterprise override. Uploads are blocked when exceeded.,企業総容量は運用管理画面のプラン/企業上書き設定で決まります。超過時はアップロードがブロックされます。
+capacity.benefits_local_tip,本地版为观测模式：展示用量与 License 容量，不做上传拦截。,本地版為觀測模式：展示用量與 License 容量，不做上傳攔截。,"Local edition is observe-only: usage and license capacity are shown, uploads are not blocked.",ローカル版は観測モードです。使用量とライセンス容量を表示し、アップロードはブロックしません。
+common.storage_quota_exceeded,存储容量已达上限，请联系管理员扩容,存儲容量已達上限，請聯繫管理員擴容,Storage capacity has been reached. Please contact the administrator to increase the quota.,ストレージ容量が上限に達しました。管理者に容量追加をご依頼ください。
+common.storage_rule_quota_exceeded,当前知识库的存储额度已用完，请联系管理员调整额度,當前知識庫的儲存額度已用完，請聯繫管理員調整額度,The storage quota for this knowledge base has been used up. Please contact the administrator to adjust the quota.,このナレッジベースのストレージ容量が上限に達しました。管理者に容量調整をご依頼ください。
+capacity.action,操作,操作,Actions,操作
+capacity.library_type,知识库类型,知識庫類型,Library type,ナレッジベース種別
+capacity.library_type_all,全部,全部,All,すべて
+capacity.library_type_personal,个人,個人,Personal,個人
+capacity.library_type_enterprise,企业,企業,Enterprise,企業
+capacity.overview,容量概览,容量概覽,Capacity Overview,容量概要
+capacity.saas_mode,SaaS,SaaS,SaaS,SaaS
+capacity.local_mode,本地观测,本地觀測,Local observe-only,ローカル観測
+capacity.remaining,剩余,剩餘,Remaining,残り
+capacity.file_count,共 {count} 个文件,共 {count} 個檔案,{count} files,ファイル {count} 件
+capacity.range_7d,近 7 天,近 7 天,7 days,直近7日
+capacity.range_30d,近 30 天,近 30 天,30 days,直近30日
+capacity.rules_tip,规则匹配顺序：指定知识库 > 个人知识库 > 全部知识库；未命中规则时不限制。,規則匹配順序：指定知識庫 > 個人知識庫 > 全部知識庫；未命中規則時不限制。,Matching order: selected libraries > personal libraries > all libraries. No matching rule means unlimited.,マッチング順：指定ナレッジベース > 個人ナレッジベース > すべてのナレッジベース。一致するルールがない場合は無制限です。
+capacity.rule_count,共 {count} 条规则,共 {count} 條規則,{count} rules,ルール {count} 件
+capacity.no_rules,暂无规则，当前所有知识库不限制,暫無規則，目前所有知識庫不限制,No rules yet. All knowledge bases are currently unlimited.,ルールはまだありません。現在すべてのナレッジベースは無制限です。
+capacity.no_libraries,暂无符合条件的知识库,暫無符合條件的知識庫,No matching knowledge bases,条件に一致するナレッジベースはありません
+capacity.search_library,搜索知识库,搜尋知識庫,Search knowledge bases,ナレッジベースを検索
+capacity.library_result_count,共 {count} 个知识库,共 {count} 個知識庫,{count} knowledge bases,ナレッジベース {count} 件
+capacity.scope_help,指定知识库优先于个人知识库和全部知识库；同一范围只能有一条启用规则。,指定知識庫優先於個人知識庫和全部知識庫；同一範圍只能有一條啟用規則。,Selected libraries take precedence over personal and all-library rules. Only one enabled rule per scope.,指定ナレッジベースは個人・全体ルールより優先されます。同一範囲で有効なルールは1件のみです。
+capacity.priority_help,数字越大优先级越高；仅在同类范围冲突时使用。,數字越大優先級越高；僅在同類範圍衝突時使用。,Higher numbers take precedence and are used only when scopes conflict.,数値が大きいほど優先されます。同一範囲の競合時のみ使用します。
+capacity.load_failed,容量数据加载失败,容量資料載入失敗,Failed to load capacity data,容量データの読み込みに失敗しました
+capacity.retry,重试,重試,Retry,再試行
+capacity.unlimited_tip,当前不限制容量,目前不限制容量,Capacity is unlimited,現在容量は無制限です
+capacity.refresh,刷新,重新整理,Refresh,更新
+capacity.over_quota,已超额 {size},已超額 {size},Over by {size},{size} 超過
+capacity.search_rule,搜索规则,搜尋規則,Search rules,ルールを検索
+capacity.rule_conflict,同类型的启用规则已存在，请先编辑或停用原规则,同類型的啟用規則已存在，請先編輯或停用原規則,An enabled rule of the same scope already exists. Edit or disable it first.,同じ範囲の有効なルールが既に存在します。先に編集または無効化してください。
+passwordStrength.desc_strong,"强：要求密码长度至少10位，必须同时包含大写字母、小写字母、数字及特殊符号组合，开启常见弱口令与历史密码重复校验。符合国家信息系统安全等级保护三级要求。","強：要求密碼長度至少10位，必須同時包含大寫字母、小寫字母、數字及特殊符號組合，開啟常見弱口令與歷史密碼重複校驗。符合國家信息系統安全等級保護三級要求。","Strong: at least 10 characters combining uppercase, lowercase, digits and special symbols, with common weak-password and history checks. Meets MLPS Level 3.","強：パスワードは10文字以上で、大文字・小文字・数字・記号をすべて含み、弱いパスワードと履歴の重複を検査。等保三級要件を満たします。"
+passwordStrength.desc_medium,"中：要求密码长度至少8位，包含大写字母、小写字母、数字、特殊符号中的任意三种组合。","中：要求密碼長度至少8位，包含大寫字母、小寫字母、數字、特殊符號中的任意三種組合。","Medium: at least 8 characters with any three of uppercase, lowercase, digits and special symbols.","中：パスワードは8文字以上で、大文字・小文字・数字・記号のうちいずれか3種類を含みます。"
+passwordStrength.desc_weak,"弱：允许使用较简单的密码，兼容历史系统或测试环境，建议仅在可信内部网络中使用。","弱：允許使用較簡單的密碼，兼容歷史系統或測試環境，建議僅在可信內部網絡中使用。","Weak: simpler passwords allowed for legacy systems or test environments; recommended only on trusted internal networks.","弱：簡易なパスワードを許可。レガシーシステムやテスト環境向けで、信頼できる内部ネットワークのみ推奨。"
+passwordStrength.custom_period_required,自定义更换周期必须大于等于 1 天,自定義更換週期必須大於等於 1 天,"Custom expiry period must be at least 1 day",カスタム更新期間は1日以上でなければなりません
+passwordStrength.failures_required,连续输错次数必须大于等于 1 次,連續輸錯次數必須大於等於 1 次,"Failure count must be at least 1",連続誤入力回数は1回以上でなければなりません
+passwordStrength.duration_required,锁定时间必须大于等于 1 分钟,鎖定時間必須大於等於 1 分鐘,"Lock duration must be at least 1 minute",ロック時間は1分以上でなければなりません
+passwordStrength.save_failed,保存设置失败，请重试,保存設置失敗，請重試,"Failed to save settings. Please retry",設定の保存に失敗しました。再試行してください
+passwordStrength.reset_title,恢复默认配置,恢復默認配置,"Restore defaults",デフォルト設定に戻す
+passwordStrength.reset_content,"确定要将密码强度与账号安全策略重置为系统推荐的默认配置（强密码及开启全部安全防护）吗？点击“保存设置”后正式生效。","確定要將密碼強度與帳號安全策略重置為系統推薦的默認配置（強密碼及開啟全部安全防護）嗎？點擊「保存設置」後正式生效。","Reset password strength and account security to the recommended defaults (strong password and all protections on)? Click Save to apply.","パスワード強度とアカウントセキュリティを推奨デフォルト（強いパスワードと全保護を有効）にリセットしますか？「保存」で適用されます。"
+passwordStrength.reset_done,"已重置为系统推荐配置（强密码及开启防护），点击“保存设置”后生效","已重置為系統推薦配置（強密碼及開啟防護），點擊「保存設置」後生效","Reset to recommended settings (strong password and protections on). Click Save to apply.","推奨設定にリセットしました（強いパスワードと保護を有効）。「保存」で適用されます。"
+passwordStrength.strength_desc,设置全员密码复杂度规则，规范密码最小长度与字符组合类型,設置全員密碼複雜度規則，規範密碼最小長度與字符組合類型,"Set organization-wide password complexity rules, minimum length and character combinations",全員のパスワード複雑度規則、最小長と文字種の組み合わせを設定します
+passwordStrength.strong_recommended,强（推荐）,強（推薦）,"Strong (recommended)",強（推奨）
+passwordStrength.level3,等保三级,等保三級,MLPS Level 3,等保三級
+passwordStrength.medium,中,中,Medium,中
+passwordStrength.weak,弱,弱,Weak,弱
+passwordStrength.expire_title,定期更换提醒,定期更換提醒,Periodic change reminder,定期変更リマインダー
+passwordStrength.expire_desc,设置密码使用周期与到期策略，督促用户定期更新密码,設置密碼使用週期與到期策略，督促用戶定期更新密碼,"Set password validity and expiry policy to prompt regular updates",パスワードの有効期間と期限ポリシーを設定し、定期更新を促します
+passwordStrength.enable_expire,启用定期更换提醒,啟用定期更換提醒,Enable periodic change reminder,定期変更リマインダーを有効にする
+passwordStrength.period_options,更换周期选项,更換週期選項,Expiry period options,変更周期の選択
+passwordStrength.days,"{days} 天","{days} 天","{days} days","{days}日"
+passwordStrength.custom,自定义,自定義,Custom,カスタム
+passwordStrength.day,天,天,days,日
+passwordStrength.expire_note,开启后，系统将在密码到期前向用户发送通知，提醒用户及时更新密码以降低泄露风险。,開啟後，系統將在密碼到期前向用戶發送通知，提醒用戶及時更新密碼以降低洩露風險。,"When enabled, the system notifies users before expiry to update passwords and reduce leak risk.",有効にすると、期限前に通知を送り、パスワード更新を促して漏洩リスクを減らします。
+passwordStrength.force_change,强制修改密码,強制修改密碼,Force password change,パスワード変更を強制
+passwordStrength.force_change_note,密码到期后，用户再次登录系统时必须修改密码后方可正常登录和使用功能。,密碼到期後，用戶再次登錄系統時必須修改密碼後方可正常登錄和使用功能。,"After expiry, users must change their password at next login before accessing the system.",期限切れ後、次回ログイン時にパスワード変更が必要です。
+passwordStrength.expire_off_note,未开启定期更换提醒，用户密码长期有效且不设到期强制改密限制。,未開啟定期更換提醒，用戶密碼長期有效且不設到期強制改密限制。,"Periodic change reminder off: passwords stay valid with no forced change.",リマインダー無効：パスワードは有効期限なく強制変更もありません。
+passwordStrength.brute_title,防暴力破解,防暴力破解,Brute-force protection,ブルートフォース対策
+passwordStrength.brute_desc,限制密码错误重试频率，防止恶意自动化撞库与暴力猜测,限制密碼錯誤重試頻率，防止惡意自動化撞庫與暴力猜測,"Limit password retries to block automated credential stuffing and guessing",パスワード誤入力の再試行を制限し、自動化による総当たりを防ぎます
+passwordStrength.enable_brute,启用防暴力破解限制,啟用防暴力破解限制,Enable brute-force protection,ブルートフォース対策を有効にする
+passwordStrength.lock_prefix,连续输错,連續輸錯,After,連続誤入力
+passwordStrength.lock_middle,次密码将自动锁定账号,次密碼將自動鎖定賬號,failed attempts the account will be locked,回でアカウントをロックします
+passwordStrength.lock_suffix,分钟，有效防御撞库与字典爆破攻击,分鐘，有效防禦撞庫與字典爆破攻擊,minutes effectively blocking credential stuffing and dictionary attacks,分間ロックし、総当たりや辞書攻撃を防ぎます
+passwordStrength.first_login_title,首次登录改密,首次登錄改密,First-login password change,初回ログイン時のパスワード変更
+passwordStrength.first_login_switch,强制首次登录修改密码,強制首次登錄修改密碼,Force password change on first login,初回ログイン時のパスワード変更を強制
+passwordStrength.first_login_note,开启后，管理员在后台批量导入、手动创建或重置密码的用户，首次登录系统必须修改初始默认密码。,開啟後，管理員在後台批量導入、手動創建或重置密碼的用戶，首次登錄系統必須修改初始默認密碼。,"When enabled, users imported, created or reset by admins must change the initial password on first login.",有効にすると、管理者が一括登録・手動作成・リセットしたユーザーは初回ログイン時に初期パスワードを変更する必要があります。
+passwordStrength.save,保存设置,保存設置,Save settings,設定を保存
+permission.inherit_space,继承空间管理权限,繼承空間管理權限,Inherit space management permission,スペース管理権限を継承
+permission.inherit_upper,继承上级权限,繼承上級權限,Inherit parent permission,上位の権限を継承
+permission.manage,可管理,可管理,Can manage,管理可能
+permission.manage_desc,可编辑/下载/导出，添加成员,可編輯/下載/導出，添加成員,"Can edit / download / export, add members",編集・ダウンロード・エクスポート・メンバー追加可能
+permission.edit_all,可编辑知识&语料,可編輯知識&語料,Can edit knowledge & corpus,ナレッジとコーパスを編集可能
+permission.edit_all_desc,可编辑知识和语料,可編輯知識和語料,Can edit knowledge and corpus,ナレッジとコーパスを編集できます
+permission.edit_knowledge,可编辑知识,可編輯知識,Can edit knowledge,ナレッジを編集可能
+permission.edit_knowledge_desc,编辑知识，不可编辑语料,編輯知識，不可編輯語料,"Can edit knowledge, not corpus",ナレッジは編集可・コーパスは編集不可
+permission.view_export,可查看/导出,可查看/導出,Can view / export,閲覧・エクスポート可能
+permission.view_export_desc,可查看及下载导出,可查看及下載導出,Can view and download / export,閲覧とダウンロード・エクスポートが可能
+permission.viewer,仅查看,僅查看,View only,閲覧のみ
+permission.viewer_desc,仅查看，不可下载导出,僅查看，不可下載導出,"View only, no download or export",閲覧のみ・ダウンロードとエクスポート不可
+permission.none,无权限,無權限,No permission,権限なし
+permission.none_desc,无权限，不可见,無權限，不可見,"No permission, not visible",権限なし・非表示
+permission.remove,移除,移除,Remove,削除
+permission.unselected,未选择,未選擇,Not selected,未選択
+permission.inherit_note,沿用上层权限，不单独设置,沿用上層權限，不單獨設置,"Inherit from parent, no individual setting",上位の権限を継承し個別設定なし
+prompt.variable_title,变量,變量,Variables,変数
+prompt.variable_empty,该提示词无变量,該提示詞無變量,This prompt has no variables,このプロンプトには変数がありません
+prompt.rendered_title,渲染后的提示词,渲染後的提示詞,Rendered Prompt,レンダリング後のプロンプト
+prompt.simulate_badge,模拟回答 · 非真实模型结果,模擬回答 · 非真實模型結果,Simulated response - not a real model result,模擬回答 · 実際のモデル結果ではありません
+prompt.simulate_title,"好的，为你生成 3 个标题方案：
+
+1. {topic} 2026 新款 爆款热卖 优选品质
+2. 高品质 {topic} 限时特惠 官方正品
+3. {topic} 经典款 百搭实用 口碑之选
+
+优化说明：核心词「{topic}」前置，突出卖点并控制长度。","好的，為你生成 3 個標題方案：
+
+1. {topic} 2026 新款 爆款熱賣 優選品質
+2. 高品質 {topic} 限時特惠 官方正品
+3. {topic} 經典款 百搭實用 口碑之選
+
+優化說明：核心詞「{topic}」前置，突出賣點並控制長度。","Here are 3 title options:
+
+1. {topic} 2026 New Arrival Best Seller
+2. Premium {topic} Limited Offer Fast Shipping
+3. {topic} Classic Versatile Top Choice
+
+Tip: core keyword first, highlights added, length optimized.","3つのタイトル案を作成しました：
+
+1. {topic} 2026 新作 ベストセラー
+2. 高品質 {topic} 期間限定 公式正品
+3. {topic} 定番 万能 人気選び
+
+最適化：キーワード「{topic}」を先頭に配置し、長さを調整しました。"
+prompt.simulate_summary,"已为你提炼要点：
+
+- 核心结论：{topic}
+- 关键信息：背景与现状 / 主要问题 / 改进方向
+- 后续建议：进一步细化目标与衡量指标
+
+如需调整粒度，告诉我即可。","已為你提煉要點：
+
+- 核心結論：{topic}
+- 關鍵資訊：背景與現狀 / 主要問題 / 改進方向
+- 後續建議：進一步細化目標與衡量指標
+
+如需調整粒度，告訴我即可。","Key points summarized:
+
+- Main conclusion: {topic}
+- Key info: context / main issue / next steps
+- Suggestion: refine goals and metrics
+
+Tell me if you want a different level of detail.","要点をまとめました：
+
+- 核心結論：{topic}
+- 重要情報：背景と現状 / 主な問題 / 改善方向
+- 次の提案：目標と指標をさらに明確化
+
+粒度を調整したい場合はお知らせください。"
+prompt.simulate_translate,"翻译结果：
+
+{topic}
+
+已保留原文语气与格式，专业术语按行业习惯处理。","翻譯結果：
+
+{topic}
+
+已保留原文語氣與格式，專業術語按行業習慣處理。","Translation:
+
+{topic}
+
+Original tone and format preserved; technical terms follow industry conventions.","翻訳結果：
+
+{topic}
+
+元のトーンと形式を保持し、専門用語は業界慣例に合わせています。"
+prompt.simulate_code,"已按格式要求生成：
+
+<div class=""content"">
+  <h3>{topic}</h3>
+  <p>符合当前提示词要求的示例内容。</p>
+</div>
+
+结构说明：外层容器 + 标题/内容两个子节点，样式类可直接复用。","已按格式要求生成：
+
+<div class=""content"">
+  <h3>{topic}</h3>
+  <p>符合當前提示詞要求的示例內容。</p>
+</div>
+
+結構說明：外層容器 + 標題/內容兩個子節點，樣式類可直接復用。","Generated as requested:
+
+<div class=""content"">
+  <h3>{topic}</h3>
+  <p>Sample content matching your prompt.</p>
+</div>
+
+Structure: outer container + title/body nodes, reusable style classes.","形式に従って生成しました：
+
+<div class=""content"">
+  <h3>{topic}</h3>
+  <p>プロンプト要件に合うサンプル内容。</p>
+</div>
+
+構成：外側コンテナ + 見出し/本文、スタイルクラスは再利用可能です。"
+prompt.simulate_general,"收到。基于当前提示词，我的回答如下：
+
+1. 关于「{topic}」——这是核心要点，建议优先处理。
+2. 补充说明——结合具体场景可灵活调整。
+3. 建议——明确目标后再细化执行步骤。
+
+如需调整方向，可以继续告诉我。","收到。基於當前提示詞，我的回答如下：
+
+1. 關於「{topic}」——這是核心要點，建議優先處理。
+2. 補充說明——結合具體場景可靈活調整。
+3. 建議——明確目標後再細化執行步驟。
+
+如需調整方向，可以繼續告訴我。","Got it. Based on the current prompt:
+
+1. About ""{topic}"" - the core point, handle it first.
+2. Context - adjust to your specific scenario.
+3. Suggestion - define goals before detailing steps.
+
+Let me know if you'd like a different direction.","承知しました。現在のプロンプトに基づく回答：
+
+1. 「{topic}」について——核心要点なので優先対応をお勧めします。
+2. 補足——具体的な場面に合わせて調整可能です。
+3. 提案——目標を明確にしてから手順を細分化してください。
+
+方向転換したい場合はお知らせください。"
+capacity.temp_chat,对话临时文件,對話臨時檔案,Chat temp files,チャット一時ファイル
+capacity.temp_chat_hint,共 {count} 个；其中 {auto} 个按天自动清理（{days} 天）,共 {count} 個；其中 {auto} 個按天自動清理（{days} 天）,"{count} total; {auto} auto-cleaned after {days} days",計 {count} 件、うち {auto} 件は{days}日後に自動削除
+capacity.temp_chat_group,对话临时文件（自动清理）,對話臨時檔案（自動清理）,Chat temp files (auto-cleaned),チャット一時ファイル（自動削除）
+capacity.temp_chat_note,临时文件不计入额度；新上传的按天自动清理（{days} 天），历史文件暂不自动清理,臨時檔案不計入額度；新上傳的按天自動清理（{days} 天），歷史檔案暫不自動清理,"Temp files don't count toward quota; new ones auto-clean after {days} days, legacy files are not",一時ファイルは容量に含まず。新規は{days}日後に自動削除、過去分は自動削除対象外
+capacity.temp_file_name,文件名,檔案名稱,File name,ファイル名
+capacity.temp_file_size,大小,大小,Size,サイズ
+capacity.temp_file_time,上传时间,上傳時間,Uploaded at,アップロード日時
+capacity.temp_remaining,剩余天数,剩餘天數,Days left,残り日数
+capacity.no_temp_files,暂无对话临时文件,暫無對話臨時檔案,No chat temp files,チャット一時ファイルなし
+capacity.temp_cleanup,清理方式,清理方式,Cleanup,削除方法
+capacity.temp_cleanup_auto,自动（{days}天）,自動（{days}天）,Auto ({days}d),自動（{days}日）
+capacity.temp_cleanup_manual,历史/待清理,歷史/待清理,Legacy / pending,過去/削除待ち
+capacity.picker_title,选择知识库,選擇知識庫,Select Knowledge Bases,ナレッジベースを選択
+capacity.picker_tab_recent,最近知识库,最近知識庫,Recent,最近のナレッジベース
+capacity.picker_tab_team,团队知识库,團隊知識庫,Team,チームのナレッジベース
+capacity.picker_search,搜索知识库,搜尋知識庫,Search knowledge bases,ナレッジベースを検索
+capacity.picker_selected,已选 {count} 个,已選 {count} 個,{count} selected,{count} 件選択
+capacity.picker_confirm,确定,確定,OK,OK
+capacity.picker_cancel,取消,取消,Cancel,キャンセル
+capacity.picker_empty,暂无可选知识库,暫無可選知識庫,No knowledge bases,選択できるナレッジベースがありません
+capacity.picker_placeholder,请选择知识库,請選擇知識庫,Select knowledge bases,ナレッジベースを選択してください
+capacity.picker_personal_group,个人知识库,個人知識庫,Personal,個人ナレッジベース
+capacity.space_unnamed,未命名空间,未命名空間,Unnamed space,名称未設定のスペース

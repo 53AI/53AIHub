@@ -1,11 +1,5 @@
 import { useNavigate, useLocation, generatePath } from 'react-router-dom'
 
-interface RouteConfig {
-  path: string
-  params?: Record<string, string | number>
-  query?: Record<string, string | number>
-}
-
 // 路由名称映射
 const routeNames: Record<string, string> = {
   'Home': '/',

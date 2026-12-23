@@ -1,13 +1,5 @@
-import {
-  useState,
-  useEffect,
-  useRef,
-  forwardRef,
-  useImperativeHandle,
-  useMemo,
-  useCallback,
-} from "react";
-import { Button, Tooltip, Checkbox, message } from "antd";
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle, useMemo, useCallback } from "react";
+import { Button, Tooltip, Checkbox, message, Typography } from "antd";
 import { Dropdown, SafeImage } from "@km/shared-components-react";
 import type { MenuProps } from "antd";
 import { t } from "@/locales";
@@ -140,7 +132,6 @@ const ChatAssistant = forwardRef<ChatRef, ChatProps>(
     // 镜像最新 currentModel，供发送闭包（可能是挂载首帧的旧闭包）读取
     const currentModelRef = useRef<any>(null);
 
-    const senderRef = useRef<any>(null);
     const addAnswerAsMdRef = useRef<any>(null);
     const chunkRef = useRef<any>(null);
     const chunkSourceRef = useRef<HTMLElement | null>(null);
@@ -914,7 +905,7 @@ const ChatAssistant = forwardRef<ChatRef, ChatProps>(
                       className="max-w-32 h-8 px-4 flex items-center gap-1 rounded-full border cursor-pointer text-[#1D1E1F] hover:bg-[#F5F5F7] overflow-hidden"
                       onClick={() => handleQuickCommand(item.prompt_id)}
                     >
-                      <span className="text-sm truncate">{item.name}</span>
+                      <Typography.Text ellipsis={{ tooltip: item.name }} className="text-sm">{item.name}</Typography.Text>
                     </div>
                   </Tooltip>
                 ))}
@@ -971,7 +962,7 @@ const ChatAssistant = forwardRef<ChatRef, ChatProps>(
                   {slideContent && (
                     <div className="h-7 px-2 rounded-md bg-[#F3F4F6] flex items-center gap-2 text-[#4F5052] overflow-hidden mb-2">
                       <SvgIcon className="flex-none" name="corner-down-right" />
-                      <p className="flex-1 text-sm truncate">{slideContent}</p>
+                      <Typography.Text ellipsis={{ tooltip: slideContent }} className="!block flex-1 text-sm">{slideContent}</Typography.Text>
                       <Button
                         type="text"
                         size="small"
@@ -989,7 +980,7 @@ const ChatAssistant = forwardRef<ChatRef, ChatProps>(
                       { fileInfo?.document_type === 'wiki' ? <div className="size-5 flex-shrink-0 rounded bg-[#EDF3FF] flex items-center justify-center text-[#2563EB]">
               <SvgIcon name="doc-detail" size={16} />
             </div> :<SafeImage src={fileInfo.icon} className="size-4" alt="" /> }
-                      <p className="text-sm truncate">{fileInfo.name}</p>
+                      <Typography.Text ellipsis={{ tooltip: fileInfo.name }} className="!block text-sm">{fileInfo.name}</Typography.Text>
                     </div>
                   )}
                 </>

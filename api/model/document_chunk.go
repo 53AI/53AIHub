@@ -793,7 +793,7 @@ func MergeDocumentChunks(eid int64, chunkIDs []int64, newContent string) (*Docum
 	}
 
 	// 重新索引检索块
-	if err := UpdateRetrievalChunkIndexes(eid, mergedChunk.ID); err != nil {
+	if err := UpdateRetrievalChunkIndexesWithDB(tx, eid, mergedChunk.ID); err != nil {
 		tx.Rollback()
 		return nil, err
 	}

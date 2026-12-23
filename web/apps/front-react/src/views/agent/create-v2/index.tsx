@@ -23,41 +23,11 @@ import { eventBus } from '@km/shared-utils'
 import { SafeImage } from '@km/shared-components-react'
 import { frontAgentAdapter } from '@/adapters/agent-create-adapter'
 import Header from '@/components/Layout/Header'
+import { img_host } from '@/utils/config'
 
-/**
- * 头像上传 slot 组件
- * 需要独立组件以正确使用 useRef
- */
-function AvatarSlot({
-  value,
-  onChange,
-}: {
-  value: string
-  onChange: (logo: string) => void
-}) {
-  const adapter = useAgentCreateAdapter()
-  const ImageUploadComponent = adapter.ImageUploadComponent
-  const imageUploadRef = useRef<{ trigger: () => void }>(null)
+import { AgentAvatarSlot } from '../components/AgentAvatarSlot'
 
-  if (!ImageUploadComponent) return null
-
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <ImageUploadComponent
-        ref={imageUploadRef}
-        className="size-[72px]"
-        value={value}
-        onChange={onChange}
-      />
-      <Button
-        className="w-[72px] text-xs"
-        onClick={() => imageUploadRef.current?.trigger()}
-      >
-        {t('agent.change_avatar') || '更换头像'}
-      </Button>
-    </div>
-  )
-}
+const DEFAULT_AGENT_LOGO = `${img_host}/agent/workbench.png`
 
 /**
  * 页面内容组件（三列布局，所有平台统一）
@@ -77,7 +47,6 @@ function AgentCreatePageContent() {
   const initializing = useAgentFormStore((state) => state.initializing)
   const formData = useAgentFormStore((state) => state.form_data)
   const agentType = useAgentFormStore((state) => state.agent_type)
-  const agentId = useAgentFormStore((state) => state.agent_id)
   const setFormData = useAgentFormStore((state) => state.setFormData)
 
   const infoDrawerRef = useRef<AgentDrawerRef>(null)
@@ -87,12 +56,10 @@ function AgentCreatePageContent() {
   const agentConfig = adapter.getAgentConfig?.(agentType) || {}
   const platformName = agentConfig.name || 'Prompt'
 
-  // 编辑弹窗的 avatarSlot
-  const avatarSlot = adapter.ImageUploadComponent
-    ? ({ value, onChange }: { value: string; onChange: (logo: string) => void }) => (
-        <AvatarSlot value={value} onChange={onChange} />
-      )
-    : undefined
+  // 创建和编辑统一使用系统头像套件（内置预设图标 + 原有裁剪上传）
+  const avatarSlot = ({ value, onChange }: { value: string; onChange: (logo: string) => void }) => (
+    <AgentAvatarSlot value={value} onChange={onChange} />
+  )
 
   // 保存
   const onSave = async () => {
@@ -131,7 +98,7 @@ function AgentCreatePageContent() {
     setEditBasicInfo({
       name: formData.name || '',
       description: formData.description || '',
-      logo: formData.logo || '',
+      logo: formData.logo || DEFAULT_AGENT_LOGO,
     })
     setEditVisible(true)
   }, [formData.name, formData.description, formData.logo])
@@ -187,6 +154,7 @@ function AgentCreatePageContent() {
           adapter,
           form_data: {
             ...useAgentFormStore.getState().form_data,
+            logo: useAgentFormStore.getState().form_data.logo || agentConfig.icon || DEFAULT_AGENT_LOGO,
             channel_type: agentConfig.channelType || 0,
             custom_config: {
               ...useAgentFormStore.getState().form_data.custom_config,
@@ -240,15 +208,13 @@ function AgentCreatePageContent() {
       titleSuffix={
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
-            {formData.logo && (
-              <SafeImage
-                kind="agent"
-                src={formData.logo}
-                className="w-8 rounded"
-                alt=""
-                // 加载失败 → 展示 SafeImage 的兜底图。
-              />
-            )}
+            <SafeImage
+              kind="agent"
+              src={formData.logo || DEFAULT_AGENT_LOGO}
+              fallback={DEFAULT_AGENT_LOGO}
+              className="w-8 rounded"
+              alt=""
+            />
             <span>{formData.name || t('agent_create_title')}</span>
             <EditOutlined
               className="cursor-pointer text-[#999] hover:text-[#666]"

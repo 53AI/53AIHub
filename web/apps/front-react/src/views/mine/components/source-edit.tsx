@@ -10,6 +10,7 @@ import { useSearchParams, useBlocker } from "react-router-dom";
 import { Button, message, Modal, Spin } from "antd";
 import { useFileMode } from "@/hooks/useFileMode";
 import { useEditConflict } from "@/hooks/useEditConflict";
+import { resolveFilePreviewUrl } from "@/hooks/useFilePreviewUrl";
 import { useFileLock } from "../hooks/useFileLock";
 import chunksApi, { type KnowledgeChunk } from "@/api/modules/chunks";
 import filesApi from "@/api/modules/files";
@@ -217,7 +218,8 @@ export function SourceEditView({ onBack, onRefresh, onRename }: SourceEditViewPr
 
     if ((currentFile.file_ext === "html" || currentFile.file_ext === "htm") && currentFile.file_url) {
       // HTML: fetch from URL
-      const res = await fetch(currentFile.file_url);
+      const previewUrl = await resolveFilePreviewUrl(currentFile.id, currentFile.file_url);
+      const res = await fetch(previewUrl || currentFile.file_url);
       const text = await res.text();
       setEditContent(text);
       setInitialContent(text);

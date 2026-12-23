@@ -3,11 +3,13 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { t } from "@/locales";
 import { PageLayoutTabs } from "@/components/PageLayout";
 import { LazyPage } from "@/components/LazyPage";
+import { useEnv } from "@/hooks/useEnv";
 
 type TabKey =
   | "info"
   | "template-style"
   | "navigation"
+  | "domain"
   | "password-strength"
   | "statistics";
 
@@ -18,6 +20,7 @@ export function ConfigPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<TabKey | "">("");
+  const { isOpLocalEnv, isPrivatePremEnv } = useEnv();
 
   // Handle tab change
   const handleTabChange = (key: string) => {
@@ -59,6 +62,16 @@ export function ConfigPage() {
         ),
       },
       {
+        key: "domain",
+        label: t("module.domain"),
+        children: (
+          <LazyPage
+            loader={() => import("@/views/domain").then((m) => m.DomainPage)}
+          />
+        ),
+        visible: !isOpLocalEnv && !isPrivatePremEnv,
+      },
+      {
         key: "password-strength",
         label: t("module.password_strength") || "密码强度",
         children: (
@@ -77,7 +90,7 @@ export function ConfigPage() {
         ),
       },
     ],
-    [],
+    [isOpLocalEnv, isPrivatePremEnv],
   );
 
   // 根据 URL tab 解析当前激活页（只考虑可见页）；不存在或无效时回退到第一个可见页

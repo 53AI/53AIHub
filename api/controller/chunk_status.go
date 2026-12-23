@@ -291,6 +291,7 @@ func batchUpdateChunkStatus(eid int64, userID int64, chunkIDs []int64, status st
 		if err != nil {
 			return fmt.Errorf("更新分块 %d 状态失败: %v", chunkID, err)
 		}
+		rag.NotifyRAGChunkChange(context.Background(), eid, chunk.FileID, "document_chunk_status_changed")
 
 		// 根据状态处理向量
 		if status == "disabled" {

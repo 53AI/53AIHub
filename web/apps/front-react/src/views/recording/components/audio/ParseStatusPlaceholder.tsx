@@ -211,7 +211,7 @@ export function ParsingPlaceholder({
     // 两者都完成 → completed；其他（insights 完成但 insight_page 还在 pending，或两者都 pending）→ pending
     let status = getStatus(step)
 
-    const prevIndex = PARSING_STEPS.findIndex(item => item.key == step)
+    const prevIndex = PARSING_STEPS.findIndex(item => item.key === step)
     const prevStep = PARSING_STEPS[prevIndex - 1]
 
     if (isStagePending(status) && prevStep && isStageDone(getStatus(prevStep.key))) {

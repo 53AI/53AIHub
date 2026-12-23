@@ -1,71 +1,71 @@
-import { useRef, useCallback } from "react";
+import { useCallback, useRef } from 'react'
+import { useChatAdapters } from '../i18n'
 import type {
-  SkillRunItem,
-  SkillRunSkillItem,
-  ProcessRecord,
+  AgentRunReplayEvent,
   IntentData,
   Message,
-  OutputFile,
-  AgentRunReplayEvent,
   OpenClawActivityItem,
-} from "../types";
-import { useChatAdapters } from "../i18n";
+  OutputFile,
+  ProcessRecord,
+  SkillRunItem,
+  SkillRunSkillItem
+} from '../types'
 import {
   isOpenClawPendingConversationId,
   isOpenClawStatusAssistantContent,
   sanitizeOpenClawAnswer
-} from "../utils/openclaw";
+} from '../utils/openclaw'
 import {
   buildOpenClawActivity,
   isOpenClawToolPlaceholderThinkingText
-} from "../utils/openclaw-activities";
-import { getOpenClawTimelineEventsFromLedgerPayload } from "../utils/openclaw-ledger";
+} from '../utils/openclaw-activities'
+import { getOpenClawTimelineEventsFromLedgerPayload } from '../utils/openclaw-ledger'
 import {
-  getOutputFileKey,
   getOpenClawTimelineMaxSeq as getOpenClawTimelineItemMaxSeq,
+  getOutputFileKey,
   mergeOutputFiles,
   rebaseOpenClawMessageConversation,
   syncOpenClawMessageDerivedState
-} from "../utils/openclaw-timeline";
+} from '../utils/openclaw-timeline'
+import { decodeOutputFile } from '../utils/openclaw-transport'
 import {
   appendOpenClawEvents,
   buildOpenClawTurnKey,
-  createOpenClawTurnState,
   createOpenClawTurnEvent,
+  createOpenClawTurnState,
   ensureOpenClawTurnState,
   projectOpenClawTurn,
   rebaseOpenClawTurnStateConversation,
-  syncOpenClawProjectionToMessage,
-} from "../utils/openclaw-turn";
-import { decodeOutputFile } from "../utils/openclaw-transport";
+  syncOpenClawProjectionToMessage
+} from '../utils/openclaw-turn'
 
 // ============ 工具函数 ============
 
 export function parseJson<T>(json: string, defaultValue: T | null = null): T | null {
   try {
-    return JSON.parse(json);
+    return JSON.parse(json)
   } catch {
-    return defaultValue;
+    return defaultValue
   }
 }
 
 export function formatBash(code: string, language: string): string {
-  const trimmed = (code || "").trim();
-  return trimmed ? (language === "bash" || !language ? `$ ${trimmed}` : trimmed) : "";
+  const trimmed = (code || '').trim()
+  return trimmed ? (language === 'bash' || !language ? `$ ${trimmed}` : trimmed) : ''
 }
 
 export function getIntentData(raw: unknown): IntentData | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const r = raw as Record<string, unknown>;
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
   return {
     intent: r.intent != null ? String(r.intent) : undefined,
     skill_name: r.skill_name != null ? String(r.skill_name) : undefined,
-    confidence: typeof r.confidence === "number" ? r.confidence : undefined,
+    confidence: typeof r.confidence === 'number' ? r.confidence : undefined,
     reasoning: r.reasoning != null ? String(r.reasoning) : undefined,
     keywords: Array.isArray(r.keywords) ? r.keywords.map(String) : undefined,
     answer: r.answer != null ? String(r.answer) : undefined,
-    expanded_queries: r.expanded_queries,
-  };
+    expanded_queries: r.expanded_queries
+  }
 }
 
 // ============ 列表更新辅助函数 ============
@@ -75,14 +75,10 @@ export function updateSkillItem(
   predicate: (item: SkillRunItem) => boolean,
   updater: (item: SkillRunSkillItem) => Partial<SkillRunSkillItem>
 ): SkillRunItem[] {
-  const idx = items.findIndex(predicate);
-  if (idx === -1) return items;
-  const item = items[idx] as SkillRunSkillItem;
-  return [
-    ...items.slice(0, idx),
-    { ...item, ...updater(item) },
-    ...items.slice(idx + 1),
-  ];
+  const idx = items.findIndex(predicate)
+  if (idx === -1) return items
+  const item = items[idx] as SkillRunSkillItem
+  return [...items.slice(0, idx), { ...item, ...updater(item) }, ...items.slice(idx + 1)]
 }
 
 // ============ 流程步骤处理函数 ============
@@ -91,198 +87,211 @@ function handleIntentClassification(
   step: ProcessRecord,
   skillRunItems: SkillRunItem[]
 ): SkillRunItem[] {
-  if (step.status === "start") {
+  if (step.status === 'start') {
     return [
       ...skillRunItems,
-      { type: "skill", title: step.message || "正在识别意图...", status: "running" },
-    ];
+      { type: 'skill', title: step.message || '正在识别意图...', status: 'running' }
+    ]
   }
-  if (step.status === "completed") {
-    const data = step.data as { intent?: unknown } | undefined;
-    const intentData = getIntentData(data?.intent);
+  if (step.status === 'completed') {
+    const data = step.data as { intent?: unknown } | undefined
+    const intentData = getIntentData(data?.intent)
     return updateSkillItem(
       skillRunItems,
-      (item) => item.type === "skill",
+      (item) => item.type === 'skill',
       () => ({
         title: step.message,
-        status: "completed",
+        status: 'completed',
         skillName: intentData?.skill_name,
-        intentData,
+        intentData
       })
-    );
+    )
   }
-  return skillRunItems;
+  return skillRunItems
 }
 
 function handleSkillRouting(step: ProcessRecord, skillRunItems: SkillRunItem[]): SkillRunItem[] {
-  if (step.status === "completed") {
+  if (step.status === 'completed') {
     return updateSkillItem(
       skillRunItems,
-      (item) => item.type === "skill",
+      (item) => item.type === 'skill',
       (item) => ({
         title: item.skillName ? `技能加载完成` : step.message,
-        status: "completed",
+        status: 'completed'
       })
-    );
+    )
   }
-  return skillRunItems;
+  return skillRunItems
 }
 
-function handleToolExecutionStart(step: ProcessRecord, skillRunItems: SkillRunItem[]): SkillRunItem[] {
-  if (step.status !== "start" || !step.data) return skillRunItems;
+function handleToolExecutionStart(
+  step: ProcessRecord,
+  skillRunItems: SkillRunItem[]
+): SkillRunItem[] {
+  if (step.status !== 'start' || !step.data) return skillRunItems
 
   const data = step.data as {
-    skill_name?: string;
-    tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
-  };
-  const calls = data?.tool_calls ?? [];
-  if (calls.length === 0) return skillRunItems;
+    skill_name?: string
+    tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>
+  }
+  const calls = data?.tool_calls ?? []
+  if (calls.length === 0) return skillRunItems
 
-  const firstSkill = skillRunItems.find(
-    (item) => item.type === "skill"
-  ) as SkillRunSkillItem | undefined;
-  const firstCall = calls[0];
+  const firstSkill = skillRunItems.find((item) => item.type === 'skill') as
+    | SkillRunSkillItem
+    | undefined
+  const firstCall = calls[0]
   const args =
-    parseJson<{ code?: string; language?: string }>(
-      firstCall.function?.arguments ?? "{}"
-    ) ?? {};
-  const bash = formatBash(args.code ?? "", args.language ?? "bash");
-  const toolCallId = (firstCall.id ?? "") + "_running";
+    parseJson<{ code?: string; language?: string }>(firstCall.function?.arguments ?? '{}') ?? {}
+  const bash = formatBash(args.code ?? '', args.language ?? 'bash')
+  const toolCallId = (firstCall.id ?? '') + '_running'
 
   const exists = skillRunItems.some(
-    (item) => item.type === "skill" && (item as SkillRunSkillItem)._toolCallId === toolCallId
-  );
-  if (exists) return skillRunItems;
+    (item) => item.type === 'skill' && (item as SkillRunSkillItem)._toolCallId === toolCallId
+  )
+  if (exists) return skillRunItems
 
   return [
     ...skillRunItems,
     {
-      type: "skill",
-      title: "正在使用技能...",
-      status: "running",
+      type: 'skill',
+      title: '正在使用技能...',
+      status: 'running',
       skillName: data?.skill_name,
       intentData: firstSkill?.intentData,
       _bash: bash,
-      _toolCallId: toolCallId,
-    },
-  ];
+      _toolCallId: toolCallId
+    }
+  ]
 }
 
 function handleToolResult(step: ProcessRecord, skillRunItems: SkillRunItem[]): SkillRunItem[] {
-  if (step.status !== "completed" || !step.data) return skillRunItems;
+  if (step.status !== 'completed' || !step.data) return skillRunItems
 
-  const data = step.data as { tool_call_id?: string; result?: string; skill_name?: string };
-  const toolCallId = (data?.tool_call_id ?? "") + "_running";
-  const result = typeof data?.result === "string" ? data.result : "";
+  const data = step.data as { tool_call_id?: string; result?: string; skill_name?: string }
+  const toolCallId = (data?.tool_call_id ?? '') + '_running'
+  const result = typeof data?.result === 'string' ? data.result : ''
 
-  let bash = "";
-  let newItems = [...skillRunItems];
+  let bash = ''
+  let newItems = [...skillRunItems]
   const idx = newItems.findIndex(
-    (item) => item.type === "skill" && (item as SkillRunSkillItem)._toolCallId === toolCallId
-  );
+    (item) => item.type === 'skill' && (item as SkillRunSkillItem)._toolCallId === toolCallId
+  )
   if (idx !== -1) {
-    const item = newItems[idx] as SkillRunSkillItem;
-    bash = item._bash ?? "";
+    const item = newItems[idx] as SkillRunSkillItem
+    bash = item._bash ?? ''
     newItems = [
       ...newItems.slice(0, idx),
-      { ...item, status: "completed" },
-      ...newItems.slice(idx + 1),
-    ];
+      { ...item, status: 'completed' },
+      ...newItems.slice(idx + 1)
+    ]
   }
 
   return [
     ...newItems,
     {
-      type: "script",
-      title: data?.skill_name ? `技能 ${data.skill_name} 执行完成` : "技能执行完成",
+      type: 'script',
+      title: data?.skill_name ? `技能 ${data.skill_name} 执行完成` : '技能执行完成',
       bash,
       output: result,
-      status: "completed",
-    },
-  ];
+      status: 'completed'
+    }
+  ]
 }
 
 function handleLlmDelta(step: ProcessRecord, skillRunItems: SkillRunItem[]): SkillRunItem[] {
-  if ((step.status !== "streaming" && step.status !== "completed") || !step.data) {
-    return skillRunItems;
+  if ((step.status !== 'streaming' && step.status !== 'completed') || !step.data) {
+    return skillRunItems
   }
 
-  const data = step.data as { content?: string };
-  const content = data?.content || "";
-  if (!content) return skillRunItems;
-  const completed = step.status === "completed";
+  const data = step.data as { content?: string }
+  const content = data?.content || ''
+  if (!content) return skillRunItems
+  const completed = step.status === 'completed'
 
   const existingIdx = skillRunItems.findIndex(
-    (item) => item.type === "llm" && item.status === "running"
-  );
+    (item) => item.type === 'llm' && item.status === 'running'
+  )
 
   if (existingIdx !== -1) {
-    const existing = skillRunItems[existingIdx] as { type: "llm"; title: string; content: string; status: "running" | "completed" };
+    const existing = skillRunItems[existingIdx] as {
+      type: 'llm'
+      title: string
+      content: string
+      status: 'running' | 'completed'
+    }
     return [
       ...skillRunItems.slice(0, existingIdx),
       {
         ...existing,
-        title: completed ? "思考完成" : existing.title,
-        content: completed && content.startsWith(existing.content) ? content : existing.content + content,
-        status: completed ? "completed" : "running",
+        title: completed ? '思考完成' : existing.title,
+        content:
+          completed && content.startsWith(existing.content) ? content : existing.content + content,
+        status: completed ? 'completed' : 'running'
       },
-      ...skillRunItems.slice(existingIdx + 1),
-    ];
+      ...skillRunItems.slice(existingIdx + 1)
+    ]
   }
 
   return [
     ...skillRunItems,
     {
-      type: "llm",
-      title: completed ? "思考完成" : "思考中...",
+      type: 'llm',
+      title: completed ? '思考完成' : '思考中...',
       content,
-      status: completed ? "completed" : "running",
-    },
-  ];
+      status: completed ? 'completed' : 'running'
+    }
+  ]
 }
 
 function finishLlmDelta(skillRunItems: SkillRunItem[]): SkillRunItem[] {
-  const llmIdx = skillRunItems.findIndex(
-    (item) => item.type === "llm" && item.status === "running"
-  );
-  if (llmIdx === -1) return skillRunItems;
+  const llmIdx = skillRunItems.findIndex((item) => item.type === 'llm' && item.status === 'running')
+  if (llmIdx === -1) return skillRunItems
 
-  const llmItem = skillRunItems[llmIdx] as { type: "llm"; title: string; content: string; status: "running" | "completed" };
+  const llmItem = skillRunItems[llmIdx] as {
+    type: 'llm'
+    title: string
+    content: string
+    status: 'running' | 'completed'
+  }
   return [
     ...skillRunItems.slice(0, llmIdx),
-    { ...llmItem, status: "completed", title: "思考完成" },
-    ...skillRunItems.slice(llmIdx + 1),
-  ];
+    { ...llmItem, status: 'completed', title: '思考完成' },
+    ...skillRunItems.slice(llmIdx + 1)
+  ]
 }
 
-export function applyProcessStep(step: ProcessRecord, items: SkillRunItem[]): { items: SkillRunItem[]; hasUpdate: boolean } {
-  let newItems = [...items];
+export function applyProcessStep(
+  step: ProcessRecord,
+  items: SkillRunItem[]
+): { items: SkillRunItem[]; hasUpdate: boolean } {
+  let newItems = [...items]
 
-  if (step.step_code !== "llm_delta") {
-    newItems = finishLlmDelta(newItems);
+  if (step.step_code !== 'llm_delta') {
+    newItems = finishLlmDelta(newItems)
   }
 
   switch (step.step_code) {
-    case "intent_classification":
-      newItems = handleIntentClassification(step, newItems);
-      break;
-    case "skill_routing":
-      newItems = handleSkillRouting(step, newItems);
-      break;
-    case "tool_execution":
-      newItems = handleToolExecutionStart(step, newItems);
-      break;
-    case "tool_result":
-      newItems = handleToolResult(step, newItems);
-      break;
-    case "llm_delta":
-      newItems = handleLlmDelta(step, newItems);
-      break;
+    case 'intent_classification':
+      newItems = handleIntentClassification(step, newItems)
+      break
+    case 'skill_routing':
+      newItems = handleSkillRouting(step, newItems)
+      break
+    case 'tool_execution':
+      newItems = handleToolExecutionStart(step, newItems)
+      break
+    case 'tool_result':
+      newItems = handleToolResult(step, newItems)
+      break
+    case 'llm_delta':
+      newItems = handleLlmDelta(step, newItems)
+      break
     default:
-      return { items: newItems, hasUpdate: newItems !== items };
+      return { items: newItems, hasUpdate: newItems !== items }
   }
 
-  return { items: newItems, hasUpdate: newItems !== items };
+  return { items: newItems, hasUpdate: newItems !== items }
 }
 
 // ============ Replay 事件转换 ============
@@ -291,224 +300,263 @@ export function convertReplayEventToSSE(
   event: AgentRunReplayEvent,
   actualMessageId?: string | number
 ): any | null {
-  const event_type = event.event_type || (event as any).type;
-  const { payload, message_id } = event;
-  const effectiveMessageId = actualMessageId || message_id || undefined;
+  const event_type = event.event_type || (event as any).type
+  const { payload, message_id } = event
+  const effectiveMessageId = actualMessageId || message_id || undefined
 
   switch (event_type) {
-    case "run.created":
-      return effectiveMessageId ? { message_id: effectiveMessageId } : null;
-    case "run.status_changed":
-      return effectiveMessageId ? { message_id: effectiveMessageId } : null;
-    case "process.step":
-      return { ...payload, message_id: effectiveMessageId };
-    case "message.delta":
-      return { message_id: effectiveMessageId, ...payload };
-    case "run.completed":
-      return effectiveMessageId ? { message_id: effectiveMessageId } : null;
-    case "run.failed":
+    case 'run.created':
+      return effectiveMessageId ? { message_id: effectiveMessageId } : null
+    case 'run.status_changed':
+      return effectiveMessageId ? { message_id: effectiveMessageId } : null
+    case 'process.step':
+      return { ...payload, message_id: effectiveMessageId }
+    case 'message.delta':
+      return { message_id: effectiveMessageId, ...payload }
+    case 'run.completed':
+      return effectiveMessageId ? { message_id: effectiveMessageId } : null
+    case 'run.failed':
       return {
         message_id: effectiveMessageId,
         error: true,
-        error_message: payload.error_message || "运行失败",
-      };
-    case "run.cancelled":
-      return effectiveMessageId ? { message_id: effectiveMessageId } : null;
+        error_message: payload.error_message || '运行失败'
+      }
+    case 'run.cancelled':
+      return effectiveMessageId ? { message_id: effectiveMessageId } : null
     default:
-      return null;
+      return null
   }
 }
 
 // ============ 流数据处理 ============
 
 export interface StreamProcessOptions {
-  openclaw?: boolean;
-  canonicalOnly?: boolean;
+  openclaw?: boolean
+  canonicalOnly?: boolean
 }
 
 type MessageWithStreamState = Message & {
-  _openclawThinkTagOpen?: boolean;
-  _openclawLastAnswerItemKey?: string;
-  _openclawNeedNewAnswerBlock?: boolean;
-  _openclawAnswerBlockIndex?: number;
-  _openclawCanonicalOnly?: boolean;
-};
+  _openclawThinkTagOpen?: boolean
+  _openclawLastAnswerItemKey?: string
+  _openclawNeedNewAnswerBlock?: boolean
+  _openclawAnswerBlockIndex?: number
+  _openclawCanonicalOnly?: boolean
+}
 
 function syncProjectedOpenClawMessage(message: MessageWithStreamState) {
-  if (!message.openclawTurn) return;
+  if (!message.openclawTurn) return
   const projection = projectOpenClawTurn(message.openclawTurn, {
     isStreaming: Boolean(message.loading),
-    canonicalOnly: Boolean(message._openclawCanonicalOnly),
-  });
-  syncOpenClawProjectionToMessage(message, projection);
+    canonicalOnly: Boolean(message._openclawCanonicalOnly)
+  })
+  syncOpenClawProjectionToMessage(message, projection)
   if (message.answer?.trim() && projection.activities.length > 0 && message.reasoning_expanded) {
-    message.reasoning_expanded = false;
+    message.reasoning_expanded = false
   }
 }
 
 function isOpenClawStreamSupportTurnEvent(event: ReturnType<typeof createOpenClawTurnEvent>) {
-  if (event.turnId || event.source !== "stream") return false;
-  if (isOpenClawAnswerEventKind(event.kind) || event.segmentType === "answer") return false;
+  if (event.turnId || event.source !== 'stream') return false
+  if (isOpenClawAnswerEventKind(event.kind) || event.segmentType === 'answer') return false
   return (
-    event.kind === "assistant.thinking" ||
-    event.kind === "tool.call" ||
-    event.kind === "tool.result" ||
-    event.kind === "process.step" ||
-    event.segmentType === "output_files"
-  );
+    event.kind === 'assistant.thinking' ||
+    event.kind === 'tool.call' ||
+    event.kind === 'tool.result' ||
+    event.kind === 'process.step' ||
+    event.segmentType === 'output_files'
+  )
 }
 
 function inferExistingStreamSupportEventsTurnId(
   turn: ReturnType<typeof ensureOpenClawTurnState>,
   incomingEvents: ReturnType<typeof createOpenClawTurnEvent>[]
 ) {
-  const incomingProtocolTurnIds = getProtocolTurnIds(incomingEvents);
-  if (incomingProtocolTurnIds.size !== 1) return turn;
+  const incomingProtocolTurnIds = getProtocolTurnIds(incomingEvents)
+  if (incomingProtocolTurnIds.size !== 1) return turn
 
-  const existingProtocolTurnIds = getProtocolTurnIds(turn.events);
-  if (existingProtocolTurnIds.size > 0) return turn;
+  const existingProtocolTurnIds = getProtocolTurnIds(turn.events)
+  if (existingProtocolTurnIds.size > 0) return turn
 
-  const inferredTurnId = [...incomingProtocolTurnIds][0] || "";
-  if (!inferredTurnId) return turn;
+  const inferredTurnId = [...incomingProtocolTurnIds][0] || ''
+  if (!inferredTurnId) return turn
 
-  let changed = false;
+  let changed = false
   const events = turn.events.map((event) => {
-    if (!isOpenClawStreamSupportTurnEvent(event)) return event;
-    changed = true;
+    if (!isOpenClawStreamSupportTurnEvent(event)) return event
+    changed = true
     return {
       ...event,
-      turnId: inferredTurnId,
-    };
-  });
-  if (!changed) return turn;
+      turnId: inferredTurnId
+    }
+  })
+  if (!changed) return turn
 
   return createOpenClawTurnState({
     ...turn,
-    events,
-  });
+    events
+  })
 }
 
 function appendOpenClawTurnEventsToMessage(
   message: MessageWithStreamState,
   events: ReturnType<typeof createOpenClawTurnEvent>[]
 ) {
-  if (!events.length) return;
+  if (!events.length) return
   const turn = ensureOpenClawTurnState(message, {
-    sessionId: String(message.conversation_id || ""),
+    sessionId: String(message.conversation_id || ''),
     turnKey: buildOpenClawTurnKey({
-      sessionId: String(message.conversation_id || ""),
+      sessionId: String(message.conversation_id || ''),
       clientMessageId: message._openclawClientMessageId,
       messageId: message.id,
-      turnStartSeq: message._openclawTurnStartSeq,
-    }),
-  });
+      turnStartSeq: message._openclawTurnStartSeq
+    })
+  })
   message.openclawTurn = appendOpenClawEvents(
     inferExistingStreamSupportEventsTurnId(turn, events),
     events
-  );
-  syncProjectedOpenClawMessage(message);
+  )
+  syncProjectedOpenClawMessage(message)
 }
 
 function cleanStreamText(value: unknown): string {
-  return typeof value === "string" ? value.replaceAll("<decision>DONE</decision>", "") : "";
+  return typeof value === 'string' ? value.replaceAll('<decision>DONE</decision>', '') : ''
 }
 
 function joinOpenClawReasoningBlocks(parts: string[]): string {
   return parts
     .map((part) => part.trim())
     .filter(Boolean)
-    .join("\n\n");
+    .join('\n\n')
 }
 
-function splitThinkTagContent(content: string, initialThinkOpen = false): {
-  content: string;
-  reasoning: string;
-  thinkOpen: boolean;
-  sawThinkTag: boolean;
+function splitThinkTagContent(
+  content: string,
+  initialThinkOpen = false
+): {
+  content: string
+  reasoning: string
+  thinkOpen: boolean
+  sawThinkTag: boolean
 } {
-  let remaining = content;
-  let thinkOpen = initialThinkOpen;
-  let sawThinkTag = initialThinkOpen;
-  const contentParts: string[] = [];
-  const reasoningParts: string[] = [];
+  let remaining = content
+  let thinkOpen = initialThinkOpen
+  let sawThinkTag = initialThinkOpen
+  const contentParts: string[] = []
+  const reasoningParts: string[] = []
 
   while (remaining) {
     if (thinkOpen) {
-      const closeMatch = remaining.match(/<\/think>/i);
+      const closeMatch = remaining.match(/<\/think>/i)
       if (!closeMatch || closeMatch.index === undefined) {
-        reasoningParts.push(remaining);
-        remaining = "";
-        break;
+        reasoningParts.push(remaining)
+        remaining = ''
+        break
       }
 
-      reasoningParts.push(remaining.slice(0, closeMatch.index));
-      remaining = remaining.slice(closeMatch.index + closeMatch[0].length);
-      thinkOpen = false;
-      continue;
+      reasoningParts.push(remaining.slice(0, closeMatch.index))
+      remaining = remaining.slice(closeMatch.index + closeMatch[0].length)
+      thinkOpen = false
+      continue
     }
 
-    const openMatch = remaining.match(/<think\b[^>]*>/i);
+    const openMatch = remaining.match(/<think\b[^>]*>/i)
     if (!openMatch || openMatch.index === undefined) {
-      contentParts.push(remaining);
-      break;
+      contentParts.push(remaining)
+      break
     }
 
-    sawThinkTag = true;
-    contentParts.push(remaining.slice(0, openMatch.index));
-    remaining = remaining.slice(openMatch.index + openMatch[0].length);
-    thinkOpen = true;
+    sawThinkTag = true
+    contentParts.push(remaining.slice(0, openMatch.index))
+    remaining = remaining.slice(openMatch.index + openMatch[0].length)
+    thinkOpen = true
   }
 
   return {
-    content: contentParts.join(""),
+    content: contentParts.join(''),
     reasoning: joinOpenClawReasoningBlocks(reasoningParts),
     thinkOpen,
-    sawThinkTag,
-  };
+    sawThinkTag
+  }
 }
 
 function getStreamPayload(data: any): any {
-  return data?.data?.choices ? data.data : data;
+  return data?.data?.choices ? data.data : data
 }
 
 function normalizeOutputFiles(value: unknown): OutputFile[] {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value)) return []
   return value
     .map((file: any): OutputFile | null => {
-      if (!file || typeof file !== "object") return null;
-      const fileName = file.file_name ?? file.fileName ?? file.filename ?? file.name;
-      const mimeType = file.mime_type ?? file.mimeType ?? file.mime;
-      const base64 = typeof file.base64 === "string" && file.base64.trim() ? file.base64.trim() : "";
-      const content = typeof file.content === "string" ? file.content : undefined;
-      const filePath = typeof file.file_path === "string" ? file.file_path : typeof file.path === "string" ? file.path : "";
-      const previewUrl = typeof file.preview_url === "string" ? file.preview_url : typeof file.previewUrl === "string" ? file.previewUrl : "";
-      const downloadUrl = typeof file.download_url === "string" ? file.download_url : typeof file.downloadUrl === "string" ? file.downloadUrl : "";
-      const signedDownloadUrl = typeof file.signed_download_url === "string" ? file.signed_download_url : typeof file.signedDownloadUrl === "string" ? file.signedDownloadUrl : "";
-      const rawUrl = typeof file.url === "string" ? file.url : typeof file.href === "string" ? file.href : "";
-      const url = previewUrl || rawUrl || (base64 ? `data:${mimeType || "application/octet-stream"};base64,${base64}` : signedDownloadUrl || downloadUrl || undefined);
-      const id = decodeOutputFile(file)?.id ?? url ?? fileName;
-      if (id == null && !url && !fileName) return null;
+      if (!file || typeof file !== 'object') return null
+      const fileName = file.file_name ?? file.fileName ?? file.filename ?? file.name
+      const mimeType = file.mime_type ?? file.mimeType ?? file.mime
+      const base64 = typeof file.base64 === 'string' && file.base64.trim() ? file.base64.trim() : ''
+      const content = typeof file.content === 'string' ? file.content : undefined
+      const filePath =
+        typeof file.file_path === 'string'
+          ? file.file_path
+          : typeof file.path === 'string'
+            ? file.path
+            : ''
+      const previewUrl =
+        typeof file.preview_url === 'string'
+          ? file.preview_url
+          : typeof file.previewUrl === 'string'
+            ? file.previewUrl
+            : ''
+      const downloadUrl =
+        typeof file.download_url === 'string'
+          ? file.download_url
+          : typeof file.downloadUrl === 'string'
+            ? file.downloadUrl
+            : ''
+      const signedDownloadUrl =
+        typeof file.signed_download_url === 'string'
+          ? file.signed_download_url
+          : typeof file.signedDownloadUrl === 'string'
+            ? file.signedDownloadUrl
+            : ''
+      const rawUrl =
+        typeof file.url === 'string' ? file.url : typeof file.href === 'string' ? file.href : ''
+      const url =
+        previewUrl ||
+        rawUrl ||
+        (base64
+          ? `data:${mimeType || 'application/octet-stream'};base64,${base64}`
+          : signedDownloadUrl || downloadUrl || undefined)
+      const id = decodeOutputFile(file)?.id ?? url ?? fileName
+      if (id == null && !url && !fileName) return null
       return {
-        id: id ?? `${url || ""}|${fileName || ""}`,
+        id: id ?? `${url || ''}|${fileName || ''}`,
         file_name: fileName != null ? String(fileName) : undefined,
         url: url != null ? String(url) : undefined,
-        preview_key: typeof file.preview_key === "string" ? file.preview_key : typeof file.previewKey === "string" ? file.previewKey : undefined,
+        preview_key:
+          typeof file.preview_key === 'string'
+            ? file.preview_key
+            : typeof file.previewKey === 'string'
+              ? file.previewKey
+              : undefined,
         preview_url: previewUrl || undefined,
         download_url: downloadUrl || undefined,
         signed_download_url: signedDownloadUrl || undefined,
         artifact_id: file.artifact_id ?? file.artifactId,
         upload_file_id: file.upload_file_id ?? file.uploadFileId,
         mime_type: mimeType,
-        size: typeof file.size === "number" ? file.size : Number.isFinite(Number(file.size)) ? Number(file.size) : undefined,
+        size:
+          typeof file.size === 'number'
+            ? file.size
+            : Number.isFinite(Number(file.size))
+              ? Number(file.size)
+              : undefined,
         kind: file.kind,
         message_id: file.message_id ?? file.messageId,
         source_kind: file.source_kind ?? file.sourceKind,
         base64: base64 || undefined,
         content,
-        file_path: filePath || undefined,
-      };
+        file_path: filePath || undefined
+      }
     })
-    .filter((file): file is OutputFile => Boolean(file));
+    .filter((file): file is OutputFile => Boolean(file))
 }
 
 function extractStreamOutputFiles(data: any, streamPayload: any): OutputFile[] {
@@ -524,14 +572,18 @@ function extractStreamOutputFiles(data: any, streamPayload: any): OutputFile[] {
     streamPayload?.output_files,
     streamPayload?.outputFiles,
     streamPayload?.media_attachments,
-    streamPayload?.mediaAttachments,
-  ];
-  return candidates.flatMap(normalizeOutputFiles);
+    streamPayload?.mediaAttachments
+  ]
+  return candidates.flatMap(normalizeOutputFiles)
 }
 
-function appendOutputFilesToMessage(message: Message, files: OutputFile[], logicalIdentity = false): void {
-  if (files.length === 0) return;
-  message.outputFiles = mergeOutputFiles(message.outputFiles || [], files, { logicalIdentity });
+function appendOutputFilesToMessage(
+  message: Message,
+  files: OutputFile[],
+  logicalIdentity = false
+): void {
+  if (files.length === 0) return
+  message.outputFiles = mergeOutputFiles(message.outputFiles || [], files, { logicalIdentity })
 }
 
 function readOpenClawResolvedConversationId(data: any, streamPayload: any): string {
@@ -547,203 +599,220 @@ function readOpenClawResolvedConversationId(data: any, streamPayload: any): stri
     data?.data?.session_id ??
     data?.data?.sessionId ??
     data?.data?.conversation_id ??
-    data?.data?.conversationId;
-  return typeof value === "string" ? value : "";
+    data?.data?.conversationId
+  return typeof value === 'string' ? value : ''
 }
 
 function isOpenClawThinkingChunk(data: any, options?: StreamProcessOptions): boolean {
-  return Boolean(options?.openclaw) && (data?.status === "thinking" || data?.data?.status === "thinking");
+  return (
+    Boolean(options?.openclaw) && (data?.status === 'thinking' || data?.data?.status === 'thinking')
+  )
 }
 
 function readOpenClawStreamValue(data: any, delta: any, key: string): any {
-  return delta?.[key] ?? data?.[key] ?? data?.data?.[key];
+  return delta?.[key] ?? data?.[key] ?? data?.data?.[key]
 }
 
 function isOpenClawReplaceChunk(data: any, delta: any, options?: StreamProcessOptions): boolean {
-  if (!options?.openclaw) return false;
-  const mode = readOpenClawStreamValue(data, delta, "mode");
-  const replace = readOpenClawStreamValue(data, delta, "replace");
-  return replace === true || mode === "replace";
+  if (!options?.openclaw) return false
+  const mode = readOpenClawStreamValue(data, delta, 'mode')
+  const replace = readOpenClawStreamValue(data, delta, 'replace')
+  return replace === true || mode === 'replace'
 }
 
 function getOpenClawEventKind(data: any): string {
-  return String(data?.kind || data?.data?.kind || data?.event?.kind || data?.event_kind || data?.data?.event_kind || "");
+  return String(
+    data?.kind ||
+      data?.data?.kind ||
+      data?.event?.kind ||
+      data?.event_kind ||
+      data?.data?.event_kind ||
+      ''
+  )
 }
 
 function getOpenClawEventPayload(data: any): Record<string, unknown> {
-  const payload = data?.payload || data?.data?.payload || data?.event?.payload;
-  return payload && typeof payload === "object" ? payload : {};
+  const payload = data?.payload || data?.data?.payload || data?.event?.payload
+  return payload && typeof payload === 'object' ? payload : {}
 }
 
-function readOpenClawPayloadRecord(payload: Record<string, unknown>, key: string): Record<string, unknown> {
-  const value = payload[key];
-  return value && typeof value === "object" ? value as Record<string, unknown> : {};
+function readOpenClawPayloadRecord(
+  payload: Record<string, unknown>,
+  key: string
+): Record<string, unknown> {
+  const value = payload[key]
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 }
 
 function readOpenClawPayloadString(payload: Record<string, unknown>, key: string): string {
-  const value = payload[key];
-  return typeof value === "string" ? value : "";
+  const value = payload[key]
+  return typeof value === 'string' ? value : ''
 }
 
-function readOpenClawLedgerRecord(payload: Record<string, unknown> | undefined): Record<string, unknown> {
-  const direct = payload?.openclaw_ledger;
-  if (direct && typeof direct === "object" && !Array.isArray(direct)) {
-    return direct as Record<string, unknown>;
+function readOpenClawLedgerRecord(
+  payload: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  const direct = payload?.openclaw_ledger
+  if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+    return direct as Record<string, unknown>
   }
-  const processStep = payload?.process_step;
+  const processStep = payload?.process_step
   const processData =
-    processStep && typeof processStep === "object" && !Array.isArray(processStep)
+    processStep && typeof processStep === 'object' && !Array.isArray(processStep)
       ? (processStep as Record<string, unknown>).data
-      : undefined;
-  if (processData && typeof processData === "object" && !Array.isArray(processData)) {
-    const nested = (processData as Record<string, unknown>).openclaw_ledger;
-    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-      return nested as Record<string, unknown>;
+      : undefined
+  if (processData && typeof processData === 'object' && !Array.isArray(processData)) {
+    const nested = (processData as Record<string, unknown>).openclaw_ledger
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      return nested as Record<string, unknown>
     }
   }
-  return {};
+  return {}
 }
 
 function readOpenClawLedgerTurnId(payload: Record<string, unknown> | undefined): string {
-  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), "turn_id");
+  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), 'turn_id')
 }
 
 function readOpenClawLedgerActiveRequestId(payload: Record<string, unknown> | undefined): string {
-  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), "active_request_id");
+  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), 'active_request_id')
 }
 
 function readOpenClawLedgerRunId(payload: Record<string, unknown> | undefined): string {
-  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), "run_id");
+  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), 'run_id')
 }
 
 function hasOpenClawLedgerProtocolPayload(payload: Record<string, unknown>): boolean {
-  return readOpenClawPayloadString(readOpenClawLedgerRecord(payload), "protocol_version") === "openclaw.ledger.v1";
+  return (
+    readOpenClawPayloadString(readOpenClawLedgerRecord(payload), 'protocol_version') ===
+    'openclaw.ledger.v1'
+  )
 }
 
 function collectOpenClawMessageIdentityCandidates(message: Message): Set<string> {
-  const candidates = new Set<string>();
+  const candidates = new Set<string>()
   for (const value of [
     message._openclawActiveRequestId,
     message._openclawClientMessageId,
     message.openclawTurn?.turnKey,
-    message.id,
+    message.id
   ]) {
-    const text = value == null ? "" : String(value).trim();
-    if (text) candidates.add(text);
+    const text = value == null ? '' : String(value).trim()
+    if (text) candidates.add(text)
   }
   for (const runId of getMessageOpenClawLedgerRunIds(message)) {
-    candidates.add(runId);
+    candidates.add(runId)
   }
-  return candidates;
+  return candidates
 }
 
 function doesOpenClawLedgerEventBelongToMessage(
   message: Message,
   payload: Record<string, unknown> | undefined
 ): boolean {
-  const ledger = readOpenClawLedgerRecord(payload);
-  if (readOpenClawPayloadString(ledger, "protocol_version") !== "openclaw.ledger.v1") {
-    return false;
+  const ledger = readOpenClawLedgerRecord(payload)
+  if (readOpenClawPayloadString(ledger, 'protocol_version') !== 'openclaw.ledger.v1') {
+    return false
   }
 
-  const candidates = collectOpenClawMessageIdentityCandidates(message);
-  if (!candidates.size) return false;
+  const candidates = collectOpenClawMessageIdentityCandidates(message)
+  if (!candidates.size) return false
 
-  const turnId = readOpenClawPayloadString(ledger, "turn_id");
-  const activeRequestId = readOpenClawPayloadString(ledger, "active_request_id");
-  const runId = readOpenClawPayloadString(ledger, "run_id");
+  const turnId = readOpenClawPayloadString(ledger, 'turn_id')
+  const activeRequestId = readOpenClawPayloadString(ledger, 'active_request_id')
+  const runId = readOpenClawPayloadString(ledger, 'run_id')
 
-  if (activeRequestId && candidates.has(activeRequestId)) return true;
-  if (turnId && candidates.has(turnId)) return true;
-  if (runId && candidates.has(runId)) return true;
+  if (activeRequestId && candidates.has(activeRequestId)) return true
+  if (turnId && candidates.has(turnId)) return true
+  if (runId && candidates.has(runId)) return true
 
   for (const candidate of candidates) {
-    if (turnId && turnId.includes(candidate)) return true;
+    if (turnId && turnId.includes(candidate)) return true
   }
-  return false;
+  return false
 }
 
 function canBindOpenClawStreamLedgerEventToActiveMessage(
   message: Message,
   payload: Record<string, unknown> | undefined
 ): boolean {
-  const ledger = readOpenClawLedgerRecord(payload);
-  if (readOpenClawPayloadString(ledger, "protocol_version") !== "openclaw.ledger.v1") {
-    return false;
+  const ledger = readOpenClawLedgerRecord(payload)
+  if (readOpenClawPayloadString(ledger, 'protocol_version') !== 'openclaw.ledger.v1') {
+    return false
   }
-  if (doesOpenClawLedgerEventBelongToMessage(message, payload)) return true;
+  if (doesOpenClawLedgerEventBelongToMessage(message, payload)) return true
 
-  const incomingTurnId = readOpenClawPayloadString(ledger, "turn_id");
-  const incomingRunId = readOpenClawPayloadString(ledger, "run_id");
-  const existingTurnIds = getMessageOpenClawLedgerTurnIds(message);
-  const existingRunIds = getMessageOpenClawLedgerRunIds(message);
+  const incomingTurnId = readOpenClawPayloadString(ledger, 'turn_id')
+  const incomingRunId = readOpenClawPayloadString(ledger, 'run_id')
+  const existingTurnIds = getMessageOpenClawLedgerTurnIds(message)
+  const existingRunIds = getMessageOpenClawLedgerRunIds(message)
   if (existingTurnIds.size > 0) {
-    return Boolean(incomingTurnId && existingTurnIds.has(incomingTurnId));
+    return Boolean(incomingTurnId && existingTurnIds.has(incomingTurnId))
   }
   if (existingRunIds.size > 0) {
-    return Boolean(incomingRunId && existingRunIds.has(incomingRunId));
+    return Boolean(incomingRunId && existingRunIds.has(incomingRunId))
   }
 
-  return isOpenClawActiveLedgerBindCandidate(message);
+  return isOpenClawActiveLedgerBindCandidate(message)
 }
 
 function bindOpenClawLedgerIdentityToMessage(
   message: Message,
   payload: Record<string, unknown> | undefined
 ): void {
-  const ledger = readOpenClawLedgerRecord(payload);
-  if (readOpenClawPayloadString(ledger, "protocol_version") !== "openclaw.ledger.v1") {
-    return;
+  const ledger = readOpenClawLedgerRecord(payload)
+  if (readOpenClawPayloadString(ledger, 'protocol_version') !== 'openclaw.ledger.v1') {
+    return
   }
 
-  const activeRequestId = readOpenClawPayloadString(ledger, "active_request_id");
+  const activeRequestId = readOpenClawPayloadString(ledger, 'active_request_id')
   if (activeRequestId) {
-    message._openclawActiveRequestId = activeRequestId;
-    message._openclawClientMessageId = message._openclawClientMessageId || activeRequestId;
+    message._openclawActiveRequestId = activeRequestId
+    message._openclawClientMessageId = message._openclawClientMessageId || activeRequestId
   }
 }
 
 function getMessageOpenClawLedgerTurnIds(message: Message): Set<string> {
-  const ids = new Set<string>();
+  const ids = new Set<string>()
   for (const event of message.openclawTurn?.events || []) {
-    const turnId = readOpenClawLedgerTurnId(event.payload as Record<string, unknown> | undefined);
-    if (turnId) ids.add(turnId);
+    const turnId = readOpenClawLedgerTurnId(event.payload as Record<string, unknown> | undefined)
+    if (turnId) ids.add(turnId)
   }
-  return ids;
+  return ids
 }
 
 function getMessageOpenClawLedgerRunIds(message: Message): Set<string> {
-  const ids = new Set<string>();
+  const ids = new Set<string>()
   for (const event of message.openclawTurn?.events || []) {
-    const runId = readOpenClawLedgerRunId(event.payload as Record<string, unknown> | undefined);
-    if (runId) ids.add(runId);
+    const runId = readOpenClawLedgerRunId(event.payload as Record<string, unknown> | undefined)
+    if (runId) ids.add(runId)
   }
-  return ids;
+  return ids
 }
 
 function hasExplicitOpenClawMessageIdentity(message: Message): boolean {
-  return Boolean(message._openclawActiveRequestId || message._openclawClientMessageId);
+  return Boolean(message._openclawActiveRequestId || message._openclawClientMessageId)
 }
 
 function isOpenClawAnonymousLedgerBindCandidate(message: Message): boolean {
-  if (hasExplicitOpenClawMessageIdentity(message)) return false;
-  if (!getOpenClawMessageQuestion(message)) return false;
-  if (hasOpenClawRenderableAnswer(message)) return false;
+  if (hasExplicitOpenClawMessageIdentity(message)) return false
+  if (!getOpenClawMessageQuestion(message)) return false
+  if (hasOpenClawRenderableAnswer(message)) return false
 
-  const maxSeq = readOpenClawMessageMaxSeq(message);
-  if (maxSeq > 0) return false;
+  const maxSeq = readOpenClawMessageMaxSeq(message)
+  if (maxSeq > 0) return false
 
-  const status = String(message.openclawTurn?.status || "");
-  return !status || status === "completed" || status === "streaming";
+  const status = String(message.openclawTurn?.status || '')
+  return !status || status === 'completed' || status === 'streaming'
 }
 
 function isOpenClawActiveLedgerBindCandidate(message: Message): boolean {
   return Boolean(
     message.loading ||
       message._openclawClientMessageId ||
-      message.openclawTurn?.status === "streaming" ||
-      message.openclawTurn?.events?.some((event) => event.source === "stream")
-  );
+      message.openclawTurn?.status === 'streaming' ||
+      message.openclawTurn?.events?.some((event) => event.source === 'stream')
+  )
 }
 
 function shouldExposeOpenClawStreamAnswer(
@@ -752,50 +821,55 @@ function shouldExposeOpenClawStreamAnswer(
   hasExplicitOpenClawEventKind = false,
   isReplaceChunk = false
 ): boolean {
-  const timeline = readOpenClawPayloadRecord(payload, "openclaw_timeline");
+  const timeline = readOpenClawPayloadRecord(payload, 'openclaw_timeline')
   const hasTimelineProtocol =
     Object.keys(timeline).length > 0 ||
-    Boolean(readOpenClawPayloadString(payload, "visibility")) ||
-    payload.final === true;
-  const visibility = readOpenClawPayloadString(timeline, "visibility") || readOpenClawPayloadString(payload, "visibility");
-  const final = timeline.final === true || payload.final === true;
+    Boolean(readOpenClawPayloadString(payload, 'visibility')) ||
+    payload.final === true
+  const visibility =
+    readOpenClawPayloadString(timeline, 'visibility') ||
+    readOpenClawPayloadString(payload, 'visibility')
+  const final = timeline.final === true || payload.final === true
   if (!hasTimelineProtocol) {
     if (hasExplicitOpenClawEventKind) {
-      return kind === "assistant.message";
+      return kind === 'assistant.message'
     }
-    return isReplaceChunk;
+    return isReplaceChunk
   }
-  return visibility === "stream" || visibility === "final" || final;
+  return visibility === 'stream' || visibility === 'final' || final
 }
 
 function isOpenClawToolEventKind(kind: string): boolean {
-  return kind === "tool.call" || kind === "tool.result";
+  return kind === 'tool.call' || kind === 'tool.result'
 }
 
 function isOpenClawRealtimeSupportEventKind(kind: string): boolean {
   return (
-    kind === "assistant.thinking" ||
-    kind === "tool.call" ||
-    kind === "tool.result" ||
-    kind === "process.step"
-  );
+    kind === 'assistant.thinking' ||
+    kind === 'tool.call' ||
+    kind === 'tool.result' ||
+    kind === 'process.step'
+  )
 }
 
 function isOpenClawInterruptedText(value: unknown): boolean {
-  return typeof value === "string" && /run\.interrupted|interrupted|aborted|用户.*停止|已中断|已停止/i.test(value);
+  return (
+    typeof value === 'string' &&
+    /run\.interrupted|interrupted|aborted|用户.*停止|已中断|已停止/i.test(value)
+  )
 }
 
 function markOpenClawInterrupted(message: Message): void {
-  message.interrupted = true;
-  message.error = false;
-  message.loading = false;
+  message.interrupted = true
+  message.error = false
+  message.loading = false
   if (!message.answer?.trim()) {
-    message.answer = "本次运行已中断";
+    message.answer = '本次运行已中断'
   }
 }
 
 function getOpenClawActivitySummary(item: OpenClawActivityItem): string {
-  return item.summary || item.detail || item.tool?.output || item.tool?.input || "";
+  return item.summary || item.detail || item.tool?.output || item.tool?.input || ''
 }
 
 function readOpenClawEventSeq(value: any): number | undefined {
@@ -807,34 +881,36 @@ function readOpenClawEventSeq(value: any): number | undefined {
     value?.payload?.seq,
     value?.data?.payload?.seq,
     value?.payload?.openclaw_ledger?.seq,
-    value?.data?.payload?.openclaw_ledger?.seq,
-  ];
+    value?.data?.payload?.openclaw_ledger?.seq
+  ]
   for (const candidate of candidates) {
-    const seq = typeof candidate === "number" ? candidate : Number(candidate);
-    if (Number.isFinite(seq)) return seq;
+    const seq = typeof candidate === 'number' ? candidate : Number(candidate)
+    if (Number.isFinite(seq)) return seq
   }
-  return undefined;
+  return undefined
 }
 
 function hasOpenClawTimelineProtocolPayload(payload: Record<string, unknown>): boolean {
-  const timeline = readOpenClawPayloadRecord(payload, "openclaw_timeline");
+  const timeline = readOpenClawPayloadRecord(payload, 'openclaw_timeline')
   return (
-    readOpenClawPayloadString(timeline, "protocol_version") === "openclaw.timeline.v2" ||
+    readOpenClawPayloadString(timeline, 'protocol_version') === 'openclaw.timeline.v2' ||
     Boolean(
-      readOpenClawPayloadString(timeline, "turn_id") ||
-        readOpenClawPayloadString(timeline, "segment_id") ||
-        readOpenClawPayloadString(payload, "turn_id") ||
-        readOpenClawPayloadString(payload, "segment_id")
+      readOpenClawPayloadString(timeline, 'turn_id') ||
+        readOpenClawPayloadString(timeline, 'segment_id') ||
+        readOpenClawPayloadString(payload, 'turn_id') ||
+        readOpenClawPayloadString(payload, 'segment_id')
     )
-  );
+  )
 }
 
 function isOpenClawAnswerEventKind(kind: string): boolean {
-  return kind === "assistant.message" || kind === "assistant.message.delta" || kind === "assistant.delta";
+  return (
+    kind === 'assistant.message' || kind === 'assistant.message.delta' || kind === 'assistant.delta'
+  )
 }
 
 function isOpenClawTerminalEventKind(kind: string): boolean {
-  return kind === "run.completed" || kind === "run.failed" || kind === "run.interrupted";
+  return kind === 'run.completed' || kind === 'run.failed' || kind === 'run.interrupted'
 }
 
 function shouldProjectOpenClawStructuredStreamEvent(
@@ -842,26 +918,26 @@ function shouldProjectOpenClawStructuredStreamEvent(
   payload: Record<string, unknown>,
   options?: { canonicalOnly?: boolean }
 ): boolean {
-  if (!kind) return false;
-  if (options?.canonicalOnly) return hasOpenClawLedgerProtocolPayload(payload);
-  if (hasOpenClawTimelineProtocolPayload(payload)) return true;
-  return isOpenClawTerminalEventKind(kind);
+  if (!kind) return false
+  if (options?.canonicalOnly) return hasOpenClawLedgerProtocolPayload(payload)
+  if (hasOpenClawTimelineProtocolPayload(payload)) return true
+  return isOpenClawTerminalEventKind(kind)
 }
 
 function readOpenClawStreamEventId(data: any, payload: Record<string, unknown>): string {
-  const ledger = readOpenClawLedgerRecord(payload);
+  const ledger = readOpenClawLedgerRecord(payload)
   const candidates = [
     payload.event_id,
     payload.eventId,
     payload.id,
     ledger.raw_event_ref,
     data?.event?.id,
-    data?.data?.event?.id,
-  ];
+    data?.data?.event?.id
+  ]
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate;
+    if (typeof candidate === 'string' && candidate.trim()) return candidate
   }
-  return "";
+  return ''
 }
 
 function readOpenClawStreamCreatedAt(data: any, payload: Record<string, unknown>): string {
@@ -870,12 +946,12 @@ function readOpenClawStreamCreatedAt(data: any, payload: Record<string, unknown>
     payload.createdAt,
     payload.created_at,
     data?.event?.createdAt,
-    data?.data?.event?.createdAt,
-  ];
+    data?.data?.event?.createdAt
+  ]
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate;
+    if (typeof candidate === 'string' && candidate.trim()) return candidate
   }
-  return new Date().toISOString();
+  return new Date().toISOString()
 }
 
 function getOpenClawStructuredStreamContent(
@@ -883,23 +959,26 @@ function getOpenClawStructuredStreamContent(
   payload: Record<string, unknown>,
   delta: any
 ): string {
-  const payloadContent = cleanStreamText(payload.content);
-  if (payloadContent) return payloadContent;
+  const payloadContent = cleanStreamText(payload.content)
+  if (payloadContent) return payloadContent
 
-  const deltaReasoning = cleanStreamText(delta?.reasoning_content);
-  const deltaContent = cleanStreamText(delta?.content);
-  if (kind === "assistant.thinking") return deltaReasoning || deltaContent;
-  if (kind === "run.failed" || kind === "run.interrupted") {
-    return readOpenClawFailureText(payload, deltaContent || kind);
+  const deltaReasoning = cleanStreamText(delta?.reasoning_content)
+  const deltaContent = cleanStreamText(delta?.content)
+  if (kind === 'assistant.thinking') return deltaReasoning || deltaContent
+  if (kind === 'run.failed' || kind === 'run.interrupted') {
+    return readOpenClawFailureText(payload, deltaContent || kind)
   }
-  return deltaContent || deltaReasoning;
+  return deltaContent || deltaReasoning
 }
 
-function readOpenClawFailureText(payload: Record<string, unknown>, fallback = "OpenClaw 运行失败"): string {
+function readOpenClawFailureText(
+  payload: Record<string, unknown>,
+  fallback = 'OpenClaw 运行失败'
+): string {
   const classification =
-    payload.failure_classification && typeof payload.failure_classification === "object"
-      ? payload.failure_classification as Record<string, unknown>
-      : {};
+    payload.failure_classification && typeof payload.failure_classification === 'object'
+      ? (payload.failure_classification as Record<string, unknown>)
+      : {}
   const candidates = [
     payload.user_message,
     payload.error_message,
@@ -909,28 +988,34 @@ function readOpenClawFailureText(payload: Record<string, unknown>, fallback = "O
     payload.message,
     payload.raw_error_message,
     classification.raw_message,
-    fallback,
-  ];
+    fallback
+  ]
   for (const candidate of candidates) {
-    const text = cleanStreamText(candidate);
-    if (text && !isLowInformationOpenClawFailureText(text)) return text;
+    const text = cleanStreamText(candidate)
+    if (text && !isLowInformationOpenClawFailureText(text)) return text
   }
-  return fallback;
+  return fallback
 }
 
 function isLowInformationOpenClawFailureText(text: string): boolean {
-  const normalized = text.replace(/\s+/g, " ").trim().toLowerCase();
-  return !normalized || normalized === "error" || normalized === "failed" || normalized === "failure" || normalized === "run.failed";
+  const normalized = text.replace(/\s+/g, ' ').trim().toLowerCase()
+  return (
+    !normalized ||
+    normalized === 'error' ||
+    normalized === 'failed' ||
+    normalized === 'failure' ||
+    normalized === 'run.failed'
+  )
 }
 
 function syncOpenClawProjectedReasoning(message: Message): void {
   const projectedReasoning = (message.openclawActivities || [])
-    .filter((activity) => activity.kind === "assistant.thinking")
-    .map((activity) => activity.summary || activity.detail || "")
+    .filter((activity) => activity.kind === 'assistant.thinking')
+    .map((activity) => activity.summary || activity.detail || '')
     .filter(Boolean)
-    .join("\n\n");
+    .join('\n\n')
   if (projectedReasoning) {
-    message.reasoning_content = projectedReasoning;
+    message.reasoning_content = projectedReasoning
   }
 }
 
@@ -940,24 +1025,28 @@ function buildOpenClawStructuredStreamTurnEvent(
   streamPayload: any,
   options?: { canonicalOnly?: boolean }
 ): ReturnType<typeof createOpenClawTurnEvent> | null {
-  const kind = getOpenClawEventKind(data);
-  const payload = getOpenClawEventPayload(data);
-  if (!shouldProjectOpenClawStructuredStreamEvent(kind, payload, options)) return null;
-  if (options?.canonicalOnly && !canBindOpenClawStreamLedgerEventToActiveMessage(message, payload)) return null;
+  const kind = getOpenClawEventKind(data)
+  const payload = getOpenClawEventPayload(data)
+  if (!shouldProjectOpenClawStructuredStreamEvent(kind, payload, options)) return null
+  if (options?.canonicalOnly && !canBindOpenClawStreamLedgerEventToActiveMessage(message, payload))
+    return null
 
-  const delta = streamPayload?.choices?.[0]?.delta;
-  const content = getOpenClawStructuredStreamContent(kind, payload, delta);
-  if ((isOpenClawAnswerEventKind(kind) || kind === "assistant.thinking") && !content.trim()) {
-    return null;
+  const delta = streamPayload?.choices?.[0]?.delta
+  const content = getOpenClawStructuredStreamContent(kind, payload, delta)
+  if ((isOpenClawAnswerEventKind(kind) || kind === 'assistant.thinking') && !content.trim()) {
+    return null
   }
 
   const eventPayload = {
     ...payload,
-    ...(content ? { content } : {}),
-  };
-  const seq = readOpenClawEventSeq(data) ?? readOpenClawTimelineSeq(data, delta);
-  const sessionId = readOpenClawResolvedConversationId(data, streamPayload) || String(message.conversation_id || "");
-  const replace = isOpenClawTimelineReplaceEvent(data, payload) || isOpenClawReplaceChunk(data, delta, { openclaw: true });
+    ...(content ? { content } : {})
+  }
+  const seq = readOpenClawEventSeq(data) ?? readOpenClawTimelineSeq(data, delta)
+  const sessionId =
+    readOpenClawResolvedConversationId(data, streamPayload) || String(message.conversation_id || '')
+  const replace =
+    isOpenClawTimelineReplaceEvent(data, payload) ||
+    isOpenClawReplaceChunk(data, delta, { openclaw: true })
 
   return createOpenClawTurnEvent({
     eventId: readOpenClawStreamEventId(data, payload),
@@ -966,12 +1055,12 @@ function buildOpenClawStructuredStreamTurnEvent(
     kind,
     createdAt: readOpenClawStreamCreatedAt(data, payload),
     payload: eventPayload,
-    source: "stream",
-    provisional: kind === "assistant.delta" || kind === "assistant.message.delta",
+    source: 'stream',
+    provisional: kind === 'assistant.delta' || kind === 'assistant.message.delta',
     replace,
     messageId: message.id,
-    messageSeq: seq,
-  });
+    messageSeq: seq
+  })
 }
 
 function applyOpenClawStructuredStreamEvent(
@@ -980,50 +1069,61 @@ function applyOpenClawStructuredStreamEvent(
   streamPayload: any,
   options?: { canonicalOnly?: boolean }
 ): boolean {
-  const event = buildOpenClawStructuredStreamTurnEvent(data, message, streamPayload, options);
-  if (!event) return false;
+  const event = buildOpenClawStructuredStreamTurnEvent(data, message, streamPayload, options)
+  if (!event) return false
 
-  bindOpenClawLedgerIdentityToMessage(message, event.payload as Record<string, unknown> | undefined);
-  appendOpenClawTurnEventsToMessage(message, [event]);
-  if (event.kind === "assistant.thinking") {
-    syncOpenClawProjectedReasoning(message);
+  bindOpenClawLedgerIdentityToMessage(message, event.payload as Record<string, unknown> | undefined)
+  appendOpenClawTurnEventsToMessage(message, [event])
+  if (event.kind === 'assistant.thinking') {
+    syncOpenClawProjectedReasoning(message)
   }
-  if (event.kind === "run.completed") {
-    message.loading = false;
-    message.error = false;
-    syncProjectedOpenClawMessage(message);
+  if (event.kind === 'run.completed') {
+    message.loading = false
+    message.error = false
+    syncProjectedOpenClawMessage(message)
   }
-  if (event.kind === "run.interrupted") {
-    markOpenClawInterrupted(message);
-    syncProjectedOpenClawMessage(message);
+  if (event.kind === 'run.interrupted') {
+    markOpenClawInterrupted(message)
+    syncProjectedOpenClawMessage(message)
   }
-  if (event.kind === "run.failed") {
-    const payloadRecord = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
-    const errorText = readOpenClawFailureText(payloadRecord, String(event.payload?.content || "OpenClaw 运行失败"));
-    message.error = true;
-    message.loading = false;
+  if (event.kind === 'run.failed') {
+    const payloadRecord =
+      event.payload && typeof event.payload === 'object'
+        ? (event.payload as Record<string, unknown>)
+        : {}
+    const errorText = readOpenClawFailureText(
+      payloadRecord,
+      String(event.payload?.content || 'OpenClaw 运行失败')
+    )
+    message.error = true
+    message.loading = false
     if (!message.answer?.trim()) {
-      message.answer = errorText;
+      message.answer = errorText
     }
-    syncProjectedOpenClawMessage(message);
+    syncProjectedOpenClawMessage(message)
   }
-  return true;
+  return true
 }
 
-function appendOpenClawActivity(message: Message, kind: string, summary: string, rawData?: any): void {
-  const normalizedKind = kind || "assistant.thinking";
-  const normalized = summary.trim();
-  if (!normalized && normalizedKind === "assistant.thinking") return;
+function appendOpenClawActivity(
+  message: Message,
+  kind: string,
+  summary: string,
+  rawData?: any
+): void {
+  const normalizedKind = kind || 'assistant.thinking'
+  const normalized = summary.trim()
+  if (!normalized && normalizedKind === 'assistant.thinking') return
 
   const timelineEventId =
     rawData?.event?.id ||
     rawData?.data?.event?.id ||
     rawData?.payload?.id ||
-    rawData?.data?.payload?.id;
+    rawData?.data?.payload?.id
   const openclawTurn = ensureOpenClawTurnState(message, {
-    sessionId: String(message.conversation_id || ""),
-  });
-  const seq = readOpenClawEventSeq(rawData) ?? (Number(openclawTurn.maxSeq || 0) + 1);
+    sessionId: String(message.conversation_id || '')
+  })
+  const seq = readOpenClawEventSeq(rawData) ?? Number(openclawTurn.maxSeq || 0) + 1
   const event = {
     id: timelineEventId,
     sessionId:
@@ -1037,64 +1137,65 @@ function appendOpenClawActivity(message: Message, kind: string, summary: string,
     payload: {
       ...(rawData?.payload || rawData?.data?.payload || {}),
       content: normalized,
-      summary: normalized,
+      summary: normalized
     },
-    createdAt: new Date().toISOString(),
-  };
+    createdAt: new Date().toISOString()
+  }
   appendOpenClawTurnEventsToMessage(message as MessageWithStreamState, [
     createOpenClawTurnEvent({
       eventId: timelineEventId,
-      sessionId: String(event.sessionId || ""),
+      sessionId: String(event.sessionId || ''),
       seq,
       kind: normalizedKind,
       payload: event.payload as Record<string, unknown>,
       createdAt: event.createdAt,
-      source: "stream",
-    }),
-  ]);
+      source: 'stream'
+    })
+  ])
 }
 
 function getOpenClawActivityReasoning(message: Message): string {
   const activityText = (message.openclawActivities || [])
-    .filter((item) => item.kind === "assistant.thinking")
+    .filter((item) => item.kind === 'assistant.thinking')
     .map(getOpenClawActivitySummary)
     .filter(Boolean)
-    .join("\n\n");
-  return [message.reasoning_content || "", activityText].filter(Boolean).join("\n\n");
+    .join('\n\n')
+  return [message.reasoning_content || '', activityText].filter(Boolean).join('\n\n')
 }
 
 function getOpenClawAssistantEventContent(event: any): string {
   if (
-    event?.kind !== "assistant.message" &&
-    event?.kind !== "assistant.message.delta" &&
-    event?.kind !== "assistant.delta"
+    event?.kind !== 'assistant.message' &&
+    event?.kind !== 'assistant.message.delta' &&
+    event?.kind !== 'assistant.delta'
   ) {
-    return "";
+    return ''
   }
-  const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
-  const content = (payload as Record<string, unknown>).content;
-  if (typeof content === "string" && !isOpenClawStatusAssistantContent(content)) return content.trim();
-  return "";
+  const payload = event.payload && typeof event.payload === 'object' ? event.payload : {}
+  const content = (payload as Record<string, unknown>).content
+  if (typeof content === 'string' && !isOpenClawStatusAssistantContent(content))
+    return content.trim()
+  return ''
 }
 
 function getOpenClawTimelineEvents(payload: any): any[] {
-  const events = payload?.events ?? payload?.data?.events;
-  if (Array.isArray(events) && events.length) return events;
-  return getOpenClawTimelineEventsFromLedgerPayload(payload);
+  const events = payload?.events ?? payload?.data?.events
+  if (Array.isArray(events) && events.length) return events
+  return getOpenClawTimelineEventsFromLedgerPayload(payload)
 }
 
 function isOpenClawTimelineReplaceEvent(event: any, payload?: Record<string, unknown>): boolean {
   return (
     event?.replace === true ||
-    event?.mode === "replace" ||
+    event?.mode === 'replace' ||
     payload?.replace === true ||
-    payload?.mode === "replace"
-  );
+    payload?.mode === 'replace'
+  )
 }
 
 function readOpenClawProcessRecord(event: any): any {
-  const payload = event?.payload && typeof event.payload === "object" ? event.payload : {};
-  return (payload as any).process_step || (payload as any).data?.process_step || {};
+  const payload = event?.payload && typeof event.payload === 'object' ? event.payload : {}
+  return (payload as any).process_step || (payload as any).data?.process_step || {}
 }
 
 /**
@@ -1104,75 +1205,79 @@ function readOpenClawProcessRecord(event: any): any {
  */
 export function getOpenClawPayloadTimelineMaxSeq(payload: any): number {
   return getOpenClawTimelineEvents(payload).reduce((maxSeq, event) => {
-    const seq = typeof event?.seq === "number" ? event.seq : Number(event?.seq);
-    return Number.isFinite(seq) ? Math.max(maxSeq, seq) : maxSeq;
-  }, 0);
+    const seq = typeof event?.seq === 'number' ? event.seq : Number(event?.seq)
+    return Number.isFinite(seq) ? Math.max(maxSeq, seq) : maxSeq
+  }, 0)
 }
 
 export function getOpenClawMessageListMaxActivitySeq(
   messages: Message[] = [],
   conversationId?: string | number
 ): number {
-  const targetConversationId = conversationId ? String(conversationId) : "";
+  const targetConversationId = conversationId ? String(conversationId) : ''
   return messages.reduce((maxSeq, message) => {
-    if (targetConversationId && String(message.conversation_id || "") !== targetConversationId) {
-      return maxSeq;
+    if (targetConversationId && String(message.conversation_id || '') !== targetConversationId) {
+      return maxSeq
     }
     const messageMax = (message.openclawActivities || []).reduce((innerMax, item) => {
-      const seq = typeof item.seq === "number" ? item.seq : Number(item.seq);
-      return Number.isFinite(seq) ? Math.max(innerMax, seq) : innerMax;
-    }, 0);
-    return Math.max(maxSeq, messageMax, getOpenClawTimelineMax(message.openclawTimelineItems || []));
-  }, 0);
+      const seq = typeof item.seq === 'number' ? item.seq : Number(item.seq)
+      return Number.isFinite(seq) ? Math.max(innerMax, seq) : innerMax
+    }, 0)
+    return Math.max(maxSeq, messageMax, getOpenClawTimelineMax(message.openclawTimelineItems || []))
+  }, 0)
 }
 
-function getOpenClawTimelineMax(items: Message["openclawTimelineItems"] = []) {
-  return getOpenClawTimelineItemMaxSeq(items || []);
+function getOpenClawTimelineMax(items: Message['openclawTimelineItems'] = []) {
+  return getOpenClawTimelineItemMaxSeq(items || [])
 }
 
 function readOpenClawMessageMaxSeq(message?: Message | null): number {
-  if (!message) return 0;
+  if (!message) return 0
   const activityMax = (message.openclawActivities || []).reduce((maxSeq, item) => {
-    const seq = typeof item.seq === "number" ? item.seq : Number(item.seq);
-    return Number.isFinite(seq) ? Math.max(maxSeq, seq) : maxSeq;
-  }, 0);
-  const timelineMax = getOpenClawTimelineMax(message.openclawTimelineItems || []);
-  const turnMax = Number(message.openclawTurn?.maxSeq || 0);
-  return Math.max(activityMax, timelineMax, Number.isFinite(turnMax) ? turnMax : 0);
+    const seq = typeof item.seq === 'number' ? item.seq : Number(item.seq)
+    return Number.isFinite(seq) ? Math.max(maxSeq, seq) : maxSeq
+  }, 0)
+  const timelineMax = getOpenClawTimelineMax(message.openclawTimelineItems || [])
+  const turnMax = Number(message.openclawTurn?.maxSeq || 0)
+  return Math.max(activityMax, timelineMax, Number.isFinite(turnMax) ? turnMax : 0)
 }
 
 function hasDifferentOpenClawClientMessageId(existing: Message, activeMessage: Message): boolean {
-  const existingClientId = String(existing._openclawClientMessageId || "");
-  const activeClientId = String(activeMessage._openclawClientMessageId || "");
-  return Boolean(existingClientId && activeClientId && existingClientId !== activeClientId);
+  const existingClientId = String(existing._openclawClientMessageId || '')
+  const activeClientId = String(activeMessage._openclawClientMessageId || '')
+  return Boolean(existingClientId && activeClientId && existingClientId !== activeClientId)
 }
 
 function isSameOpenClawActiveTurnCandidate(existing: Message, activeMessage: Message): boolean {
-  if (hasDifferentOpenClawClientMessageId(existing, activeMessage)) return false;
+  if (hasDifferentOpenClawClientMessageId(existing, activeMessage)) return false
 
-  const activeConversationId = String(activeMessage.conversation_id || "");
-  const existingConversationId = String(existing.conversation_id || "");
-  if (activeConversationId && existingConversationId && activeConversationId !== existingConversationId) {
-    return false;
+  const activeConversationId = String(activeMessage.conversation_id || '')
+  const existingConversationId = String(existing.conversation_id || '')
+  if (
+    activeConversationId &&
+    existingConversationId &&
+    activeConversationId !== existingConversationId
+  ) {
+    return false
   }
 
-  const activeQuestion = getOpenClawMessageQuestion(activeMessage);
-  if (!activeQuestion || getOpenClawMessageQuestion(existing) !== activeQuestion) return false;
+  const activeQuestion = getOpenClawMessageQuestion(activeMessage)
+  if (!activeQuestion || getOpenClawMessageQuestion(existing) !== activeQuestion) return false
 
-  const activeTurnStartSeq = Number(activeMessage._openclawTurnStartSeq || 0);
+  const activeTurnStartSeq = Number(activeMessage._openclawTurnStartSeq || 0)
   if (!Number.isFinite(activeTurnStartSeq) || activeTurnStartSeq <= 0) {
-    return false;
+    return false
   }
 
-  return readOpenClawMessageMaxSeq(existing) > activeTurnStartSeq;
+  return readOpenClawMessageMaxSeq(existing) > activeTurnStartSeq
 }
 
 function hasOpenClawRenderableAnswer(message?: Message | null): boolean {
   return Boolean(
     message?.answer?.trim() ||
       message?.openclawProjection?.visibleAnswer?.trim() ||
-      message?.openclawTimelineItems?.some((item) => item.type === "answer" && item.content?.trim())
-  );
+      message?.openclawTimelineItems?.some((item) => item.type === 'answer' && item.content?.trim())
+  )
 }
 
 function hasOpenClawVisibleProgress(message?: Message | null): boolean {
@@ -1182,204 +1287,233 @@ function hasOpenClawVisibleProgress(message?: Message | null): boolean {
       message?.openclawActivities?.length ||
       message?.openclawTimelineItems?.length ||
       message?.outputFiles?.length
-  );
+  )
 }
 
-function isOpenClawUnhydratedSameQuestionCandidate(existing: Message, activeMessage: Message): boolean {
-  if (hasDifferentOpenClawClientMessageId(existing, activeMessage)) return false;
+function isOpenClawUnhydratedSameQuestionCandidate(
+  existing: Message,
+  activeMessage: Message
+): boolean {
+  if (hasDifferentOpenClawClientMessageId(existing, activeMessage)) return false
 
-  const activeConversationId = String(activeMessage.conversation_id || "");
-  const existingConversationId = String(existing.conversation_id || "");
-  if (activeConversationId && existingConversationId && activeConversationId !== existingConversationId) {
-    return false;
+  const activeConversationId = String(activeMessage.conversation_id || '')
+  const existingConversationId = String(existing.conversation_id || '')
+  if (
+    activeConversationId &&
+    existingConversationId &&
+    activeConversationId !== existingConversationId
+  ) {
+    return false
   }
 
-  const activeQuestion = getOpenClawMessageQuestion(activeMessage);
-  if (!activeQuestion || getOpenClawMessageQuestion(existing) !== activeQuestion) return false;
-  if (hasOpenClawRenderableAnswer(existing)) return false;
+  const activeQuestion = getOpenClawMessageQuestion(activeMessage)
+  if (!activeQuestion || getOpenClawMessageQuestion(existing) !== activeQuestion) return false
+  if (hasOpenClawRenderableAnswer(existing)) return false
 
-  const existingStatus = String(existing.openclawTurn?.status || "");
-  if (existingStatus && existingStatus !== "streaming" && readOpenClawMessageMaxSeq(existing) > 0) {
-    return false;
+  const existingStatus = String(existing.openclawTurn?.status || '')
+  if (existingStatus && existingStatus !== 'streaming' && readOpenClawMessageMaxSeq(existing) > 0) {
+    return false
   }
 
   const activeHasTurnIdentity = Boolean(
     activeMessage._openclawClientMessageId ||
       activeMessage._openclawActiveRequestId ||
       activeMessage.openclawTurn?.turnKey
-  );
-  if (!activeHasTurnIdentity) return false;
+  )
+  if (!activeHasTurnIdentity) return false
 
-  return Boolean(activeMessage.loading || hasOpenClawVisibleProgress(activeMessage));
+  return Boolean(activeMessage.loading || hasOpenClawVisibleProgress(activeMessage))
 }
 
 function findOpenClawActiveMessageIndex(messages: Message[], activeMessage: Message): number {
-  const activeClientId = String(activeMessage._openclawClientMessageId || "");
+  const activeClientId = String(activeMessage._openclawClientMessageId || '')
   if (activeClientId) {
     const clientIdIndex = messages.findIndex(
-      (message) => String(message._openclawClientMessageId || message.id || "") === activeClientId
-    );
-    if (clientIdIndex >= 0) return clientIdIndex;
+      (message) => String(message._openclawClientMessageId || message.id || '') === activeClientId
+    )
+    if (clientIdIndex >= 0) return clientIdIndex
 
-    const activeId = String(activeMessage.id || "");
+    const activeId = String(activeMessage.id || '')
     if (activeId) {
-      const idIndex = messages.findIndex((message) => String(message.id || "") === activeId);
-      if (idIndex >= 0) return idIndex;
+      const idIndex = messages.findIndex((message) => String(message.id || '') === activeId)
+      if (idIndex >= 0) return idIndex
     }
 
     for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (isSameOpenClawActiveTurnCandidate(messages[index], activeMessage)) return index;
+      if (isSameOpenClawActiveTurnCandidate(messages[index], activeMessage)) return index
     }
 
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       if (isOpenClawUnhydratedSameQuestionCandidate(messages[index], activeMessage)) {
-        return index;
+        return index
       }
     }
 
-    return -1;
+    return -1
   }
 
-  const activeId = String(activeMessage.id || "");
+  const activeId = String(activeMessage.id || '')
   if (activeId) {
-    const idIndex = messages.findIndex((message) => String(message.id || "") === activeId);
-    if (idIndex >= 0) return idIndex;
+    const idIndex = messages.findIndex((message) => String(message.id || '') === activeId)
+    if (idIndex >= 0) return idIndex
   }
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (isSameOpenClawActiveTurnCandidate(messages[index], activeMessage)) return index;
+    if (isSameOpenClawActiveTurnCandidate(messages[index], activeMessage)) return index
   }
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (isOpenClawUnhydratedSameQuestionCandidate(messages[index], activeMessage)) {
-      return index;
+      return index
     }
   }
 
-  return -1;
+  return -1
 }
 
 function getOpenClawMessageQuestion(message?: Message | null): string {
-  if (!message) return "";
-  const direct = String(message.question || "").trim();
-  if (direct) return direct;
+  if (!message) return ''
+  const direct = String(message.question || '').trim()
+  if (direct) return direct
 
-  const rawUserMessage = (message as any).raw_user_message;
-  const rawContent = typeof rawUserMessage?.content === "string" ? rawUserMessage.content.trim() : "";
-  if (rawContent) return rawContent;
+  const rawUserMessage = (message as any).raw_user_message
+  const rawContent =
+    typeof rawUserMessage?.content === 'string' ? rawUserMessage.content.trim() : ''
+  if (rawContent) return rawContent
 
-  const encodedMessage = (message as any).message;
-  if (typeof encodedMessage !== "string" || !encodedMessage.trim()) return "";
+  const encodedMessage = (message as any).message
+  if (typeof encodedMessage !== 'string' || !encodedMessage.trim()) return ''
   try {
-    const records = JSON.parse(encodedMessage);
-    if (!Array.isArray(records)) return "";
-    const user = records.find((item) => item?.role === "user" && typeof item?.content === "string" && item.content.trim());
-    return typeof user?.content === "string" ? user.content.trim() : "";
+    const records = JSON.parse(encodedMessage)
+    if (!Array.isArray(records)) return ''
+    const user = records.find(
+      (item) => item?.role === 'user' && typeof item?.content === 'string' && item.content.trim()
+    )
+    return typeof user?.content === 'string' ? user.content.trim() : ''
   } catch {
-    return "";
+    return ''
   }
 }
 
 function hasOpenClawAnswerTimeline(message?: Message | null): boolean {
   return Boolean(
     message?.answer?.trim() ||
-      message?.openclawProjection?.timelineItems?.some((item) => item.type === "answer" && item.content?.trim()) ||
-      message?.openclawTimelineItems?.some((item) => item.type === "answer" && item.content?.trim())
-  );
+      message?.openclawProjection?.timelineItems?.some(
+        (item) => item.type === 'answer' && item.content?.trim()
+      ) ||
+      message?.openclawTimelineItems?.some((item) => item.type === 'answer' && item.content?.trim())
+  )
 }
 
 function hasHydratedOpenClawEvents(message?: Message | null): boolean {
   return Boolean(
-    message?.openclawTurn?.events?.some((event) => event.source === "events" || event.source === "history")
-  );
+    message?.openclawTurn?.events?.some(
+      (event) => event.source === 'events' || event.source === 'history'
+    )
+  )
 }
 
 function hasTerminalOpenClawTurn(message?: Message | null): boolean {
-  const status = message?.openclawTurn?.status;
+  const status = message?.openclawTurn?.status
   return Boolean(
     message?.interrupted ||
       message?.error ||
-      status === "completed" ||
-      status === "failed" ||
-      status === "interrupted"
-  );
+      status === 'completed' ||
+      status === 'failed' ||
+      status === 'interrupted'
+  )
 }
 
 function getOpenClawComparableAnswer(message?: Message | null): string {
-  if (!message) return "";
-  const projectedAnswer = message.openclawProjection?.visibleAnswer;
-  if (typeof projectedAnswer === "string" && projectedAnswer.trim()) {
-    return projectedAnswer.replace(/\s+/g, " ").trim();
+  if (!message) return ''
+  const projectedAnswer = message.openclawProjection?.visibleAnswer
+  if (typeof projectedAnswer === 'string' && projectedAnswer.trim()) {
+    return projectedAnswer.replace(/\s+/g, ' ').trim()
   }
 
   const timelineAnswer = (message.openclawTimelineItems || [])
-    .filter((item) => item.type === "answer")
-    .map((item) => item.content || "")
+    .filter((item) => item.type === 'answer')
+    .map((item) => item.content || '')
     .filter(Boolean)
-    .join("");
-  if (timelineAnswer.trim()) return timelineAnswer.replace(/\s+/g, " ").trim();
+    .join('')
+  if (timelineAnswer.trim()) return timelineAnswer.replace(/\s+/g, ' ').trim()
 
-  return String(message.answer || "").replace(/\s+/g, " ").trim();
+  return String(message.answer || '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function hasDuplicateOpenClawAnswerBlocks(message?: Message | null): boolean {
   const answerItems = (message?.openclawTimelineItems || []).filter(
-    (item) => item.type === "answer" && item.content?.trim()
-  );
-  if (answerItems.length <= 1) return false;
+    (item) => item.type === 'answer' && item.content?.trim()
+  )
+  if (answerItems.length <= 1) return false
 
-  const normalized = answerItems.map((item) => String(item.content || "").replace(/\s+/g, " ").trim());
-  const seen = new Set<string>();
+  const normalized = answerItems.map((item) =>
+    String(item.content || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
+  const seen = new Set<string>()
   for (const content of normalized) {
-    if (!content) continue;
-    if (seen.has(content)) return true;
-    if ([...seen].some((previous) => content.includes(previous) || previous.includes(content))) return true;
-    seen.add(content);
+    if (!content) continue
+    if (seen.has(content)) return true
+    if ([...seen].some((previous) => content.includes(previous) || previous.includes(content)))
+      return true
+    seen.add(content)
   }
-  return false;
+  return false
 }
 
 function shouldPreferHydratedOpenClawMessage(existing: Message, activeMessage: Message): boolean {
-  if (existing.loading) return false;
+  if (existing.loading) return false
   if (activeMessage.loading && hasOpenClawAnswerTimeline(existing)) {
-    if (!hasTerminalOpenClawTurn(existing)) return false;
-    const existingAnswer = getOpenClawComparableAnswer(existing);
-    const activeAnswer = getOpenClawComparableAnswer(activeMessage);
+    if (!hasTerminalOpenClawTurn(existing)) return false
+    const existingAnswer = getOpenClawComparableAnswer(existing)
+    const activeAnswer = getOpenClawComparableAnswer(activeMessage)
     if (!activeAnswer || existingAnswer.length >= activeAnswer.length) {
-      return true;
+      return true
     }
   }
-  if (activeMessage.loading) return false;
-  if (!hasOpenClawAnswerTimeline(existing) || !hasOpenClawAnswerTimeline(activeMessage)) return false;
-  if (!hasHydratedOpenClawEvents(existing)) return false;
+  if (activeMessage.loading) return false
+  if (!hasOpenClawAnswerTimeline(existing) || !hasOpenClawAnswerTimeline(activeMessage))
+    return false
+  if (!hasHydratedOpenClawEvents(existing)) return false
 
-  if (hasDuplicateOpenClawAnswerBlocks(activeMessage) && !hasDuplicateOpenClawAnswerBlocks(existing)) {
-    return true;
+  if (
+    hasDuplicateOpenClawAnswerBlocks(activeMessage) &&
+    !hasDuplicateOpenClawAnswerBlocks(existing)
+  ) {
+    return true
   }
 
-  const existingAnswer = getOpenClawComparableAnswer(existing);
-  const activeAnswer = getOpenClawComparableAnswer(activeMessage);
+  const existingAnswer = getOpenClawComparableAnswer(existing)
+  const activeAnswer = getOpenClawComparableAnswer(activeMessage)
   if (activeAnswer && existingAnswer && activeAnswer.length > existingAnswer.length) {
-    const activeLooksMoreComplete = activeAnswer.includes(existingAnswer) || activeAnswer.length - existingAnswer.length >= 12;
-    if (activeLooksMoreComplete) return false;
+    const activeLooksMoreComplete =
+      activeAnswer.includes(existingAnswer) || activeAnswer.length - existingAnswer.length >= 12
+    if (activeLooksMoreComplete) return false
   }
 
-  return true;
+  return true
 }
 
 function mergeOpenClawActiveMessage(existing: Message, activeMessage: Message): Message {
   if (shouldPreferHydratedOpenClawMessage(existing, activeMessage)) {
     return {
       ...existing,
-      outputFiles: mergeOutputFiles(existing.outputFiles || [], activeMessage.outputFiles || [], { logicalIdentity: true }),
-    };
+      outputFiles: mergeOutputFiles(existing.outputFiles || [], activeMessage.outputFiles || [], {
+        logicalIdentity: true
+      })
+    }
   }
 
   const merged = {
     ...existing,
     ...activeMessage,
     id: existing.id || activeMessage.id,
-    _openclawClientMessageId: existing._openclawClientMessageId || activeMessage._openclawClientMessageId,
+    _openclawClientMessageId:
+      existing._openclawClientMessageId || activeMessage._openclawClientMessageId,
     question: existing.question || activeMessage.question,
     conversation_id: existing.conversation_id || activeMessage.conversation_id,
     created_at: existing.created_at || activeMessage.created_at,
@@ -1400,16 +1534,14 @@ function mergeOpenClawActiveMessage(existing: Message, activeMessage: Message): 
         ? [...activeMessage.openclawTimelineItems]
         : existing.openclawTimelineItems,
     outputFiles:
-      activeMessage.outputFiles != null
-        ? [...activeMessage.outputFiles]
-        : existing.outputFiles,
-  };
-  if (merged.openclawTurn) {
-    syncProjectedOpenClawMessage(merged as MessageWithStreamState);
-  } else {
-    syncOpenClawMessageDerivedState(merged);
+      activeMessage.outputFiles != null ? [...activeMessage.outputFiles] : existing.outputFiles
   }
-  return merged;
+  if (merged.openclawTurn) {
+    syncProjectedOpenClawMessage(merged as MessageWithStreamState)
+  } else {
+    syncOpenClawMessageDerivedState(merged)
+  }
+  return merged
 }
 
 export function mergeOpenClawActiveMessageIntoList(
@@ -1417,15 +1549,19 @@ export function mergeOpenClawActiveMessageIntoList(
   activeMessage?: Message | null,
   conversationId?: string | number
 ): Message[] {
-  if (!activeMessage) return messages;
+  if (!activeMessage) return messages
 
-  const targetConversationId = conversationId ? String(conversationId) : "";
-  const activeConversationId = String(activeMessage.conversation_id || "");
-  if (targetConversationId && activeConversationId && activeConversationId !== targetConversationId) {
-    return messages;
+  const targetConversationId = conversationId ? String(conversationId) : ''
+  const activeConversationId = String(activeMessage.conversation_id || '')
+  if (
+    targetConversationId &&
+    activeConversationId &&
+    activeConversationId !== targetConversationId
+  ) {
+    return messages
   }
   if (!activeConversationId && targetConversationId) {
-    activeMessage = { ...activeMessage, conversation_id: targetConversationId };
+    activeMessage = { ...activeMessage, conversation_id: targetConversationId }
   }
 
   const hasVisibleProgress =
@@ -1433,17 +1569,17 @@ export function mergeOpenClawActiveMessageIntoList(
     Boolean(activeMessage.answer?.trim()) ||
     Boolean(activeMessage.reasoning_content?.trim()) ||
     Boolean(activeMessage.openclawActivities?.length) ||
-    Boolean(activeMessage.outputFiles?.length);
-  if (!hasVisibleProgress) return messages;
+    Boolean(activeMessage.outputFiles?.length)
+  if (!hasVisibleProgress) return messages
 
-  const index = findOpenClawActiveMessageIndex(messages, activeMessage);
+  const index = findOpenClawActiveMessageIndex(messages, activeMessage)
   if (index < 0) {
-    return [...messages, activeMessage];
+    return [...messages, activeMessage]
   }
 
-  const next = [...messages];
-  next[index] = mergeOpenClawActiveMessage(next[index], activeMessage);
-  return next;
+  const next = [...messages]
+  next[index] = mergeOpenClawActiveMessage(next[index], activeMessage)
+  return next
 }
 
 export function mergeOpenClawTimelineEventsIntoMessage(
@@ -1451,7 +1587,7 @@ export function mergeOpenClawTimelineEventsIntoMessage(
   payload: any,
   options?: { canonicalOnly?: boolean }
 ): boolean {
-  return mergeOpenClawTimelineEventsIntoMessageWithOptions(message, payload, options);
+  return mergeOpenClawTimelineEventsIntoMessageWithOptions(message, payload, options)
 }
 
 export function replaceOpenClawTurnWithTimelineEvents(
@@ -1460,103 +1596,118 @@ export function replaceOpenClawTurnWithTimelineEvents(
   options?: { canonicalOnly?: boolean }
 ): boolean {
   return mergeOpenClawTimelineEventsIntoMessageWithOptions(message, payload, {
-    mode: "replace-turn",
+    mode: 'replace-turn',
     isStreaming: false,
-    canonicalOnly: options?.canonicalOnly,
-  });
+    canonicalOnly: options?.canonicalOnly
+  })
 }
 
 function mergeOpenClawTimelineEventsIntoMessageWithOptions(
   message: Message,
   payload: any,
   options?: {
-    mode?: "append" | "replace-turn";
-    isStreaming?: boolean;
-    canonicalOnly?: boolean;
+    mode?: 'append' | 'replace-turn'
+    isStreaming?: boolean
+    canonicalOnly?: boolean
   }
 ): boolean {
-  (message as MessageWithStreamState)._openclawCanonicalOnly = Boolean(options?.canonicalOnly);
-  const targetConversationId = String(message.conversation_id || "");
+  ;(message as MessageWithStreamState)._openclawCanonicalOnly = Boolean(options?.canonicalOnly)
+  const targetConversationId = String(message.conversation_id || '')
   const turnStartSeq = Number.isFinite(Number(message._openclawTurnStartSeq))
     ? Number(message._openclawTurnStartSeq)
-    : 0;
-  const messageLedgerTurnIds = getMessageOpenClawLedgerTurnIds(message);
-  const messageLedgerRunIds = getMessageOpenClawLedgerRunIds(message);
-  const canBindFirstLedgerTurn = isOpenClawActiveLedgerBindCandidate(message);
-  const canBindAnonymousLedgerTurn = isOpenClawAnonymousLedgerBindCandidate(message);
+    : 0
+  const messageLedgerTurnIds = getMessageOpenClawLedgerTurnIds(message)
+  const messageLedgerRunIds = getMessageOpenClawLedgerRunIds(message)
+  const canBindFirstLedgerTurn = isOpenClawActiveLedgerBindCandidate(message)
+  const canBindAnonymousLedgerTurn = isOpenClawAnonymousLedgerBindCandidate(message)
   const events = getOpenClawTimelineEvents(payload).filter((event) => {
-    const eventSessionId = event?.sessionId ? String(event.sessionId) : "";
+    const eventSessionId = event?.sessionId ? String(event.sessionId) : ''
     if (targetConversationId ? eventSessionId !== targetConversationId : Boolean(eventSessionId)) {
-      return false;
+      return false
     }
-    const payload = event?.payload as Record<string, unknown> | undefined;
-    const hasLedgerProtocol = payload ? hasOpenClawLedgerProtocolPayload(payload) : false;
+    const payload = event?.payload as Record<string, unknown> | undefined
+    const hasLedgerProtocol = payload ? hasOpenClawLedgerProtocolPayload(payload) : false
     if (options?.canonicalOnly && !hasLedgerProtocol) {
-      return false;
+      return false
     }
-    const ledgerTurnId = readOpenClawLedgerTurnId(payload);
-    const ledgerRunId = readOpenClawLedgerRunId(payload);
+    const ledgerTurnId = readOpenClawLedgerTurnId(payload)
+    const ledgerRunId = readOpenClawLedgerRunId(payload)
     if (ledgerTurnId && messageLedgerTurnIds.size > 0) {
-      if (messageLedgerTurnIds.has(ledgerTurnId)) return true;
-      return Boolean(ledgerRunId && messageLedgerRunIds.has(ledgerRunId));
+      if (messageLedgerTurnIds.has(ledgerTurnId)) return true
+      return Boolean(ledgerRunId && messageLedgerRunIds.has(ledgerRunId))
     }
     if (options?.canonicalOnly && ledgerTurnId) {
-      if (doesOpenClawLedgerEventBelongToMessage(message, payload)) return true;
-      if (!canBindAnonymousLedgerTurn) return false;
-      const seq = typeof event?.seq === "number" ? event.seq : Number(event?.seq);
-      return !turnStartSeq || (Number.isFinite(seq) && seq > turnStartSeq);
+      if (doesOpenClawLedgerEventBelongToMessage(message, payload)) return true
+      if (!canBindAnonymousLedgerTurn) return false
+      const seq = typeof event?.seq === 'number' ? event.seq : Number(event?.seq)
+      return !turnStartSeq || (Number.isFinite(seq) && seq > turnStartSeq)
     }
-    const seq = typeof event?.seq === "number" ? event.seq : Number(event?.seq);
+    const seq = typeof event?.seq === 'number' ? event.seq : Number(event?.seq)
     if (ledgerTurnId && !canBindFirstLedgerTurn) {
-      return false;
+      return false
     }
     if (ledgerTurnId && canBindFirstLedgerTurn) {
-      return !turnStartSeq || (Number.isFinite(seq) && seq > turnStartSeq);
+      return !turnStartSeq || (Number.isFinite(seq) && seq > turnStartSeq)
     }
     if (!turnStartSeq) {
-      return true;
+      return true
     }
-    return Number.isFinite(seq) && seq > turnStartSeq;
-  });
-  if (!events.length) return false;
+    return Number.isFinite(seq) && seq > turnStartSeq
+  })
+  if (!events.length) return false
 
   const firstLedgerPayload = events.find((event) =>
     readOpenClawLedgerTurnId(event?.payload as Record<string, unknown> | undefined)
-  )?.payload as Record<string, unknown> | undefined;
-  const activeRequestId = readOpenClawLedgerActiveRequestId(firstLedgerPayload);
+  )?.payload as Record<string, unknown> | undefined
+  const activeRequestId = readOpenClawLedgerActiveRequestId(firstLedgerPayload)
   if (activeRequestId) {
-    message._openclawActiveRequestId = activeRequestId;
-    message._openclawClientMessageId = message._openclawClientMessageId || activeRequestId;
+    message._openclawActiveRequestId = activeRequestId
+    message._openclawClientMessageId = message._openclawClientMessageId || activeRequestId
   }
-  const firstLedgerTurnId = readOpenClawLedgerTurnId(firstLedgerPayload);
+  const firstLedgerTurnId = readOpenClawLedgerTurnId(firstLedgerPayload)
   if (canBindAnonymousLedgerTurn && firstLedgerTurnId) {
     const hasTerminalEvent = events.some(
-      (event) => event?.kind === "run.completed" || event?.kind === "run.failed" || event?.kind === "run.interrupted"
-    );
+      (event) =>
+        event?.kind === 'run.completed' ||
+        event?.kind === 'run.failed' ||
+        event?.kind === 'run.interrupted'
+    )
     message.openclawTurn = createOpenClawTurnState({
       sessionId: targetConversationId,
       turnKey: firstLedgerTurnId,
-      status: hasTerminalEvent ? "completed" : "streaming",
-    });
-    message.loading = !hasTerminalEvent;
+      status: hasTerminalEvent ? 'completed' : 'streaming'
+    })
+    message.loading = !hasTerminalEvent
   }
 
-  const previousAnswer = message.answer || "";
+  const previousAnswer = message.answer || ''
   const previousTimelineSignature = JSON.stringify(
-    (message.openclawTimelineItems || []).map((item) => [item.type, item.key, item.seq, item.sessionId, item.content])
-  );
-  const previousKeys = (message.openclawActivities || []).map((item) => item.key).join("|");
+    (message.openclawTimelineItems || []).map((item) => [
+      item.type,
+      item.key,
+      item.seq,
+      item.sessionId,
+      item.content
+    ])
+  )
+  const previousKeys = (message.openclawActivities || []).map((item) => item.key).join('|')
   const normalizedEvents = events.flatMap((event) => {
-    const kind = String(event?.kind || "");
-    const seq = typeof event?.seq === "number" ? event.seq : Number(event?.seq);
-    const createdAt = event?.createdAt;
-    const sessionId = String(event?.sessionId || targetConversationId || "");
-    const eventId = String(event?.id || `${sessionId}:${kind}:${seq || ""}:${createdAt || ""}`);
-    if (kind === "assistant.message" || kind === "assistant.message.delta" || kind === "assistant.delta") {
-      const content = getOpenClawAssistantEventContent(event);
-      if (!content) return [];
+    const kind = String(event?.kind || '')
+    const seq = typeof event?.seq === 'number' ? event.seq : Number(event?.seq)
+    const createdAt = event?.createdAt
+    const sessionId = String(event?.sessionId || targetConversationId || '')
+    const eventId = String(event?.id || `${sessionId}:${kind}:${seq || ''}:${createdAt || ''}`)
+    if (
+      kind === 'assistant.message' ||
+      kind === 'assistant.message.delta' ||
+      kind === 'assistant.delta'
+    ) {
+      const content = getOpenClawAssistantEventContent(event)
+      if (!content) return []
       const eventPayload =
-        event?.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
+        event?.payload && typeof event.payload === 'object'
+          ? (event.payload as Record<string, unknown>)
+          : {}
       return [
         createOpenClawTurnEvent({
           eventId,
@@ -1565,24 +1716,26 @@ function mergeOpenClawTimelineEventsIntoMessageWithOptions(
           kind,
           createdAt,
           payload: { ...eventPayload, content },
-          source: "events",
+          source: 'events',
           replace: isOpenClawTimelineReplaceEvent(event, eventPayload),
-          messageSeq: Number.isFinite(seq) ? seq : undefined,
-        }),
-      ];
+          messageSeq: Number.isFinite(seq) ? seq : undefined
+        })
+      ]
     }
-    if (kind === "process.step") {
+    if (kind === 'process.step') {
       const eventPayload =
-        event?.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
-      const step = readOpenClawProcessRecord(event);
-      if (step?.step_code !== "output_files" || step?.status !== "completed") return [];
+        event?.payload && typeof event.payload === 'object'
+          ? (event.payload as Record<string, unknown>)
+          : {}
+      const step = readOpenClawProcessRecord(event)
+      if (step?.step_code !== 'output_files' || step?.status !== 'completed') return []
       const files = [
         ...normalizeOutputFiles(step?.data?.files),
-        ...normalizeOutputFiles(step?.data?.media_attachments),
-      ];
-      if (!files.length) return [];
-      const ledgerRecord = readOpenClawLedgerRecord(eventPayload);
-      const hasLedgerRecord = Object.keys(ledgerRecord).length > 0;
+        ...normalizeOutputFiles(step?.data?.media_attachments)
+      ]
+      if (!files.length) return []
+      const ledgerRecord = readOpenClawLedgerRecord(eventPayload)
+      const hasLedgerRecord = Object.keys(ledgerRecord).length > 0
       return [
         createOpenClawTurnEvent({
           eventId,
@@ -1593,14 +1746,16 @@ function mergeOpenClawTimelineEventsIntoMessageWithOptions(
           payload: {
             ...(eventPayload.process_step ? { process_step: eventPayload.process_step } : {}),
             files,
-            ...(step?.data?.openclaw_timeline ? { openclaw_timeline: step.data.openclaw_timeline } : {}),
-            ...(hasLedgerRecord ? { openclaw_ledger: ledgerRecord } : {}),
+            ...(step?.data?.openclaw_timeline
+              ? { openclaw_timeline: step.data.openclaw_timeline }
+              : {}),
+            ...(hasLedgerRecord ? { openclaw_ledger: ledgerRecord } : {})
           },
-          source: "events",
-        }),
-      ];
+          source: 'events'
+        })
+      ]
     }
-    if (!kind) return [];
+    if (!kind) return []
     return [
       createOpenClawTurnEvent({
         eventId,
@@ -1608,117 +1763,129 @@ function mergeOpenClawTimelineEventsIntoMessageWithOptions(
         seq: Number.isFinite(seq) ? seq : undefined,
         kind,
         createdAt,
-        payload: event?.payload && typeof event.payload === "object" ? event.payload : {},
-        source: "events",
-        messageSeq: Number.isFinite(seq) ? seq : undefined,
-      }),
-    ];
-  });
+        payload: event?.payload && typeof event.payload === 'object' ? event.payload : {},
+        source: 'events',
+        messageSeq: Number.isFinite(seq) ? seq : undefined
+      })
+    ]
+  })
 
-  if (options?.mode === "replace-turn") {
-    const replacementEvents = preserveStreamingSupportEventsForFinalReplace(message, normalizedEvents);
-    const terminalStatus = normalizedEvents.some((event) => event.kind === "run.failed")
-      ? "failed"
-      : normalizedEvents.some((event) => event.kind === "run.interrupted")
-        ? "interrupted"
-        : normalizedEvents.some((event) => event.kind === "run.completed")
-          ? "completed"
+  if (options?.mode === 'replace-turn') {
+    const replacementEvents = preserveStreamingSupportEventsForFinalReplace(
+      message,
+      normalizedEvents
+    )
+    const terminalStatus = normalizedEvents.some((event) => event.kind === 'run.failed')
+      ? 'failed'
+      : normalizedEvents.some((event) => event.kind === 'run.interrupted')
+        ? 'interrupted'
+        : normalizedEvents.some((event) => event.kind === 'run.completed')
+          ? 'completed'
           : message.loading
-            ? "streaming"
-            : "completed";
+            ? 'streaming'
+            : 'completed'
     const turnKey =
       message.openclawTurn?.turnKey ||
       buildOpenClawTurnKey({
         sessionId: targetConversationId,
         clientMessageId: message._openclawClientMessageId,
         messageId: message.id,
-        turnStartSeq,
-      });
+        turnStartSeq
+      })
     const turn = appendOpenClawEvents(
       createOpenClawTurnState({
         sessionId: targetConversationId,
         turnKey,
         status: terminalStatus,
-        resolvedMessageId: message.openclawTurn?.resolvedMessageId,
+        resolvedMessageId: message.openclawTurn?.resolvedMessageId
       }),
       replacementEvents
-    );
-    message.openclawTurn = turn;
+    )
+    message.openclawTurn = turn
     const projection = projectOpenClawTurn(turn, {
       isStreaming: options.isStreaming ?? false,
-      canonicalOnly: Boolean(options?.canonicalOnly),
-    });
-    syncOpenClawProjectionToMessage(message, projection);
+      canonicalOnly: Boolean(options?.canonicalOnly)
+    })
+    syncOpenClawProjectionToMessage(message, projection)
   } else {
-    appendOpenClawTurnEventsToMessage(message as MessageWithStreamState, normalizedEvents);
+    appendOpenClawTurnEventsToMessage(message as MessageWithStreamState, normalizedEvents)
   }
 
-  if (events.some((event) => event?.kind === "run.interrupted")) {
-    markOpenClawInterrupted(message);
+  if (events.some((event) => event?.kind === 'run.interrupted')) {
+    markOpenClawInterrupted(message)
   }
-  const failedEvent = events.find((event) => event?.kind === "run.failed");
+  const failedEvent = events.find((event) => event?.kind === 'run.failed')
   if (failedEvent) {
-    const payloadRecord = failedEvent.payload && typeof failedEvent.payload === "object" ? failedEvent.payload as Record<string, unknown> : {};
-    const errorText = readOpenClawFailureText(payloadRecord);
-    message.error = true;
-    message.loading = false;
+    const payloadRecord =
+      failedEvent.payload && typeof failedEvent.payload === 'object'
+        ? (failedEvent.payload as Record<string, unknown>)
+        : {}
+    const errorText = readOpenClawFailureText(payloadRecord)
+    message.error = true
+    message.loading = false
     if (!message.answer?.trim()) {
-      message.answer = errorText;
+      message.answer = errorText
     }
   }
-  syncProjectedOpenClawMessage(message as MessageWithStreamState);
+  syncProjectedOpenClawMessage(message as MessageWithStreamState)
   const nextTimelineSignature = JSON.stringify(
-    (message.openclawTimelineItems || []).map((item) => [item.type, item.key, item.seq, item.sessionId, item.content])
-  );
-  const nextKeys = (message.openclawActivities || []).map((item) => item.key).join("|");
+    (message.openclawTimelineItems || []).map((item) => [
+      item.type,
+      item.key,
+      item.seq,
+      item.sessionId,
+      item.content
+    ])
+  )
+  const nextKeys = (message.openclawActivities || []).map((item) => item.key).join('|')
 
   return (
     previousKeys !== nextKeys ||
-    previousAnswer !== (message.answer || "") ||
+    previousAnswer !== (message.answer || '') ||
     previousTimelineSignature !== nextTimelineSignature
-  );
+  )
 }
 
 function preserveStreamingOutputFileEventsForFinalReplace(
   message: Message,
   normalizedEvents: ReturnType<typeof createOpenClawTurnEvent>[]
 ) {
-  const protocolTurnIds = getProtocolTurnIds(normalizedEvents);
-  const previousOutputEvents = getPreviousEventsForFinalReplace(message, normalizedEvents).filter((event) => {
-    if (event.kind !== "process.step" && event.segmentType !== "output_files") return false;
-    return normalizeOutputFilesFromOpenClawPayload(event.payload || {}).length > 0;
-  });
-  if (!previousOutputEvents.length) return normalizedEvents;
+  const protocolTurnIds = getProtocolTurnIds(normalizedEvents)
+  const previousOutputEvents = getPreviousEventsForFinalReplace(message, normalizedEvents).filter(
+    (event) => {
+      if (event.kind !== 'process.step' && event.segmentType !== 'output_files') return false
+      return normalizeOutputFilesFromOpenClawPayload(event.payload || {}).length > 0
+    }
+  )
+  if (!previousOutputEvents.length) return normalizedEvents
 
-  const incomingFileKeys = new Set<string>();
+  const incomingFileKeys = new Set<string>()
   for (const event of normalizedEvents) {
-    if (event.kind !== "process.step" && event.segmentType !== "output_files") continue;
+    if (event.kind !== 'process.step' && event.segmentType !== 'output_files') continue
     for (const file of normalizeOutputFilesFromOpenClawPayload(event.payload || {})) {
-      incomingFileKeys.add(getOutputFileKey(file));
+      incomingFileKeys.add(getOutputFileKey(file))
     }
   }
 
   const preserved = previousOutputEvents.filter((event) => {
-    if (!isSameFinalReplaceTurn(event, message, protocolTurnIds)) return false;
-    return normalizeOutputFilesFromOpenClawPayload(event.payload || {}).some((file) => !incomingFileKeys.has(getOutputFileKey(file)));
-  });
-  return preserved.length ? [...normalizedEvents, ...preserved] : normalizedEvents;
+    if (!isSameFinalReplaceTurn(event, message, protocolTurnIds)) return false
+    return normalizeOutputFilesFromOpenClawPayload(event.payload || {}).some(
+      (file) => !incomingFileKeys.has(getOutputFileKey(file))
+    )
+  })
+  return preserved.length ? [...normalizedEvents, ...preserved] : normalizedEvents
 }
 
 function getProtocolTurnIds(events: ReturnType<typeof createOpenClawTurnEvent>[]): Set<string> {
-  return new Set(
-    events
-      .map((event) => String(event.turnId || ""))
-      .filter(Boolean)
-  );
+  return new Set(events.map((event) => String(event.turnId || '')).filter(Boolean))
 }
 
 function isSameProtocolTurnForFinalReplace(
   event: ReturnType<typeof createOpenClawTurnEvent>,
   protocolTurnIds: Set<string>
 ): boolean {
-  if (!protocolTurnIds.size) return true;
-  return Boolean(event.turnId && protocolTurnIds.has(event.turnId));
+  if (!protocolTurnIds.size) return true
+  return Boolean(event.turnId && protocolTurnIds.has(event.turnId))
 }
 
 function isSameFinalReplaceTurn(
@@ -1726,18 +1893,18 @@ function isSameFinalReplaceTurn(
   message: Message,
   protocolTurnIds: Set<string>
 ): boolean {
-  if (isSameProtocolTurnForFinalReplace(event, protocolTurnIds)) return true;
-  if (!protocolTurnIds.size || event.turnId || event.source !== "stream") return false;
+  if (isSameProtocolTurnForFinalReplace(event, protocolTurnIds)) return true
+  if (!protocolTurnIds.size || event.turnId || event.source !== 'stream') return false
 
-  const eventSeq = typeof event.seq === "number" ? event.seq : Number(event.seq);
-  if (!Number.isFinite(eventSeq)) return false;
+  const eventSeq = typeof event.seq === 'number' ? event.seq : Number(event.seq)
+  if (!Number.isFinite(eventSeq)) return false
 
-  const turnStartSeq = Number((message as MessageWithStreamState)._openclawTurnStartSeq || 0);
-  return Number.isFinite(turnStartSeq) && turnStartSeq > 0 && eventSeq > turnStartSeq;
+  const turnStartSeq = Number((message as MessageWithStreamState)._openclawTurnStartSeq || 0)
+  return Number.isFinite(turnStartSeq) && turnStartSeq > 0 && eventSeq > turnStartSeq
 }
 
 function inferFinalReplaceTurnId(protocolTurnIds: Set<string>): string {
-  return protocolTurnIds.size === 1 ? [...protocolTurnIds][0] || "" : "";
+  return protocolTurnIds.size === 1 ? [...protocolTurnIds][0] || '' : ''
 }
 
 function normalizePreviousEventForFinalReplace(
@@ -1745,133 +1912,141 @@ function normalizePreviousEventForFinalReplace(
   message: Message,
   protocolTurnIds: Set<string>
 ): ReturnType<typeof createOpenClawTurnEvent> | null {
-  if (isSameProtocolTurnForFinalReplace(event, protocolTurnIds)) return event;
-  if (!isSameFinalReplaceTurn(event, message, protocolTurnIds)) return null;
+  if (isSameProtocolTurnForFinalReplace(event, protocolTurnIds)) return event
+  if (!isSameFinalReplaceTurn(event, message, protocolTurnIds)) return null
 
-  const inferredTurnId = inferFinalReplaceTurnId(protocolTurnIds);
-  if (!inferredTurnId) return null;
+  const inferredTurnId = inferFinalReplaceTurnId(protocolTurnIds)
+  if (!inferredTurnId) return null
   return {
     ...event,
-    turnId: inferredTurnId,
-  };
+    turnId: inferredTurnId
+  }
 }
 
 function getPreviousEventsForFinalReplace(
   message: Message,
   normalizedEvents: ReturnType<typeof createOpenClawTurnEvent>[]
 ) {
-  const protocolTurnIds = getProtocolTurnIds(normalizedEvents);
-  const previousEvents = message.openclawTurn?.events || [];
-  if (!protocolTurnIds.size) return previousEvents;
+  const protocolTurnIds = getProtocolTurnIds(normalizedEvents)
+  const previousEvents = message.openclawTurn?.events || []
+  if (!protocolTurnIds.size) return previousEvents
   return previousEvents
     .map((event) => normalizePreviousEventForFinalReplace(event, message, protocolTurnIds))
-    .filter((event): event is ReturnType<typeof createOpenClawTurnEvent> => Boolean(event));
+    .filter((event): event is ReturnType<typeof createOpenClawTurnEvent> => Boolean(event))
 }
 
 function normalizeOpenClawComparableText(value: string) {
-  return value.replace(/\s+/g, " ").trim().toLowerCase();
+  return value.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
 function getPreservedStreamingToolEventKey(event: ReturnType<typeof createOpenClawTurnEvent>) {
-  if (event.kind !== "tool.call" && event.kind !== "tool.result") return "";
+  if (event.kind !== 'tool.call' && event.kind !== 'tool.result') return ''
   const activity = buildOpenClawActivity({
     id: event.eventId,
     sessionId: event.sessionId,
     seq: event.seq,
     kind: event.kind,
     payload: event.payload,
-    createdAt: event.createdAt,
-  });
-  if (!activity) return "";
+    createdAt: event.createdAt
+  })
+  if (!activity) return ''
 
-  const toolCallId = normalizeOpenClawComparableText(activity.tool?.toolCallId || "");
-  if (toolCallId) return `${activity.kind}:call:${toolCallId}`;
-  const toolName = normalizeOpenClawComparableText(activity.tool?.name || activity.tool?.displayName || "");
-  const toolInput = normalizeOpenClawComparableText(activity.tool?.input || "");
+  const toolCallId = normalizeOpenClawComparableText(activity.tool?.toolCallId || '')
+  if (toolCallId) return `${activity.kind}:call:${toolCallId}`
+  const toolName = normalizeOpenClawComparableText(
+    activity.tool?.name || activity.tool?.displayName || ''
+  )
+  const toolInput = normalizeOpenClawComparableText(activity.tool?.input || '')
   const toolOutput = normalizeOpenClawComparableText(
-    activity.tool?.output || activity.summary || activity.detail || ""
-  );
-  if (!toolName && !toolInput && !toolOutput) return String(event.eventId || "");
-  if (!toolInput && !toolOutput) return `${event.kind}:${String(event.eventId || "")}`;
-  return `${activity.kind}:${toolName}:${toolInput}:${toolOutput}`;
+    activity.tool?.output || activity.summary || activity.detail || ''
+  )
+  if (!toolName && !toolInput && !toolOutput) return String(event.eventId || '')
+  if (!toolInput && !toolOutput) return `${event.kind}:${String(event.eventId || '')}`
+  return `${activity.kind}:${toolName}:${toolInput}:${toolOutput}`
 }
 
 function hasPreservableStreamingToolContent(event: ReturnType<typeof createOpenClawTurnEvent>) {
-  if (event.kind !== "tool.call" && event.kind !== "tool.result") return false;
+  if (event.kind !== 'tool.call' && event.kind !== 'tool.result') return false
   const activity = buildOpenClawActivity({
     id: event.eventId,
     sessionId: event.sessionId,
     seq: event.seq,
     kind: event.kind,
     payload: event.payload,
-    createdAt: event.createdAt,
-  });
-  if (!activity) return false;
+    createdAt: event.createdAt
+  })
+  if (!activity) return false
   return Boolean(
-    normalizeOpenClawComparableText(activity.tool?.input || "") ||
-      normalizeOpenClawComparableText(activity.tool?.output || "")
-  );
+    normalizeOpenClawComparableText(activity.tool?.input || '') ||
+      normalizeOpenClawComparableText(activity.tool?.output || '')
+  )
 }
 
 function getPreservedStreamingThinkingEventKey(event: ReturnType<typeof createOpenClawTurnEvent>) {
-  if (event.kind !== "assistant.thinking") return "";
+  if (event.kind !== 'assistant.thinking') return ''
   const activity = buildOpenClawActivity({
     id: event.eventId,
     sessionId: event.sessionId,
     seq: event.seq,
     kind: event.kind,
     payload: event.payload,
-    createdAt: event.createdAt,
-  });
-  const summary = normalizeOpenClawComparableText(activity?.summary || activity?.detail || "");
-  if (!summary || isOpenClawToolPlaceholderThinkingText(summary)) return "";
-  return `assistant.thinking:${summary}`;
+    createdAt: event.createdAt
+  })
+  const summary = normalizeOpenClawComparableText(activity?.summary || activity?.detail || '')
+  if (!summary || isOpenClawToolPlaceholderThinkingText(summary)) return ''
+  return `assistant.thinking:${summary}`
 }
 
 function preserveStreamingSupportEventsForFinalReplace(
   message: Message,
   normalizedEvents: ReturnType<typeof createOpenClawTurnEvent>[]
 ) {
-  const withOutputFiles = preserveStreamingOutputFileEventsForFinalReplace(message, normalizedEvents);
-  const previousEvents = getPreviousEventsForFinalReplace(message, normalizedEvents);
-  const previousToolEvents = previousEvents.filter((event) =>
-    event.kind === "tool.call" || event.kind === "tool.result"
-  );
+  const withOutputFiles = preserveStreamingOutputFileEventsForFinalReplace(
+    message,
+    normalizedEvents
+  )
+  const previousEvents = getPreviousEventsForFinalReplace(message, normalizedEvents)
+  const previousToolEvents = previousEvents.filter(
+    (event) => event.kind === 'tool.call' || event.kind === 'tool.result'
+  )
   const incomingToolKeys = new Set(
-    withOutputFiles
-      .map((event) => getPreservedStreamingToolEventKey(event))
-      .filter(Boolean)
-  );
+    withOutputFiles.map((event) => getPreservedStreamingToolEventKey(event)).filter(Boolean)
+  )
   const preservedToolEvents = previousToolEvents.filter((event) => {
-    if (!hasPreservableStreamingToolContent(event)) return false;
-    const key = getPreservedStreamingToolEventKey(event);
-    return key && !incomingToolKeys.has(key);
-  });
+    if (!hasPreservableStreamingToolContent(event)) return false
+    const key = getPreservedStreamingToolEventKey(event)
+    return key && !incomingToolKeys.has(key)
+  })
 
-  const withTools = preservedToolEvents.length ? [...withOutputFiles, ...preservedToolEvents] : withOutputFiles;
-  const previousThinkingEvents = previousEvents.filter((event) => event.kind === "assistant.thinking");
-  if (!previousThinkingEvents.length) return withTools;
+  const withTools = preservedToolEvents.length
+    ? [...withOutputFiles, ...preservedToolEvents]
+    : withOutputFiles
+  const previousThinkingEvents = previousEvents.filter(
+    (event) => event.kind === 'assistant.thinking'
+  )
+  if (!previousThinkingEvents.length) return withTools
 
   const incomingThinkingKeys = new Set(
-    withTools
-      .map((event) => getPreservedStreamingThinkingEventKey(event))
-      .filter(Boolean)
-  );
+    withTools.map((event) => getPreservedStreamingThinkingEventKey(event)).filter(Boolean)
+  )
   const preservedThinkingEvents = previousThinkingEvents.filter((event) => {
-    const key = getPreservedStreamingThinkingEventKey(event);
-    return key && !incomingThinkingKeys.has(key);
-  });
-  return preservedThinkingEvents.length ? [...withTools, ...preservedThinkingEvents] : withTools;
+    const key = getPreservedStreamingThinkingEventKey(event)
+    return key && !incomingThinkingKeys.has(key)
+  })
+  return preservedThinkingEvents.length ? [...withTools, ...preservedThinkingEvents] : withTools
 }
 
 function normalizeOutputFilesFromOpenClawPayload(payload: Record<string, any>): OutputFile[] {
-  const step = payload?.process_step && typeof payload.process_step === "object" ? payload.process_step : undefined;
+  const step =
+    payload?.process_step && typeof payload.process_step === 'object'
+      ? payload.process_step
+      : undefined
   return [
     ...normalizeOutputFiles(payload?.files),
     ...normalizeOutputFiles(payload?.media_attachments),
     ...normalizeOutputFiles(step?.data?.files),
-    ...normalizeOutputFiles(step?.data?.media_attachments),
-  ];
+    ...normalizeOutputFiles(step?.data?.media_attachments)
+  ]
 }
 
 function mergeOpenClawReasoningText(
@@ -1880,17 +2055,17 @@ function mergeOpenClawReasoningText(
   replace: boolean,
   separateBlock: boolean
 ): string {
-  if (!next) return current;
-  if (replace) return next;
-  if (!current) return next;
-  if (current === next || current.trim() === next.trim()) return current;
-  if (!separateBlock) return current + next;
+  if (!next) return current
+  if (replace) return next
+  if (!current) return next
+  if (current === next || current.trim() === next.trim()) return current
+  if (!separateBlock) return current + next
 
-  const left = current.trimEnd();
-  const right = next.trimStart();
-  if (!left) return right;
-  if (!right) return left;
-  return `${left}\n\n${right}`;
+  const left = current.trimEnd()
+  const right = next.trimStart()
+  if (!left) return right
+  if (!right) return left
+  return `${left}\n\n${right}`
 }
 
 function readOpenClawTimelineSeq(data: any, delta: any): number | undefined {
@@ -1904,13 +2079,32 @@ function readOpenClawTimelineSeq(data: any, delta: any): number | undefined {
     data?.payload?.openclaw_timeline?.segment_index,
     data?.data?.payload?.openclaw_timeline?.segment_index,
     delta?.seq,
-    delta?.message_seq,
-  ];
+    delta?.message_seq
+  ]
   for (const candidate of candidates) {
-    const seq = typeof candidate === "number" ? candidate : Number(candidate);
-    if (Number.isFinite(seq)) return seq;
+    const seq = typeof candidate === 'number' ? candidate : Number(candidate)
+    if (Number.isFinite(seq)) return seq
   }
-  return undefined;
+  return undefined
+}
+
+function mergeStreamSources(existing: unknown, incoming: unknown): Record<string, unknown>[] {
+  const merged: Record<string, unknown>[] = []
+  const seen = new Set<string>()
+  const appendList = (list: unknown): void => {
+    if (!Array.isArray(list)) return
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue
+      const src = item as Record<string, unknown>
+      const key = String(src.source_key || src.chunk_id || src.wiki_page_id || '')
+      if (key && seen.has(key)) continue
+      if (key) seen.add(key)
+      merged.push(src)
+    }
+  }
+  appendList(existing)
+  appendList(incoming)
+  return merged
 }
 
 export function processStreamDataItem(
@@ -1920,15 +2114,15 @@ export function processStreamDataItem(
   options?: StreamProcessOptions
 ): void {
   if (options?.openclaw) {
-    (message as MessageWithStreamState)._openclawCanonicalOnly = Boolean(options.canonicalOnly);
+    ;(message as MessageWithStreamState)._openclawCanonicalOnly = Boolean(options.canonicalOnly)
   }
-  const { message_id } = data;
-  const streamPayload = getStreamPayload(data);
+  const { message_id } = data
+  const streamPayload = getStreamPayload(data)
 
   if (options?.openclaw) {
-    const resolvedConversationId = readOpenClawResolvedConversationId(data, streamPayload);
+    const resolvedConversationId = readOpenClawResolvedConversationId(data, streamPayload)
     if (resolvedConversationId && !isOpenClawPendingConversationId(resolvedConversationId)) {
-      const previousConversationId = String(message.conversation_id || "");
+      const previousConversationId = String(message.conversation_id || '')
       if (previousConversationId !== resolvedConversationId) {
         Object.assign(
           message,
@@ -1937,116 +2131,136 @@ export function processStreamDataItem(
             resolvedConversationId,
             previousConversationId
           )
-        );
+        )
         if (message.openclawTurn) {
           message.openclawTurn = rebaseOpenClawTurnStateConversation(
             message.openclawTurn,
             resolvedConversationId,
             previousConversationId
-          );
-          syncProjectedOpenClawMessage(message as MessageWithStreamState);
+          )
+          syncProjectedOpenClawMessage(message as MessageWithStreamState)
         }
       } else {
-        message.conversation_id = resolvedConversationId;
+        message.conversation_id = resolvedConversationId
       }
     }
   }
 
-  if (options?.openclaw && applyOpenClawStructuredStreamEvent(message as MessageWithStreamState, data, streamPayload, {
-    canonicalOnly: options?.canonicalOnly,
-  })) {
+  if (
+    options?.openclaw &&
+    applyOpenClawStructuredStreamEvent(message as MessageWithStreamState, data, streamPayload, {
+      canonicalOnly: options?.canonicalOnly
+    })
+  ) {
     if (message_id) {
-      message.id = message_id;
+      message.id = message_id
     }
-    return;
+    return
   }
 
   if (data?.error) {
-    const payload = getOpenClawEventPayload(data);
-    message.error = true;
+    const payload = getOpenClawEventPayload(data)
+    message.error = true
     message.answer = options?.openclaw
-      ? readOpenClawFailureText(payload, data.error_message || data.error?.message || "请求失败")
-      : data.error_message || "请求失败";
-    message.loading = false;
+      ? readOpenClawFailureText(payload, data.error_message || data.error?.message || '请求失败')
+      : data.error_message || '请求失败'
+    message.loading = false
     if (options?.openclaw) {
-      syncProjectedOpenClawMessage(message as MessageWithStreamState);
+      syncProjectedOpenClawMessage(message as MessageWithStreamState)
     }
-    return;
+    return
   }
 
   if (options?.openclaw) {
-    const eventKind = getOpenClawEventKind(data);
+    const eventKind = getOpenClawEventKind(data)
     if (options.canonicalOnly && eventKind && !isOpenClawRealtimeSupportEventKind(eventKind)) {
-      return;
+      return
     }
-    if (eventKind === "run.interrupted") {
-      appendOpenClawActivity(message, eventKind, "本次运行已中断", data);
-      markOpenClawInterrupted(message);
-      syncProjectedOpenClawMessage(message as MessageWithStreamState);
-      return;
+    if (eventKind === 'run.interrupted') {
+      appendOpenClawActivity(message, eventKind, '本次运行已中断', data)
+      markOpenClawInterrupted(message)
+      syncProjectedOpenClawMessage(message as MessageWithStreamState)
+      return
     }
-    if (eventKind === "run.failed") {
-      const payload = getOpenClawEventPayload(data);
-      const failureText = readOpenClawFailureText(payload);
-      appendOpenClawActivity(message, eventKind, failureText, data);
-      message.error = true;
-      message.loading = false;
-      message.answer = failureText;
-      syncProjectedOpenClawMessage(message as MessageWithStreamState);
-      return;
+    if (eventKind === 'run.failed') {
+      const payload = getOpenClawEventPayload(data)
+      const failureText = readOpenClawFailureText(payload)
+      appendOpenClawActivity(message, eventKind, failureText, data)
+      message.error = true
+      message.loading = false
+      message.answer = failureText
+      syncProjectedOpenClawMessage(message as MessageWithStreamState)
+      return
     }
     if (isOpenClawToolEventKind(eventKind)) {
-      const delta = streamPayload?.choices?.[0]?.delta;
-      const deltaText = cleanStreamText(delta?.reasoning_content) || cleanStreamText(delta?.content);
+      const delta = streamPayload?.choices?.[0]?.delta
+      const deltaText = cleanStreamText(delta?.reasoning_content) || cleanStreamText(delta?.content)
       if (!deltaText || isOpenClawToolPlaceholderThinkingText(deltaText)) {
-        const payload = getOpenClawEventPayload(data);
-        appendOpenClawActivity(message, eventKind, String(payload.summary || payload.content || ""), data);
-        return;
+        const payload = getOpenClawEventPayload(data)
+        appendOpenClawActivity(
+          message,
+          eventKind,
+          String(payload.summary || payload.content || ''),
+          data
+        )
+        return
       }
     }
   }
 
-  appendOutputFilesToMessage(message, extractStreamOutputFiles(data, streamPayload), Boolean(options?.openclaw));
+  appendOutputFilesToMessage(
+    message,
+    extractStreamOutputFiles(data, streamPayload),
+    Boolean(options?.openclaw)
+  )
 
   const processStepPayload =
-    data.object === "process.step"
+    data.object === 'process.step'
       ? data
-      : data?.data?.object === "process.step"
+      : data?.data?.object === 'process.step'
         ? data.data
-        : undefined;
+        : undefined
 
   if (processStepPayload) {
-    const ps = processStepPayload.process_step || {};
-    const process_data = ps.data || {};
+    const ps = processStepPayload.process_step || {}
+    const process_data = ps.data || {}
 
-    if (!message.rag_temp) message.rag_temp = {};
+    if (!message.rag_temp) message.rag_temp = {}
 
-    if (process_data.sources) {
-      message.rag_temp.document_search = { chunks: process_data.sources };
+    if (Array.isArray(process_data.sources) && process_data.sources.length > 0) {
+      message.rag_temp.document_search = {
+        chunks: mergeStreamSources(message.rag_temp.document_search?.chunks, process_data.sources)
+      }
     }
 
     if (!Array.isArray(message.process_records)) {
-      message.process_records = [];
+      message.process_records = []
     }
     message.process_records = [
       ...message.process_records,
-      { ...ps, data: JSON.stringify(process_data) },
-    ];
+      { ...ps, data: JSON.stringify(process_data) }
+    ]
 
     if (process_data.document_search) {
-      message.rag_temp.document_search = process_data.document_search;
+      message.rag_temp.document_search = {
+        ...process_data.document_search,
+        chunks: mergeStreamSources(
+          message.rag_temp.document_search?.chunks,
+          process_data.document_search.chunks
+        )
+      }
     }
     if (process_data.document_quotations) {
-      message.rag_temp.document_quotations = process_data.document_quotations;
+      message.rag_temp.document_quotations = process_data.document_quotations
     }
     if (process_data.file_quotations) {
-      message.rag_temp.file_quotations = process_data.file_quotations;
+      message.rag_temp.file_quotations = process_data.file_quotations
     }
     if (process_data.wiki_page_quotations) {
-      message.rag_temp.wiki_page_quotations = process_data.wiki_page_quotations;
+      message.rag_temp.wiki_page_quotations = process_data.wiki_page_quotations
     }
     if (process_data.web_page_quotations) {
-      message.rag_temp.web_page_quotations = process_data.web_page_quotations;
+      message.rag_temp.web_page_quotations = process_data.web_page_quotations
     }
     if (
       message.rag_temp.document_search ||
@@ -2055,134 +2269,141 @@ export function processStreamDataItem(
       message.rag_temp.wiki_page_quotations ||
       message.rag_temp.web_page_quotations ||
       (message.process_records || []).some(
-        (r: any) => r.step_code === "knowledge_search"
+        (r: { step_code?: string }) =>
+          r.step_code === 'knowledge_search' ||
+          r.step_code === 'document_read' ||
+          r.step_code === 'batch_qa_progress'
       )
     ) {
       // DEBUG
-      message.rag_stats = formatRagStats(message.rag_temp, message.process_records || []);
+      message.rag_stats = formatRagStats(message.rag_temp, message.process_records || [])
     } else {
       // DEBUG
     }
-    message.rag_search_text = ps.message;
+    message.rag_search_text = ps.message
 
-    if (ps.step_code === "output_files" && ps.status === "completed" && ps.data) {
+    if (ps.step_code === 'output_files' && ps.status === 'completed' && ps.data) {
       const files = [
         ...normalizeOutputFiles(ps.data?.files),
-        ...normalizeOutputFiles(ps.data?.media_attachments),
-      ];
-      appendOutputFilesToMessage(message, files, Boolean(options?.openclaw));
+        ...normalizeOutputFiles(ps.data?.media_attachments)
+      ]
+      appendOutputFilesToMessage(message, files, Boolean(options?.openclaw))
       if (options?.openclaw && files.length) {
         const stepTimeline =
-          ps.data?.openclaw_timeline && typeof ps.data.openclaw_timeline === "object"
+          ps.data?.openclaw_timeline && typeof ps.data.openclaw_timeline === 'object'
             ? ps.data.openclaw_timeline
-            : undefined;
+            : undefined
         appendOpenClawTurnEventsToMessage(message as MessageWithStreamState, [
           createOpenClawTurnEvent({
-            eventId: `${String(message.conversation_id || "openclaw")}:process.step:output_files:${ps.timestamp || processStepPayload.timestamp || Date.now()}`,
-            sessionId: String(message.conversation_id || ""),
+            eventId: `${String(message.conversation_id || 'openclaw')}:process.step:output_files:${ps.timestamp || processStepPayload.timestamp || Date.now()}`,
+            sessionId: String(message.conversation_id || ''),
             seq: readOpenClawTimelineSeq(processStepPayload, streamPayload?.choices?.[0]?.delta),
-            kind: "process.step",
+            kind: 'process.step',
             payload: { files, ...(stepTimeline ? { openclaw_timeline: stepTimeline } : {}) },
             createdAt: new Date().toISOString(),
-            source: "stream",
-          }),
-        ]);
+            source: 'stream'
+          })
+        ])
       }
     }
 
-    if (!Array.isArray(message.skillRunItems)) message.skillRunItems = [];
+    if (!Array.isArray(message.skillRunItems)) message.skillRunItems = []
 
     const step: ProcessRecord = {
-      step_code: String(ps.step_code ?? ""),
+      step_code: String(ps.step_code ?? ''),
       status: ps.status as any,
-      message: String(ps.message ?? ""),
-      data: ps.data,
-    };
+      message: String(ps.message ?? ''),
+      data: ps.data
+    }
 
-    const { items: newItems } = applyProcessStep(step, message.skillRunItems);
-    message.skillRunItems = newItems;
+    const { items: newItems } = applyProcessStep(step, message.skillRunItems)
+    message.skillRunItems = newItems
   } else if (streamPayload.choices?.[0]?.delta) {
-    const delta = streamPayload.choices[0].delta;
-    const rawContent = cleanStreamText(delta.content);
-    const finishReason = streamPayload.choices[0].finish_reason;
-    const streamError = streamPayload.error;
+    const delta = streamPayload.choices[0].delta
+    const rawContent = cleanStreamText(delta.content)
+    const finishReason = streamPayload.choices[0].finish_reason
+    const streamError = streamPayload.error
 
     if (
       options?.openclaw &&
-      finishReason === "error" &&
+      finishReason === 'error' &&
       (isOpenClawInterruptedText(rawContent) ||
         isOpenClawInterruptedText(streamError?.message) ||
         isOpenClawInterruptedText(streamError?.code))
     ) {
-      markOpenClawInterrupted(message);
-      syncProjectedOpenClawMessage(message as MessageWithStreamState);
-      return;
+      markOpenClawInterrupted(message)
+      syncProjectedOpenClawMessage(message as MessageWithStreamState)
+      return
     }
-    if (options?.openclaw && (finishReason === "error" || streamError)) {
-      message.error = true;
-      message.loading = false;
-      message.answer = String(streamError?.message || rawContent || "OpenClaw 运行失败");
-      syncProjectedOpenClawMessage(message as MessageWithStreamState);
-      return;
+    if (options?.openclaw && (finishReason === 'error' || streamError)) {
+      message.error = true
+      message.loading = false
+      message.answer = String(streamError?.message || rawContent || 'OpenClaw 运行失败')
+      syncProjectedOpenClawMessage(message as MessageWithStreamState)
+      return
     }
 
-    const streamState = message as MessageWithStreamState;
-    const openClawThinkingChunk = isOpenClawThinkingChunk(data, options);
-    const openClawReplaceChunk = isOpenClawReplaceChunk(data, delta, options);
-    let content = rawContent;
-    let inlineReasoning = "";
+    const streamState = message as MessageWithStreamState
+    const openClawThinkingChunk = isOpenClawThinkingChunk(data, options)
+    const openClawReplaceChunk = isOpenClawReplaceChunk(data, delta, options)
+    let content = rawContent
+    let inlineReasoning = ''
 
     if (options?.openclaw && rawContent) {
-      const split = splitThinkTagContent(rawContent, streamState._openclawThinkTagOpen);
+      const split = splitThinkTagContent(rawContent, streamState._openclawThinkTagOpen)
       if (split.sawThinkTag) {
-        content = split.content;
-        inlineReasoning = split.reasoning;
-        streamState._openclawThinkTagOpen = split.thinkOpen;
+        content = split.content
+        inlineReasoning = split.reasoning
+        streamState._openclawThinkTagOpen = split.thinkOpen
       }
     }
 
     const reasoning_content =
       cleanStreamText(delta.reasoning_content) ||
-      (openClawThinkingChunk ? rawContent : inlineReasoning);
-    const rawOpenClawEventKind = getOpenClawEventKind(data);
-    const effectiveEventKind = rawOpenClawEventKind || "assistant.thinking";
+      (openClawThinkingChunk ? rawContent : inlineReasoning)
+    const rawOpenClawEventKind = getOpenClawEventKind(data)
+    const effectiveEventKind = rawOpenClawEventKind || 'assistant.thinking'
     if (options?.openclaw && reasoning_content && (openClawThinkingChunk || inlineReasoning)) {
-      appendOpenClawActivity(message, effectiveEventKind, reasoning_content, data);
+      appendOpenClawActivity(message, effectiveEventKind, reasoning_content, data)
     }
     const nextReasoningContent =
       options?.openclaw && reasoning_content
         ? mergeOpenClawReasoningText(
-            message.reasoning_content || "",
+            message.reasoning_content || '',
             reasoning_content,
             openClawReplaceChunk,
             openClawThinkingChunk
           )
-        : `${message.reasoning_content || ""}${reasoning_content || ""}`;
+        : `${message.reasoning_content || ''}${reasoning_content || ''}`
     const accumulatedReasoning = options?.openclaw
-      ? [nextReasoningContent || message.reasoning_content || "", getOpenClawActivityReasoning(message)]
+      ? [
+          nextReasoningContent || message.reasoning_content || '',
+          getOpenClawActivityReasoning(message)
+        ]
           .filter(Boolean)
-          .join("\n\n")
-      : nextReasoningContent || message.reasoning_content || "";
+          .join('\n\n')
+      : nextReasoningContent || message.reasoning_content || ''
 
     if (options?.openclaw) {
-      message.reasoning_content = nextReasoningContent || message.reasoning_content || "";
+      message.reasoning_content = nextReasoningContent || message.reasoning_content || ''
       if (openClawThinkingChunk && message.answer) {
-        message.answer = sanitizeOpenClawAnswer(message.answer, message.reasoning_content || "");
+        message.answer = sanitizeOpenClawAnswer(message.answer, message.reasoning_content || '')
       }
     }
 
     if (options?.openclaw && content && accumulatedReasoning) {
-      content = sanitizeOpenClawAnswer(content, accumulatedReasoning);
+      content = sanitizeOpenClawAnswer(content, accumulatedReasoning)
     }
 
     if (options?.openclaw) {
       if (content && !openClawThinkingChunk) {
-        const eventPayload = getOpenClawEventPayload(data);
-        const answerSeq = readOpenClawTimelineSeq(data, delta) ?? (Number(message.openclawTurn?.maxSeq || 0) + 1);
+        const eventPayload = getOpenClawEventPayload(data)
+        const answerSeq =
+          readOpenClawTimelineSeq(data, delta) ?? Number(message.openclawTurn?.maxSeq || 0) + 1
         const streamAnswerKind =
-          rawOpenClawEventKind === "assistant.message"
-            ? "assistant.message"
-            : "assistant.message.delta";
+          rawOpenClawEventKind === 'assistant.message'
+            ? 'assistant.message'
+            : 'assistant.message.delta'
         if (
           !shouldExposeOpenClawStreamAnswer(
             eventPayload,
@@ -2191,51 +2412,56 @@ export function processStreamDataItem(
             openClawReplaceChunk
           )
         ) {
-          syncProjectedOpenClawMessage(message as MessageWithStreamState);
-          return;
+          syncProjectedOpenClawMessage(message as MessageWithStreamState)
+          return
         }
         appendOpenClawTurnEventsToMessage(message as MessageWithStreamState, [
           createOpenClawTurnEvent({
-            eventId: `${String(message.conversation_id || "openclaw")}:stream:answer:${answerSeq}:${content.length}`,
-            sessionId: readOpenClawResolvedConversationId(data, getStreamPayload(data)) || String(message.conversation_id || ""),
+            eventId: `${String(message.conversation_id || 'openclaw')}:stream:answer:${answerSeq}:${content.length}`,
+            sessionId:
+              readOpenClawResolvedConversationId(data, getStreamPayload(data)) ||
+              String(message.conversation_id || ''),
             seq: answerSeq,
             kind: streamAnswerKind,
             payload: { ...eventPayload, content },
             createdAt: new Date().toISOString(),
-            source: "stream",
-            provisional: streamAnswerKind !== "assistant.message",
+            source: 'stream',
+            provisional: streamAnswerKind !== 'assistant.message',
             replace: openClawReplaceChunk,
             messageId: message.id,
-            messageSeq: answerSeq,
-          }),
-        ]);
+            messageSeq: answerSeq
+          })
+        ])
       }
     } else {
       if (content && !openClawThinkingChunk) {
-        const failedTip = "请求失败";
-        if (content.startsWith("Upstream Error") || content.startsWith("Error: 当前应用模型余额不足")) {
-          message.answer = failedTip;
+        const failedTip = '请求失败'
+        if (
+          content.startsWith('Upstream Error') ||
+          content.startsWith('Error: 当前应用模型余额不足')
+        ) {
+          message.answer = failedTip
         } else if (message.answer === failedTip) {
-          message.answer = content;
+          message.answer = content
         } else {
-          message.answer = message.answer + content;
+          message.answer = message.answer + content
         }
       }
       if (reasoning_content) {
-        message.reasoning_content = (message.reasoning_content || "") + reasoning_content;
+        message.reasoning_content = (message.reasoning_content || '') + reasoning_content
       }
     }
 
     if (message.answer?.trim() && message.reasoning_content?.trim() && message.reasoning_expanded) {
-      message.reasoning_expanded = false;
+      message.reasoning_expanded = false
     }
     if (options?.openclaw) {
-      syncProjectedOpenClawMessage(message as MessageWithStreamState);
+      syncProjectedOpenClawMessage(message as MessageWithStreamState)
     }
   }
 
   if (message_id) {
-    message.id = message_id;
+    message.id = message_id
   }
 }
 
@@ -2251,29 +2477,29 @@ export async function downloadSandboxFile(
   downloadApi?: { downloadFile(id: string | number): Promise<Blob> }
 ): Promise<void> {
   if (!downloadApi) {
-    console.error("下载文件失败: 缺少 fileDownload 适配器");
-    return;
+    console.error('下载文件失败: 缺少 fileDownload 适配器')
+    return
   }
   try {
-    const blob = await downloadApi.downloadFile(id);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename || `sandbox-file-${id}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const blob = await downloadApi.downloadFile(id)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename || `sandbox-file-${id}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
   } catch (err) {
-    console.error("下载文件失败:", err);
+    console.error('下载文件失败:', err)
   }
 }
 
 // ============ 主 Hook ============
 
 export function useChatStream() {
-  const jsonBufferRef = useRef("");
-  const adapters = useChatAdapters();
+  const jsonBufferRef = useRef('')
+  const adapters = useChatAdapters()
 
   const processStreamData = useCallback(
     (
@@ -2284,87 +2510,90 @@ export function useChatStream() {
       formatRagStats: (ragStats: any, processRecords: any[]) => any,
       options?: StreamProcessOptions
     ): number => {
-      if (!e.event?.target || !message) return processedLength;
+      if (!e.event?.target || !message) return processedLength
 
       if (networkSearch && message.rag_temp) {
-        message.rag_temp.type = "web_search";
+        message.rag_temp.type = 'web_search'
       }
 
-      const fullResponse = e.event.target.response || "";
-      const newChunk = fullResponse.substring(processedLength);
-      const newProcessedLength = fullResponse.length;
+      const fullResponse = e.event.target.response || ''
+      const newChunk = fullResponse.substring(processedLength)
+      const newProcessedLength = fullResponse.length
 
       try {
         const lines = newChunk
-          .split("\n")
-          .filter((line: string) => line.trim() !== "" && line.trim() !== "data: [DONE]");
+          .split('\n')
+          .filter((line: string) => line.trim() !== '' && line.trim() !== 'data: [DONE]')
 
         for (const line of lines) {
-          if (line.startsWith("data: ")) {
+          if (line.startsWith('data: ')) {
             if (jsonBufferRef.current) {
-              jsonBufferRef.current = "";
+              jsonBufferRef.current = ''
             }
 
-            const jsonStr = line.slice(6);
-            const data = parseJson<any>(jsonStr);
+            const jsonStr = line.slice(6)
+            const data = parseJson<any>(jsonStr)
 
             if (data) {
               if (data?.error) {
-                const payload = options?.openclaw ? getOpenClawEventPayload(data) : {};
-                message.error = true;
+                const payload = options?.openclaw ? getOpenClawEventPayload(data) : {}
+                message.error = true
                 message.answer = options?.openclaw
-                  ? readOpenClawFailureText(payload, data.error_message || data.error?.message || "请求失败")
-                  : (data.error?.message || "请求失败");
+                  ? readOpenClawFailureText(
+                      payload,
+                      data.error_message || data.error?.message || '请求失败'
+                    )
+                  : data.error?.message || '请求失败'
                 if (options?.openclaw) {
-                  message.loading = false;
-                  syncProjectedOpenClawMessage(message as MessageWithStreamState);
+                  message.loading = false
+                  syncProjectedOpenClawMessage(message as MessageWithStreamState)
                 }
-                return newProcessedLength;
+                return newProcessedLength
               }
-              processStreamDataItem(data, message, formatRagStats, options);
-              jsonBufferRef.current = "";
+              processStreamDataItem(data, message, formatRagStats, options)
+              jsonBufferRef.current = ''
             } else {
-              jsonBufferRef.current = jsonStr;
+              jsonBufferRef.current = jsonStr
             }
           } else {
             if (jsonBufferRef.current) {
-              const combinedJson = jsonBufferRef.current + line;
-              const data = parseJson(combinedJson);
+              const combinedJson = jsonBufferRef.current + line
+              const data = parseJson(combinedJson)
 
               if (data) {
-                processStreamDataItem(data, message, formatRagStats, options);
-                jsonBufferRef.current = "";
+                processStreamDataItem(data, message, formatRagStats, options)
+                jsonBufferRef.current = ''
               } else {
-                jsonBufferRef.current = combinedJson;
+                jsonBufferRef.current = combinedJson
               }
             } else {
-              message.error = true;
-              message.answer = line;
+              message.error = true
+              message.answer = line
             }
           }
         }
       } catch (err: unknown) {
-        jsonBufferRef.current = "";
-        message.error = true;
-        message.answer = err instanceof Error ? err.message : String(err);
+        jsonBufferRef.current = ''
+        message.error = true
+        message.answer = err instanceof Error ? err.message : String(err)
       }
 
-      return newProcessedLength;
+      return newProcessedLength
     },
     []
-  );
+  )
 
   const clearBuffer = useCallback(() => {
-    jsonBufferRef.current = "";
-  }, []);
+    jsonBufferRef.current = ''
+  }, [])
 
   // 下载沙箱文件（绑定适配器）
   const handleDownloadSandboxFile = useCallback(
     async (id: string | number, filename?: string) => {
-      await downloadSandboxFile(id, filename, adapters?.fileDownload);
+      await downloadSandboxFile(id, filename, adapters?.fileDownload)
     },
     [adapters?.fileDownload]
-  );
+  )
 
   return {
     applyProcessStep,
@@ -2373,8 +2602,8 @@ export function useChatStream() {
     parseJson,
     processStreamDataItem,
     convertReplayEventToSSE,
-    downloadSandboxFile: handleDownloadSandboxFile,
-  };
+    downloadSandboxFile: handleDownloadSandboxFile
+  }
 }
 
-export default useChatStream;
+export default useChatStream

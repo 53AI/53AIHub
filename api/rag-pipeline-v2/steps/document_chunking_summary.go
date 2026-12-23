@@ -94,6 +94,8 @@ func generateFileSummaryAndFAQ(ctx context.Context, db *gorm.DB, eid, fileID int
 		svc := rag.NewGeneratedContentService(db)
 		if err := svc.UpsertSummaryChunks(eid, file, summaryText, generationConfig); err != nil {
 			logger.Warnf(ctx, "【文件摘要】更新摘要分块失败(非致命): %v", err)
+		} else {
+			rag.NotifyRAGChunkChange(ctx, eid, fileID, "file_summary_chunks_created")
 		}
 	}
 

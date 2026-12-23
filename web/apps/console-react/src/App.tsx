@@ -134,6 +134,15 @@ export function App() {
         centered: true,
         mask: { closable: false },
       }}
+      pagination={{ showSizeChanger: true }}
+      theme={{
+        components: {
+          Table: {
+            headerBg: "var(--color-bg-secondary)",
+            footerBg: "var(--color-bg-container)",
+          },
+        },
+      }}
     >
       <AntApp className="h-full overflow-hidden flex">
         <AppRouter />

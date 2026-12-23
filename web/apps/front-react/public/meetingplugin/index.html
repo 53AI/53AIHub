@@ -19,23 +19,161 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="A new Flutter project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="km_record">
+  <meta name="apple-mobile-web-app-title" content="二号总裁">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>km_record</title>
+  <title>二号总裁</title>
   <link rel="manifest" href="manifest.json">
 
   <!-- 预加载图标字体，避免图标先显示为乱码再恢复（仅影响 web 预览） -->
   <link rel="preload" href="assets/fonts/MaterialIcons-Regular.otf" as="font" type="font/otf" crossorigin>
+
+  <!--
+    预加载内置中文字体：引擎会在首帧前 await 全部 FontManifest 字体，
+    提前和 main.dart.js 并行下载能实打实缩短首屏时间（字体是同源静态文件，
+    与引擎后续 fetch 命中同一份 HTTP 缓存，不会重复下载）。
+
+    注意路径是 `assets/assets/fonts/...`（双 assets）：pubspec 里字体声明的
+    路径本身以 `assets/` 开头，构建产物统一再挂到 `assets/` 下。写成单层
+    会 404 —— 预加载不仅失效，还会白白多出四个失败请求。
+  -->
+  <link rel="preload" href="assets/assets/fonts/KMSansSC-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/KMSansSC-Medium.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/KMSansSC-Bold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/Roboto-Regular.ttf" as="font" type="font/ttf" crossorigin>
+
+  <!--
+    首屏 loading 遮罩。
+
+    WHY 放在 index.html 而不是 Dart 里:引擎初始化(下载 canvaskit.wasm +
+    main.dart.js + 字体并注册)期间 Flutter 还没接管页面,这段时间浏览器里是
+    一片空白。遮罩是纯 HTML/CSS,解析到即渲染,不依赖任何脚本,所以能盖住
+    整段空窗;Dart 首帧就绪后由 flutter_bootstrap.js 淡出移除。
+
+    文案用语言无关的图形 + 由 navigator.language 决定的少量文字,避免在
+    Dart 的 i18n 生效前先闪一段错误语言。
+  -->
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #ffffff;
+    }
+
+    #app-loading {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      background: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "PingFang SC", "Microsoft YaHei", sans-serif;
+      transition: opacity 260ms ease-out;
+      opacity: 1;
+    }
+
+    #app-loading.app-loading--done {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* 品牌蓝 #2563EB，与 AppTheme.brand 一致 */
+    .app-loading__spinner {
+      width: 34px;
+      height: 34px;
+      border: 3px solid rgba(37, 99, 235, 0.16);
+      border-top-color: #2563EB;
+      border-radius: 50%;
+      animation: app-loading-spin 780ms linear infinite;
+    }
+
+    .app-loading__text {
+      font-size: 13px;
+      line-height: 1.6;
+      color: #6B7280;
+      text-align: center;
+      max-width: 80vw;
+    }
+
+    .app-loading__retry {
+      display: none;
+      margin-top: 4px;
+      padding: 8px 20px;
+      border: 1px solid rgba(37, 99, 235, 0.4);
+      border-radius: 999px;
+      background: transparent;
+      color: #2563EB;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    #app-loading.app-loading--error .app-loading__spinner {
+      animation: none;
+      border-color: rgba(107, 114, 128, 0.2);
+      border-top-color: rgba(107, 114, 128, 0.2);
+    }
+
+    #app-loading.app-loading--error .app-loading__retry {
+      display: inline-block;
+    }
+
+    @keyframes app-loading-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html, body { background: #101418; }
+      #app-loading { background: #101418; }
+      .app-loading__text { color: #9CA3AF; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .app-loading__spinner { animation-duration: 2.4s; }
+      #app-loading { transition: none; }
+    }
+  </style>
 </head>
 <body>
+  <div id="app-loading" role="status" aria-live="polite">
+    <div class="app-loading__spinner"></div>
+    <div class="app-loading__text" id="app-loading-text"></div>
+    <button type="button" class="app-loading__retry" id="app-loading-retry"></button>
+  </div>
+
+  <script>
+    // 语言无关的兜底文案：Dart 侧 i18n 要等引擎起来才生效，这里只能按浏览器语言猜。
+    (function () {
+      var zh = (navigator.language || 'zh').toLowerCase().indexOf('zh') === 0;
+      var text = document.getElementById('app-loading-text');
+      var retry = document.getElementById('app-loading-retry');
+      text.textContent = zh ? '正在加载…' : 'Loading…';
+      retry.textContent = zh ? '重新加载' : 'Reload';
+      retry.addEventListener('click', function () {
+        window.location.reload();
+      });
+      // 引擎若彻底失败，遮罩不能永远转圈：给一个明确的失败出口。
+      window.__appLoadingFail = function (message) {
+        var box = document.getElementById('app-loading');
+        if (!box || box.dataset.hidden === 'true') return;
+        box.classList.add('app-loading--error');
+        text.textContent = message || (zh ? '加载失败，请检查网络后重试' : 'Failed to load. Check your network and retry.');
+      };
+    })();
+  </script>
+
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

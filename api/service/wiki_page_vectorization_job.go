@@ -99,6 +99,7 @@ func createWikiPageVectorizationJob(ctx context.Context, db *gorm.DB, rdb redis.
 	if err := db.WithContext(ctx).Model(job).Updates(updates).Error; err != nil {
 		return nil, err
 	}
+	_ = model.RefreshWikiQueueStateForPage(ctx, db, eid, pageID)
 	for key, value := range updates {
 		switch key {
 		case "related_id":

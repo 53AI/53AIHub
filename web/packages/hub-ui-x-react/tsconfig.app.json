@@ -23,5 +23,7 @@
   },
   "include": ["src/**/*.ts", "src/**/*.tsx",
     "packages/**/*.ts",
-    "packages/**/*.tsx" ]
+    "packages/**/*.tsx" ],
+  // 测试文件由 front-react 的 vitest（带 vitest/@types/node）执行，本包只检查构建产物源码，故排除
+  "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/__tests__/**"]
 }

@@ -1,7 +1,7 @@
 export type ValidatorOpts = {
   rule?: unknown
   value?: unknown
-  callback: (err?: string | Error) => void
+  callback: (err?: string) => void
   message?: string
   min?: number
   max?: number
@@ -133,7 +133,8 @@ export function numberValidator(opts: ValidatorOpts = {} as ValidatorOpts) {
 // 兼容 Ant Design Form.Rule 类型
 export type RuleItem = {
   type?: 'string' | 'number' | 'boolean' | 'url' | 'email'
-  validator: (rule: unknown, value: unknown, callback: (err?: string | Error) => void) => void
+  // 与 antd Validator 的 callback 签名对齐，否则 RuleItem 不能赋给 Rule[]
+  validator: (rule: unknown, value: unknown, callback: (err?: string) => void) => void
   trigger?: 'blur' | 'change' | ('blur' | 'change')[] | string
 }
 

@@ -9,12 +9,14 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/common/ctxkey"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/tokenlimit"
@@ -49,6 +51,35 @@ type ragSourcePlan struct {
 	SoloFile       bool
 	SoloWiki       bool
 	WikiSearch     bool
+	HasDirectories bool
+}
+
+var hasDirectoryFileIDsFunc = defaultHasDirectoryFileIDs
+
+func defaultHasDirectoryFileIDs(ctx context.Context, eid int64, fileHashIDs []string) bool {
+	if eid <= 0 || len(fileHashIDs) == 0 || model.DB == nil {
+		return false
+	}
+	parsedIDs := make([]int64, 0, len(fileHashIDs))
+	for _, raw := range fileHashIDs {
+		if id, err := hashids.TryParseID(raw); err == nil && id > 0 {
+			parsedIDs = append(parsedIDs, id)
+		}
+	}
+	if len(parsedIDs) == 0 {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var count int64
+	if err := model.DB.WithContext(ctx).Model(&model.File{}).
+		Where("eid = ? AND id IN ? AND type = ? AND is_deleted = ?", eid, parsedIDs, model.FILE_TYPE_DIR, false).
+		Limit(1).
+		Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }
 
 type ragSearchBranchResult struct {
@@ -162,6 +193,9 @@ func retrievalQueries(initial string, intent *rag.IntentClassificationResult) []
 		queries = append(queries, expanded...)
 	}
 	queries = append(queries, initial)
+	if expanded := common.ExpandStandardCodeQuery(initial); expanded != "" {
+		queries = append(queries, expanded)
+	}
 	queries = limitDocumentQAQueries(queries, len(queries))
 	if len(queries) == 0 {
 		return []string{initial}
@@ -246,23 +280,47 @@ func supplementalRetrievalQueries(intent *rag.IntentClassificationResult, previo
 	return []string{query}
 }
 
+func sourceEvidenceBefore(left, right rag.SourceReference) bool {
+	if left.EvidenceJudged != right.EvidenceJudged {
+		return left.EvidenceJudged
+	}
+	if left.EvidenceJudged && left.EvidenceScore != right.EvidenceScore {
+		return left.EvidenceScore > right.EvidenceScore
+	}
+	return left.Score > right.Score
+}
+
+func mergeEvidenceSourceMetadata(existing *rag.SourceReference, incoming rag.SourceReference) {
+	if existing == nil || !incoming.EvidenceJudged {
+		return
+	}
+	if !existing.EvidenceJudged || incoming.EvidenceScore > existing.EvidenceScore {
+		existing.EvidenceScore = incoming.EvidenceScore
+		existing.EvidenceJudged = true
+		existing.EvidenceInitialRank = incoming.EvidenceInitialRank
+		existing.EvidenceRank = incoming.EvidenceRank
+	}
+}
+
 func mergeSupplementalSources(first, extra []rag.SourceReference) []rag.SourceReference {
 	result := append([]rag.SourceReference(nil), first...)
-	seen := make(map[string]bool, len(first)+len(extra))
+	indices := make(map[string]int, len(first)+len(extra))
 	key := func(source rag.SourceReference) string {
 		if source.ChunkID != 0 {
 			return fmt.Sprintf("%s:%d:%d", sourceCategory(source), source.FileID, source.ChunkID)
 		}
 		return fmt.Sprintf("%s:%d:%s:%s", sourceCategory(source), source.FileID, source.URL, source.Content)
 	}
-	for _, source := range first {
-		seen[key(source)] = true
+	for index, source := range result {
+		indices[key(source)] = index
 	}
 	for _, source := range extra {
-		if !seen[key(source)] {
-			result = append(result, source)
-			seen[key(source)] = true
+		if index, exists := indices[key(source)]; exists {
+			mergeEvidenceSourceMetadata(&result[index], source)
+			continue
 		}
+		indices[key(source)] = len(result)
+		result = append(result, source)
 	}
 	return result
 }
@@ -289,11 +347,27 @@ func rankDocumentClues(sources []rag.SourceReference, intent *rag.IntentClassifi
 		}
 		return weight
 	}
-	// A clue may promote a document by at most one adjacent position. It cannot
-	// leap over Wiki/Web results or turn a soft signal into an absolute filter.
+	// Clue signals may reorder adjacent documents only when they do not weaken
+	// an explicit Evidence Judge ordering.
 	for i := 1; i < len(sources); i++ {
-		if sourceCategory(sources[i]) == "document" && sourceCategory(sources[i-1]) == "document" && score(sources[i]) > score(sources[i-1]) {
-			sources[i-1], sources[i] = sources[i], sources[i-1]
+		left, right := sources[i-1], sources[i]
+		if sourceCategory(left) != "document" || sourceCategory(right) != "document" {
+			continue
+		}
+		if left.EvidenceJudged != right.EvidenceJudged {
+			if right.EvidenceJudged {
+				sources[i-1], sources[i] = right, left
+			}
+			continue
+		}
+		if left.EvidenceJudged && right.EvidenceScore != left.EvidenceScore {
+			if right.EvidenceScore > left.EvidenceScore {
+				sources[i-1], sources[i] = right, left
+			}
+			continue
+		}
+		if score(right) > score(left) {
+			sources[i-1], sources[i] = right, left
 		}
 	}
 }
@@ -322,6 +396,14 @@ func shouldRunGraphSearch(ctx context.Context, chatRequest *ChatRequest, agent *
 	enabled := chatRequest.EnableGraphSearch == nil || *chatRequest.EnableGraphSearch
 	logger.Infof(ctx, "【图谱检索】运行判定：文件数=%d，图谱搜索最终结果=%t，当前开关=%s", len(chatRequest.FileIDs), enabled, formatGraphSearchToggle(chatRequest.EnableGraphSearch))
 	return enabled
+}
+
+func applyIntentGraphSearchPreference(chatRequest *ChatRequest, intent *rag.IntentClassificationResult) {
+	if chatRequest == nil || intent == nil || !intent.GraphSearch || chatRequest.EnableGraphSearch != nil {
+		return
+	}
+	enabled := true
+	chatRequest.EnableGraphSearch = &enabled
 }
 
 func shouldRunWikiSearch(ctx context.Context, chatRequest *ChatRequest, agent *model.Agent) bool {
@@ -798,10 +880,11 @@ type retrievalStageCounts struct {
 }
 
 type retrievalObservability struct {
-	Document retrievalStageCounts
-	Wiki     retrievalStageCounts
-	Graph    retrievalStageCounts
-	Web      retrievalStageCounts
+	Document       retrievalStageCounts
+	Wiki           retrievalStageCounts
+	Graph          retrievalStageCounts
+	Web            retrievalStageCounts
+	DroppedSources []rag.SourceReference
 }
 
 func (o retrievalObservability) asMap() map[string]interface{} {
@@ -903,6 +986,10 @@ func mergeSearchSources(ragSources, wikiSources []rag.SourceReference, topK int)
 }
 
 func mergeSearchSourcesWithStats(ragSources, wikiSources []rag.SourceReference, topK int, keepRerankCandidates bool) ([]rag.SourceReference, retrievalObservability) {
+	return fuseSearchSources(ragSources, wikiSources, topK, keepRerankCandidates, false)
+}
+
+func fuseSearchSources(ragSources, wikiSources []rag.SourceReference, topK int, keepRerankCandidates, preserveDocumentOrder bool) ([]rag.SourceReference, retrievalObservability) {
 	observability := retrievalObservability{}
 	allRecalled := make([]rag.SourceReference, 0, len(ragSources)+len(wikiSources))
 	allRecalled = append(allRecalled, ragSources...)
@@ -937,7 +1024,18 @@ func mergeSearchSourcesWithStats(ragSources, wikiSources []rag.SourceReference, 
 	fused := make([]rag.SourceReference, 0, len(allRecalled))
 	for _, category := range []string{"document", "wiki", "web"} {
 		candidates := byCategory[category]
-		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].Score > candidates[j].Score })
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if category == "document" && preserveDocumentOrder {
+				return false
+			}
+			if candidates[i].EvidenceJudged != candidates[j].EvidenceJudged {
+				return candidates[i].EvidenceJudged
+			}
+			if candidates[i].EvidenceJudged && candidates[i].EvidenceScore != candidates[j].EvidenceScore {
+				return candidates[i].EvidenceScore > candidates[j].EvidenceScore
+			}
+			return candidates[i].Score > candidates[j].Score
+		})
 		for index := range candidates {
 			candidates[index].RawScore = candidates[index].Score
 			candidates[index].SourceRank = index + 1
@@ -946,9 +1044,15 @@ func mergeSearchSourcesWithStats(ragSources, wikiSources []rag.SourceReference, 
 		fused = append(fused, candidates...)
 	}
 	sort.SliceStable(fused, func(i, j int) bool { return fused[i].FusionScore > fused[j].FusionScore })
+	for index := range fused {
+		fused[index].FusionRank = index + 1
+	}
 
 	if topK <= 0 {
 		topK = 20
+	}
+	if !keepRerankCandidates && len(fused) > topK {
+		observability.DroppedSources = append(observability.DroppedSources, fused[topK:]...)
 	}
 	if !keepRerankCandidates && len(fused) > topK {
 		fused = fused[:topK]
@@ -1428,6 +1532,14 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 		partialDocumentSources = preparedDocumentQA.Sources
 	}
 	rerankEnabled := shouldRerank(messageStatus.AgentModel, chatRequest)
+	var sag2 *rag.SAG2Plan
+	if sourcePlan.KnowledgeBase && !fileOnly && !sourcePlan.SoloFile && !sourcePlan.SoloWiki && messageStatus.AgentModel != nil {
+		var started time.Time
+		if execution := agentExecutionContextFromGin(c); execution != nil {
+			started = execution.Snapshot().StartedAt
+		}
+		sag2 = rag.NewSAG2Plan(messageStatus.AgentModel.Eid, messageStatus.OriginalQuestion, InitialQuery, intent, started)
+	}
 	startMessage := ragSearchStartMessage(sourcePlan)
 	if sourcePlan.KnowledgeBase {
 		c.Set("knowledge_search_start_message", startMessage)
@@ -1497,7 +1609,7 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 	} else if fileOnly {
 		searchCtx, cancelSearch := context.WithTimeout(ctx, documentQARetrievalTimeout)
 		defer cancelSearch()
-		compare := rag.DetectDocumentQATask(InitialQuery) == rag.DocumentQATaskCompare && len(chatRequest.FileIDs) > 1
+		compare := rag.DetectDocumentQATask(InitialQuery) == rag.DocumentQATaskCompare && len(chatRequest.FileIDs) > 1 && !sourcePlan.HasDirectories
 		if compare {
 			sources, err = handleDocumentQACompareSearch(c, queries, chatRequest, searchCtx, messageStatus)
 		} else {
@@ -1636,7 +1748,7 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 			// 1. 执行知识库搜索
 			go func() {
 				defer wg.Done()
-				kbSources, kbErr = HandleKnowledgeSearchRag(kbContext, queries, chatRequest, ctx, &kbStatus)
+				kbSources, kbErr = handleKnowledgeSearchRag(kbContext, queries, chatRequest, ctx, &kbStatus, sag2)
 				if kbErr != nil {
 					logger.Warnf(ctx, "知识库搜索失败: %v", kbErr)
 				}
@@ -1719,7 +1831,7 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 		} else if enableKB {
 			logger.Infof(ctx, "【网络搜索】仅命中知识库分支，网络搜索未启用")
 			messageStatus.KnowledgeType = model.KnowledgeTypeDatabase
-			sources, err = HandleKnowledgeSearchRag(c, queries, chatRequest, ctx, messageStatus)
+			sources, err = handleKnowledgeSearchRag(c, queries, chatRequest, ctx, messageStatus, sag2)
 			kbSearchErr = err
 			if err != nil {
 				searchErrors = append(searchErrors, "知识库："+rootErrorMessage(err))
@@ -1733,6 +1845,7 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 	// File-only document QA has its own coverage check and must not receive a
 	// second, independent retry here. KB retries retain the original request.
 	var retrievalSummary map[string]interface{}
+	evidenceOrdered := false
 	if sourcePlan.KnowledgeBase && !fileOnly && !sourcePlan.SoloFile && !sourcePlan.SoloWiki {
 		firstSources := make([]rag.SourceReference, 0, len(sources))
 		for _, source := range sources {
@@ -1748,6 +1861,24 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 		}
 		if kbSearchErr != nil {
 			retrievalSummary["stop_reason"] = "search_error"
+		} else if sag2 != nil && len(firstSources) > 0 {
+			raw, _ := c.Get("rag_evidence_judge_traces")
+			traces, _ := raw.([]rag.EvidenceJudgeTrace)
+			for _, trace := range traces {
+				if trace.Round == 0 {
+					continue
+				}
+				if trace.Round == 1 {
+					retrievalSummary["first_result_count"] = trace.PoolCount
+				}
+				retrievalSummary["stop_reason"] = trace.StopReason
+				if trace.Round == 2 {
+					retrievalSummary["rounds"] = 2
+					retrievalSummary["supplement_reason"] = "evidence_gap"
+					retrievalSummary["supplement_result_count"] = trace.NewCandidates
+				}
+			}
+			evidenceOrdered = firstSources[0].EvidenceJudged
 		} else if !documentCluesAvailable(firstSources, intent) {
 			if len(firstSources) == 0 {
 				retrievalSummary["supplement_reason"] = "no_results"
@@ -1766,7 +1897,14 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 				supplementRequest := *chatRequest
 				graphDisabled := false
 				supplementRequest.EnableGraphSearch = &graphDisabled
-				extra, supplementErr := HandleKnowledgeSearchRag(supplementContext, supplementQueries, &supplementRequest, ctx, &supplementStatus)
+				retryCtx, cancelRetry, retryPlan := sag2.ZeroHitRetry(ctx)
+				var extra []rag.SourceReference
+				supplementErr := retryCtx.Err()
+				if supplementErr == nil {
+					extra, supplementErr = handleKnowledgeSearchRag(supplementContext, supplementQueries, &supplementRequest, retryCtx, &supplementStatus, retryPlan)
+				}
+				cancelRetry()
+				copyRAGContextValues(c, supplementContext)
 				partialSearchErrors = append(partialSearchErrors, knowledgeSearchPartialErrors(supplementContext)...)
 				retrievalSummary["rounds"] = 2
 				retrievalSummary["supplement_queries"] = supplementQueries
@@ -1808,13 +1946,15 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 		if fileIDs, ok := value.([]int64); ok {
 			compareTopK := documentQACompareTopK(chatRequest, len(fileIDs))
 			sources, retrievalObs = mergeSearchSourcesWithStats(sources, wikiSources, compareTopK, true)
-			sources = selectCompareSourcesPerFile(sources, fileIDs, compareTopK)
+			var compareDropped []rag.SourceReference
+			sources, compareDropped = selectCompareSourcesPerFileWithDropped(sources, fileIDs, compareTopK)
+			retrievalObs.DroppedSources = append(retrievalObs.DroppedSources, compareDropped...)
 			keepCompareCandidates = true
 		}
 	}
 	if !keepCompareCandidates {
 		keepCandidates := rerankEnabled || (intent != nil && intent.EnhancedRetrieval)
-		sources, retrievalObs = mergeSearchSourcesWithStats(sources, wikiSources, wikiTopK(chatRequest), keepCandidates)
+		sources, retrievalObs = fuseSearchSources(sources, wikiSources, wikiTopK(chatRequest), keepCandidates, sag2 != nil)
 	}
 	if len(sources) > 0 {
 		hasWiki, hasFile := false, false
@@ -1845,11 +1985,20 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 	// 所有召回来源（KB、Wiki、Web、图谱）完成合并后，只在这里执行一次最终重排。
 	var rerankExecutionStatus = "disabled"
 	var rerankExecutionDesc = "未开启重排功能，按初检向量/全文相关度直接截断"
-	if !rerankEnabled && !keepCompareCandidates {
-		rankDocumentClues(sources, intent)
-		sources, _ = splitTopKSourcesWithDropped(sources, wikiTopK(chatRequest))
+	useEvidenceOrder := evidenceOrdered && !sourcePlan.WikiSearch && !sourcePlan.LocalWebSearch && !sourcePlan.ModelSearch &&
+		canUseEvidenceOrder(sag2, messageStatus.AgentModel, sources)
+	if useEvidenceOrder {
+		rerankExecutionStatus, rerankExecutionDesc = "evidence", "已按原问题完成证据评分和覆盖选择，跳过重复重排"
 	}
-	if len(sources) > 0 && rerankEnabled {
+	if (!rerankEnabled || useEvidenceOrder) && !keepCompareCandidates {
+		if !evidenceOrdered {
+			rankDocumentClues(sources, intent)
+		}
+		var topKDropped []rag.SourceReference
+		sources, topKDropped = splitTopKSourcesWithDropped(sources, wikiTopK(chatRequest))
+		retrievalObs.DroppedSources = append(retrievalObs.DroppedSources, topKDropped...)
+	}
+	if len(sources) > 0 && rerankEnabled && !useEvidenceOrder {
 		query := messageStatus.RewrittenQuestion
 		if query == "" {
 			query = messageStatus.OriginalQuestion
@@ -1870,7 +2019,8 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 				rerankRequest = &requestCopy
 			}
 		}
-		if !keepCompareCandidates && intent != nil && intent.EnhancedRetrieval {
+		selectAfterRerank := !keepCompareCandidates && (evidenceOrdered || (intent != nil && intent.EnhancedRetrieval))
+		if selectAfterRerank {
 			requestCopy := *chatRequest
 			searchConfigCopy := &model.SearchConfigData{}
 			if chatRequest.SearchConfig != nil {
@@ -1881,12 +2031,17 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 			rerankRequest = &requestCopy
 		}
 		sources, droppedSources, rerankErr = executeFinalRerank(ctx, messageStatus.AgentModel, rerankRequest, query, sources)
-		if !keepCompareCandidates && intent != nil && intent.EnhancedRetrieval {
-			rankDocumentClues(sources, intent)
+		if selectAfterRerank {
+			if evidenceOrdered {
+				sag2.PrioritizeSources(sources)
+			} else {
+				rankDocumentClues(sources, intent)
+			}
 			var topKDropped []rag.SourceReference
 			sources, topKDropped = splitTopKSourcesWithDropped(sources, wikiTopK(chatRequest))
 			droppedSources = append(droppedSources, topKDropped...)
 		}
+		retrievalObs.DroppedSources = append(retrievalObs.DroppedSources, droppedSources...)
 		rerankDuration := time.Since(rerankStart)
 		if rerankErr != nil {
 			logger.Warnf(ctx, "最终重排序失败: %v，使用 TopK 截断后的原始合并结果", rerankErr)
@@ -1967,6 +2122,10 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 	}
 	c.Set("rag_search_config_snapshot", searchConfigSnapshot)
 	sources = renumberSourceReferences(sources)
+	appendRAGDroppedSourcesToContext(c, retrievalObs.DroppedSources)
+	for index := range sources {
+		sources[index].FinalRank = index + 1
+	}
 
 	if chatRequest.DatasetIsSoloFile() && isDiscussionAgentAuthorized(messageStatus.AgentModel) {
 		if evidence, ok := selectedMeetingEvidence(chatRequest, sources); ok {
@@ -2082,7 +2241,7 @@ func HandleRAG(c *gin.Context, chatRequest *ChatRequest, ctx context.Context, me
 	messageStatus.StepSender.SendEndStep(STEP_KNOWLEDGE_SEARCH, "搜索完成", stepData)
 
 	// 按对话开启的查询范围组合判定知识类型（与消息列表筛选互斥对应）
-	messageStatus.KnowledgeType = ComputeKnowledgeScopeTag(buildScopeSignals(ctx, chatRequest, messageStatus.AgentModel, sources))
+	messageStatus.KnowledgeType = resolveKnowledgeType(buildScopeSignals(ctx, chatRequest, messageStatus.AgentModel, sources), sources)
 
 	c.Set("rag_sources", sources)
 	if len(sources) > 0 {
@@ -2107,11 +2266,38 @@ func configuredWebSearchRequest(agent *model.Agent, request *model.WebSearchConf
 }
 
 func copyRAGContextValues(target, source *gin.Context) {
+	if target == nil || source == nil {
+		return
+	}
 	if partialErrors := knowledgeSearchPartialErrors(source); len(partialErrors) > 0 {
 		target.Set(knowledgeSearchPartialErrorsKey, partialErrors)
 	}
 	if timings, exists := source.Get("rag_stage_timings_ms"); exists {
 		target.Set("rag_stage_timings_ms", timings)
+	}
+	if raw, exists := source.Get("rag_evidence_judge_traces"); exists {
+		if traces, ok := raw.([]rag.EvidenceJudgeTrace); ok {
+			if existingRaw, exists := target.Get("rag_evidence_judge_traces"); exists {
+				if existing, ok := existingRaw.([]rag.EvidenceJudgeTrace); ok && len(existing) <= len(traces) {
+					matchesPrefix := true
+					for index := range existing {
+						if !reflect.DeepEqual(existing[index], traces[index]) {
+							matchesPrefix = false
+							break
+						}
+					}
+					if matchesPrefix {
+						traces = traces[len(existing):]
+					}
+				}
+			}
+			appendEvidenceJudgeTracesToContext(target, traces)
+		}
+	}
+	if raw, exists := source.Get("rag_dropped_sources"); exists {
+		if dropped, ok := raw.([]rag.SourceReference); ok {
+			appendRAGDroppedSourcesToContext(target, dropped)
+		}
 	}
 	if value, exists := source.Get(nativeWebSearchUsageContextKey); exists {
 		usage := value.(relay_model.Usage)
@@ -2195,16 +2381,22 @@ func buildRAGSourcePlan(ctx context.Context, c *gin.Context, chatRequest *ChatRe
 	modelSearch := chatRequest.DatasetIsWebSearch() && webSearchConfig != nil && webSearchConfig.SourceType == "model"
 	soloWiki := chatRequest.DatasetIsSoloWiki()
 	wikiSearch := shouldRunWikiSearch(ctx, chatRequest, agent)
+	hasDirectories := false
+	if agent != nil && len(chatRequest.FileIDs) > 0 {
+		hasDirectories = hasDirectoryFileIDsFunc(ctx, agent.Eid, chatRequest.FileIDs)
+	}
 	explicitFileOnly := len(chatRequest.FileIDs) > 0 && len(chatRequest.KnowledgeBaseIDs) == 0 && len(chatRequest.SpaceIDs) == 0 &&
 		!chatRequest.DatasetIsWebSearch() && !soloWiki && !wikiSearch
-	fileOnly := explicitFileOnly && len(chatRequest.FileIDs) == 1
+	fileOnly := explicitFileOnly && len(chatRequest.FileIDs) == 1 && !hasDirectories
+	soloFile := (chatRequest.DatasetIsSoloFile() || fileOnly) && !hasDirectories
 	return ragSourcePlan{
 		LocalWebSearch: chatRequest.DatasetIsWebSearch() && !modelSearch,
 		ModelSearch:    modelSearch,
-		KnowledgeBase:  chatRequest.DatasetIsKnowledgeBase() && !fileOnly,
-		SoloFile:       chatRequest.DatasetIsSoloFile() || fileOnly,
+		KnowledgeBase:  chatRequest.DatasetIsKnowledgeBase() && !soloFile,
+		SoloFile:       soloFile,
 		SoloWiki:       soloWiki,
 		WikiSearch:     wikiSearch,
+		HasDirectories: hasDirectories,
 	}
 }
 
@@ -2657,13 +2849,6 @@ func HandleWebSearchRag(c *gin.Context, queries []string, chatRequest *ChatReque
 	// 创建 Web 搜索器
 	webSearcher := search_tools.NewWebSearcher(searchConfig)
 
-	// 创建搜索引擎
-	engine := search_tools.NewEngine(
-		webSearcher,
-		search_tools.WithMaxWorkers(config.RAG_SEARCH_ENGINE_MAX_WORKERS),
-		search_tools.WithTimeout(0),
-	)
-
 	// 每个查询返回的结果数量
 	count := 20
 	if chatRequest.SearchConfig != nil && chatRequest.SearchConfig.TopK > 0 {
@@ -2675,9 +2860,9 @@ func HandleWebSearchRag(c *gin.Context, queries []string, chatRequest *ChatReque
 		logger.Infof(ctx, "【网络搜索】博查搜索按最近一周检索：发布日期范围为%s至%s", dateWindow.Start.Format(time.DateOnly), dateWindow.End.Format(time.DateOnly))
 	}
 
-	// 执行并发搜索
+	// 执行并发搜索：复用 executeSearchMulti，使入参 ctx 的取消/超时能传播到搜索
 	logger.SysLogf("【网络搜索】开始执行网络搜索，查询数量：%d", len(queries))
-	searchResult, err := engine.SearchMulti(queries, count)
+	searchResult, err := executeSearchMulti(ctx, webSearcher, queries, count, config.RAG_SEARCH_ENGINE_MAX_WORKERS)
 
 	if err != nil {
 		logger.Warnf(ctx, "【网络搜索】执行网络搜索失败：查询数量=%d，返回错误=%v", len(queries), err)
@@ -2970,6 +3155,10 @@ func soloWikiSourceReference(page model.WikiPage, library model.Library, space m
 
 // HandleKnowledgeSearchRag 处理知识库搜索（纯逻辑，不包含步骤发送）
 func HandleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *ChatRequest, ctx context.Context, messageStatus *MessageStatsInfo) ([]rag.SourceReference, error) {
+	return handleKnowledgeSearchRag(c, queries, chatRequest, ctx, messageStatus, nil)
+}
+
+func handleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *ChatRequest, ctx context.Context, messageStatus *MessageStatsInfo, sag2 *rag.SAG2Plan) ([]rag.SourceReference, error) {
 	agent := messageStatus.AgentModel
 
 	// 1. 解析搜索目标
@@ -3004,13 +3193,15 @@ func HandleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *Cha
 	}
 
 	// 2. 构建搜索配置
-	searchType := "vector" // 默认
+	searchType := "auto" // 未显式选择检索方式；允许在企业灰度下采用混合召回
 	topK := 20
 	if chatRequest.SearchConfig != nil {
 		if chatRequest.SearchConfig.TopK > 0 {
 			topK = chatRequest.SearchConfig.TopK
 		}
-		searchType = getSearchType(chatRequest.SearchConfig)
+		if chatRequest.SearchConfig.Vector || chatRequest.SearchConfig.Fulltext {
+			searchType = getSearchType(chatRequest.SearchConfig)
+		}
 	}
 
 	// 3. 准备实体关键词
@@ -3066,11 +3257,17 @@ func HandleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *Cha
 	effectiveLibraryIDs := narrowResult.NarrowedLibraryIDs
 	effectiveFileIDs := narrowResult.NarrowedFileIDs
 
+	skipUserPerm := shouldSkipKBUserPermission(c, agent)
 	ragConfig := &search_tools.RagConfig{
-		Type:         searchType,
-		LibraryIDs:   effectiveLibraryIDs,
-		FileIDs:      effectiveFileIDs,
-		SearchConfig: chatRequest.SearchConfig,
+		SAG2:               sag2,
+		Type:               searchType,
+		LibraryIDs:         effectiveLibraryIDs,
+		FileIDs:            effectiveFileIDs,
+		HardLibraryIDs:     searchTarget.LibraryIDs,
+		HardFileIDs:        searchTarget.FileIDs,
+		SkipUserPermission: skipUserPerm,
+		EntityKeywords:     actualKeywords,
+		SearchConfig:       chatRequest.SearchConfig,
 	}
 
 	if !knowledgeSearchStepStarted(c) {
@@ -3107,6 +3304,7 @@ func HandleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *Cha
 		return nil, fmt.Errorf("执行搜索失败: %v", err)
 	}
 	c.Set("rag_stage_timings_ms", ragSearcher.GetLastSearchTimings())
+	appendEvidenceJudgeTracesToContext(c, searchResult.EvidenceTraces)
 
 	if len(searchResult.Errors) > 0 {
 		logger.Warnf(ctx, "搜索过程中出现错误: %v", searchResult.Errors)
@@ -3134,12 +3332,18 @@ func HandleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *Cha
 	sources := convertToSourceReferences(ctx, agent.Eid, searchTarget, finalItems)
 
 	var graphSource *rag.SourceReference
+	var intent *rag.IntentClassificationResult
+	if messageStatus.RouterResult != nil {
+		intent = messageStatus.RouterResult.IntentClassificationResult
+	}
+	applyIntentGraphSearchPreference(chatRequest, intent)
 	if shouldRunGraphSearch(ctx, chatRequest, messageStatus.AgentModel) && len(actualKeywords) > 0 {
 		graphAggregateService := rag.NewGraphAggregateService(model.DB)
 		builtGraphSource, graphAggregateResult, graphErr := graphAggregateService.BuildAggregateSourceByKeywords(agent.Eid, actualKeywords, &rag.GraphAggregateScope{
-			LibraryIDs: effectiveLibraryIDs,
-			FileIDs:    effectiveFileIDs,
-			UserID:     &userID,
+			LibraryIDs:         effectiveLibraryIDs,
+			FileIDs:            effectiveFileIDs,
+			UserID:             &userID,
+			SkipUserPermission: skipUserPerm,
 		})
 		if graphErr != nil {
 			logger.Warnf(ctx, "图谱聚合 source 生成失败: %v", graphErr)
@@ -3169,6 +3373,48 @@ func HandleKnowledgeSearchRag(c *gin.Context, queries []string, chatRequest *Cha
 	return sources, nil
 }
 
+func appendEvidenceJudgeTracesToContext(c *gin.Context, traces []rag.EvidenceJudgeTrace) {
+	if c == nil || len(traces) == 0 {
+		return
+	}
+	if existingRaw, ok := c.Get("rag_evidence_judge_traces"); ok {
+		if existing, ok := existingRaw.([]rag.EvidenceJudgeTrace); ok && len(existing) > 0 {
+			combined := make([]rag.EvidenceJudgeTrace, 0, len(existing)+len(traces))
+			combined = append(combined, existing...)
+			traces = append(combined, traces...)
+		}
+	}
+	c.Set("rag_evidence_judge_traces", traces)
+}
+
+func appendRAGDroppedSourcesToContext(c *gin.Context, sources []rag.SourceReference) {
+	if c == nil || len(sources) == 0 {
+		return
+	}
+	combined := make([]rag.SourceReference, 0, len(sources))
+	seen := make(map[string]struct{}, len(sources))
+	if existingRaw, ok := c.Get("rag_dropped_sources"); ok {
+		if existing, ok := existingRaw.([]rag.SourceReference); ok {
+			for _, source := range existing {
+				key := compareSourceIdentity(source)
+				if _, exists := seen[key]; exists {
+					continue
+				}
+				seen[key] = struct{}{}
+				combined = append(combined, source)
+			}
+		}
+	}
+	for _, source := range sources {
+		key := compareSourceIdentity(source)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		combined = append(combined, source)
+	}
+	c.Set("rag_dropped_sources", combined)
+}
 func handleDocumentQACompareSearch(c *gin.Context, queries []string, chatRequest *ChatRequest, ctx context.Context, messageStatus *MessageStatsInfo) ([]rag.SourceReference, error) {
 	fileIDs, err := decodeWikiIDs(chatRequest.FileIDs)
 	if err != nil {
@@ -3180,6 +3426,8 @@ func handleDocumentQACompareSearch(c *gin.Context, queries []string, chatRequest
 	maxItems := calculateRecallTopK(documentQACompareTopK(chatRequest, len(fileIDs)), len(queries), shouldRerank(messageStatus.AgentModel, chatRequest))
 	byFile := make(map[int64][]rag.SourceReference, len(fileIDs))
 	var firstErr error
+	var evidenceTraces []rag.EvidenceJudgeTrace
+	var droppedSourcesForDebug []rag.SourceReference
 	for fileIndex, encodedFileID := range chatRequest.FileIDs {
 		fileID, parseErr := hashids.TryParseID(encodedFileID)
 		if parseErr != nil {
@@ -3192,6 +3440,16 @@ func handleDocumentQACompareSearch(c *gin.Context, queries []string, chatRequest
 			searchStatus := *messageStatus
 			searchStatus.StepSender = nil
 			fileSources, searchErr := HandleKnowledgeSearchRag(searchContext, []string{query}, &restrictedRequest, ctx, &searchStatus)
+			if raw, ok := searchContext.Get("rag_evidence_judge_traces"); ok {
+				if traces, ok := raw.([]rag.EvidenceJudgeTrace); ok {
+					evidenceTraces = append(evidenceTraces, traces...)
+				}
+			}
+			if raw, ok := searchContext.Get("rag_dropped_sources"); ok {
+				if dropped, ok := raw.([]rag.SourceReference); ok {
+					droppedSourcesForDebug = append(droppedSourcesForDebug, dropped...)
+				}
+			}
 			if searchErr != nil {
 				if firstErr == nil {
 					firstErr = searchErr
@@ -3234,6 +3492,16 @@ func handleDocumentQACompareSearch(c *gin.Context, queries []string, chatRequest
 					searchStatus := *messageStatus
 					searchStatus.StepSender = nil
 					fileSources, searchErr := HandleKnowledgeSearchRag(searchContext, []string{query}, &restrictedRequest, ctx, &searchStatus)
+					if raw, ok := searchContext.Get("rag_evidence_judge_traces"); ok {
+						if traces, ok := raw.([]rag.EvidenceJudgeTrace); ok {
+							evidenceTraces = append(evidenceTraces, traces...)
+						}
+					}
+					if raw, ok := searchContext.Get("rag_dropped_sources"); ok {
+						if dropped, ok := raw.([]rag.SourceReference); ok {
+							droppedSourcesForDebug = append(droppedSourcesForDebug, dropped...)
+						}
+					}
 					if searchErr != nil {
 						if firstErr == nil {
 							firstErr = searchErr
@@ -3261,7 +3529,16 @@ func handleDocumentQACompareSearch(c *gin.Context, queries []string, chatRequest
 			candidates = append(candidates, source)
 		}
 	}
-	sources := selectCompareSourcesPerFile(candidates, fileIDs, maxItems)
+	sources, compareDropped := selectCompareSourcesPerFileWithDropped(candidates, fileIDs, maxItems)
+	for index := range sources {
+		sources[index].FinalRank = index + 1
+	}
+	for index := range compareDropped {
+		compareDropped[index].FinalRank = 0
+	}
+	droppedSourcesForDebug = append(droppedSourcesForDebug, compareDropped...)
+	appendEvidenceJudgeTracesToContext(c, evidenceTraces)
+	appendRAGDroppedSourcesToContext(c, droppedSourcesForDebug)
 	c.Set("document_qa_compare_file_ids", fileIDs)
 	messageStatus.KnowledgeScope = "file:" + strings.Join(chatRequest.FileIDs, ",")
 	messageStatus.KnowledgeType = model.KnowledgeTypeSpecificKB
@@ -3326,40 +3603,54 @@ func handleDocumentQAFollowupSearch(c *gin.Context, firstRoundQueries []string, 
 
 func appendUniqueDocumentQASources(sources ...[]rag.SourceReference) []rag.SourceReference {
 	combined := make([]rag.SourceReference, 0)
-	seen := make(map[string]struct{})
+	indices := make(map[string]int)
 	for _, group := range sources {
 		for _, source := range group {
 			key := fmt.Sprintf("%d:%d:%s", source.FileID, source.ChunkID, source.SourceKey)
-			if _, exists := seen[key]; exists {
+			if index, exists := indices[key]; exists {
+				mergeEvidenceSourceMetadata(&combined[index], source)
 				continue
 			}
-			seen[key] = struct{}{}
+			indices[key] = len(combined)
 			combined = append(combined, source)
 		}
 	}
 	return combined
 }
 
+func compareSourceIdentity(source rag.SourceReference) string {
+	return fmt.Sprintf("%s:%d:%d:%d:%s", sourceCategory(source), source.FileID, source.WikiPageID, source.ChunkID, source.ReferenceID)
+}
+
 func selectCompareSourcesPerFile(sources []rag.SourceReference, fileIDs []int64, limit int) []rag.SourceReference {
+	selected, _ := selectCompareSourcesPerFileWithDropped(sources, fileIDs, limit)
+	return selected
+}
+
+func selectCompareSourcesPerFileWithDropped(sources []rag.SourceReference, fileIDs []int64, limit int) ([]rag.SourceReference, []rag.SourceReference) {
+	capacity := limit
+	if capacity < 0 {
+		capacity = 0
+	}
 	byFile := make(map[int64][]rag.SourceReference, len(fileIDs))
 	for _, source := range sources {
 		byFile[source.FileID] = append(byFile[source.FileID], source)
 	}
 	for fileID := range byFile {
 		sort.SliceStable(byFile[fileID], func(i, j int) bool {
-			return byFile[fileID][i].Score > byFile[fileID][j].Score
+			return sourceEvidenceBefore(byFile[fileID][i], byFile[fileID][j])
 		})
 	}
-	result := make([]rag.SourceReference, 0, limit)
-	for rank := 0; len(result) < limit; rank++ {
+	selected := make([]rag.SourceReference, 0, capacity)
+	for rank := 0; len(selected) < limit; rank++ {
 		added := false
 		for _, fileID := range fileIDs {
 			if rank >= len(byFile[fileID]) {
 				continue
 			}
-			result = append(result, byFile[fileID][rank])
+			selected = append(selected, byFile[fileID][rank])
 			added = true
-			if len(result) == limit {
+			if len(selected) == limit {
 				break
 			}
 		}
@@ -3367,7 +3658,20 @@ func selectCompareSourcesPerFile(sources []rag.SourceReference, fileIDs []int64,
 			break
 		}
 	}
-	return result
+	selectedCounts := make(map[string]int, len(selected))
+	for _, source := range selected {
+		selectedCounts[compareSourceIdentity(source)]++
+	}
+	dropped := make([]rag.SourceReference, 0, len(sources)-len(selected))
+	for _, source := range sources {
+		key := compareSourceIdentity(source)
+		if selectedCounts[key] > 0 {
+			selectedCounts[key]--
+			continue
+		}
+		dropped = append(dropped, source)
+	}
+	return selected, dropped
 }
 
 func selectKnowledgeItemsForFinalRerank(items []*search_tools.SearchItem, topK int, rerankEnabled bool) []*search_tools.SearchItem {
@@ -3389,7 +3693,14 @@ func selectCompareItemsPerFile(items []*search_tools.SearchItem, fileIDs []int64
 	}
 	for fileID := range byFile {
 		sort.SliceStable(byFile[fileID], func(i, j int) bool {
-			return byFile[fileID][i].Score > byFile[fileID][j].Score
+			left, right := byFile[fileID][i], byFile[fileID][j]
+			if left.EvidenceJudged != right.EvidenceJudged {
+				return left.EvidenceJudged
+			}
+			if left.EvidenceJudged && left.EvidenceScore != right.EvidenceScore {
+				return left.EvidenceScore > right.EvidenceScore
+			}
+			return left.Score > right.Score
 		})
 	}
 	result := make([]*search_tools.SearchItem, 0, topK)
@@ -3424,6 +3735,20 @@ func getSearchType(config *model.SearchConfigData) string {
 		return "hybrid"
 	}
 	return "vector" // 默认
+}
+
+// 仅在纯文档证据已完成评分且无需应用重排阈值时省去重复调用。
+func canUseEvidenceOrder(plan *rag.SAG2Plan, agent *model.Agent, sources []rag.SourceReference) bool {
+	if plan.KeepRerank() || len(sources) == 0 {
+		return false
+	}
+	for _, source := range sources {
+		if sourceCategory(source) != "document" || !source.EvidenceJudged {
+			return false
+		}
+	}
+	rc, _ := agent.GetRerankConfig()
+	return rc == nil || !rc.RerankScoreThresholdEnabled || rc.RerankScoreThreshold <= 0
 }
 
 // shouldRerank 判断是否需要重排序
@@ -3517,25 +3842,29 @@ func convertToSourceReferences(
 		}
 
 		source := rag.SourceReference{
-			SourceType:        "document",
-			ReferenceID:       chunkRefID,
-			ChunkID:           item.ChunkID,
-			FileID:            item.FileID,
-			FileName:          fileName,
-			FilePath:          item.FilePath,
-			ChunkType:         item.ChunkType,
-			Content:           item.Content,
-			Score:             item.Score,
-			KnowledgeBaseID:   extInfo.KnowledgeBaseID,
-			KnowledgeBaseName: extInfo.KnowledgeBaseName,
-			KnowledgeBaseLogo: extInfo.KnowledgeBaseLogo,
-			LibraryID:         hashInt64(extInfo.KnowledgeBaseID),
-			LibraryName:       extInfo.KnowledgeBaseName,
-			LibraryIcon:       extInfo.KnowledgeBaseLogo,
-			FileCreatedAt:     extInfo.FileCreatedAt,
-			SourceKey:         fmt.Sprintf("[Source:%s]", chunkRefID),
-			SpaceID:           hashInt64(extInfo.SpaceID),
-			SpaceName:         extInfo.SpaceName,
+			SourceType:          "document",
+			ReferenceID:         chunkRefID,
+			ChunkID:             item.ChunkID,
+			FileID:              item.FileID,
+			FileName:            fileName,
+			FilePath:            item.FilePath,
+			ChunkType:           item.ChunkType,
+			Content:             item.Content,
+			Score:               item.Score,
+			EvidenceScore:       item.EvidenceScore,
+			EvidenceJudged:      item.EvidenceJudged,
+			EvidenceInitialRank: item.EvidenceInitialRank,
+			EvidenceRank:        item.EvidenceRank,
+			KnowledgeBaseID:     extInfo.KnowledgeBaseID,
+			KnowledgeBaseName:   extInfo.KnowledgeBaseName,
+			KnowledgeBaseLogo:   extInfo.KnowledgeBaseLogo,
+			LibraryID:           hashInt64(extInfo.KnowledgeBaseID),
+			LibraryName:         extInfo.KnowledgeBaseName,
+			LibraryIcon:         extInfo.KnowledgeBaseLogo,
+			FileCreatedAt:       extInfo.FileCreatedAt,
+			SourceKey:           fmt.Sprintf("[Source:%s]", chunkRefID),
+			SpaceID:             hashInt64(extInfo.SpaceID),
+			SpaceName:           extInfo.SpaceName,
 		}
 		if source.ChunkType == "" || source.FileName == "" || source.FilePath == "" {
 			logger.Debugf(
@@ -3562,37 +3891,45 @@ func toRagSearchResultItem(item *search_tools.SearchItem) rag.SearchResultItem {
 		return rag.SearchResultItem{}
 	}
 	return rag.SearchResultItem{
-		ChunkID:       item.ChunkID,
-		FileID:        item.FileID,
-		LibraryID:     item.LibraryID,
-		FilePath:      item.FilePath,
-		FileName:      item.FileName,
-		LibraryName:   item.LibraryName,
-		LibraryIcon:   item.LibraryIcon,
-		FileCreatedAt: item.FileCreatedAt,
-		SpaceID:       item.SpaceID,
-		SpaceName:     item.SpaceName,
-		ChunkType:     item.ChunkType,
-		Content:       item.Content,
-		Score:         item.Score,
+		ChunkID:             item.ChunkID,
+		FileID:              item.FileID,
+		LibraryID:           item.LibraryID,
+		FilePath:            item.FilePath,
+		FileName:            item.FileName,
+		LibraryName:         item.LibraryName,
+		LibraryIcon:         item.LibraryIcon,
+		FileCreatedAt:       item.FileCreatedAt,
+		SpaceID:             item.SpaceID,
+		SpaceName:           item.SpaceName,
+		ChunkType:           item.ChunkType,
+		Content:             item.Content,
+		Score:               item.Score,
+		EvidenceScore:       item.EvidenceScore,
+		EvidenceJudged:      item.EvidenceJudged,
+		EvidenceInitialRank: item.EvidenceInitialRank,
+		EvidenceRank:        item.EvidenceRank,
 	}
 }
 
 func toSearchItem(item rag.SearchResultItem) *search_tools.SearchItem {
 	return &search_tools.SearchItem{
-		ChunkID:       item.ChunkID,
-		FileID:        item.FileID,
-		LibraryID:     item.LibraryID,
-		FilePath:      item.FilePath,
-		FileName:      item.FileName,
-		LibraryName:   item.LibraryName,
-		LibraryIcon:   item.LibraryIcon,
-		FileCreatedAt: item.FileCreatedAt,
-		SpaceID:       item.SpaceID,
-		SpaceName:     item.SpaceName,
-		ChunkType:     item.ChunkType,
-		Content:       item.Content,
-		Score:         item.Score,
+		ChunkID:             item.ChunkID,
+		FileID:              item.FileID,
+		LibraryID:           item.LibraryID,
+		FilePath:            item.FilePath,
+		FileName:            item.FileName,
+		LibraryName:         item.LibraryName,
+		LibraryIcon:         item.LibraryIcon,
+		FileCreatedAt:       item.FileCreatedAt,
+		SpaceID:             item.SpaceID,
+		SpaceName:           item.SpaceName,
+		ChunkType:           item.ChunkType,
+		Content:             item.Content,
+		Score:               item.Score,
+		EvidenceScore:       item.EvidenceScore,
+		EvidenceJudged:      item.EvidenceJudged,
+		EvidenceInitialRank: item.EvidenceInitialRank,
+		EvidenceRank:        item.EvidenceRank,
 	}
 }
 

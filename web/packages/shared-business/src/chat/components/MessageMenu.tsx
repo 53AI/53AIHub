@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Tooltip, message, Dropdown } from "antd";
 import {
   CopyOutlined,
+  EditOutlined,
   ReloadOutlined,
   DownOutlined,
   UpOutlined,
@@ -16,6 +17,8 @@ import { useTranslation } from "../i18n";
 export interface MessageMenuFeatures {
   /** 复制功能 - 默认 true */
   copy?: boolean;
+  /** 编辑并重新发送功能（仅用户消息）- 默认 false */
+  edit?: boolean;
   /** 重新生成功能 - 默认 true */
   regenerate?: boolean;
   /** 分享功能 - 默认 false */
@@ -37,6 +40,8 @@ export interface MessageMenuProps {
   feedbackType?: "satisfied" | "unsatisfied" | "";
   /** 重新生成回调 */
   onRegenerate?: () => void;
+  /** 编辑回调（仅用户消息） */
+  onEditResend?: () => void;
   /** 分享回调 */
   onShare?: () => void;
   /** 反馈回调 */
@@ -47,6 +52,7 @@ export interface MessageMenuProps {
 
 const DEFAULT_FEATURES: MessageMenuFeatures = {
   copy: true,
+  edit: false,
   regenerate: true,
   share: false,
   feedback: false,
@@ -59,6 +65,7 @@ export function MessageMenu({
   features: userFeatures,
   feedbackType = "",
   onRegenerate,
+  onEditResend,
   onShare,
   onFeedback,
   onAddAsFile,
@@ -94,18 +101,32 @@ export function MessageMenu({
     },
   ];
 
-  // User message menu - only copy
+  // User message menu - edit + copy
   if (type === "user") {
-    if (!features.copy) return null;
+    if (!features.copy && !features.edit) return null;
 
     return (
-      <div
-        className="h-6 px-1 rounded flex items-center justify-center cursor-pointer hover:bg-[#E1E2E3]"
-        onClick={() => handleCopy(content)}
-      >
-        <Tooltip title={t("action.copy")}>
-          <CopyOutlined style={{ color: "#9B9B9B", fontSize: 14 }} />
-        </Tooltip>
+      <div className="flex items-center gap-1">
+        {features.edit && onEditResend && (
+          <div
+            className="h-6 px-1 rounded flex items-center justify-center cursor-pointer hover:bg-[#E1E2E3]"
+            onClick={onEditResend}
+          >
+            <Tooltip title={t("chat.edit_resend")}>
+              <EditOutlined style={{ color: "#9B9B9B", fontSize: 14 }} />
+            </Tooltip>
+          </div>
+        )}
+        {features.copy && (
+          <div
+            className="h-6 px-1 rounded flex items-center justify-center cursor-pointer hover:bg-[#E1E2E3]"
+            onClick={() => handleCopy(content)}
+          >
+            <Tooltip title={t("action.copy")}>
+              <CopyOutlined style={{ color: "#9B9B9B", fontSize: 14 }} />
+            </Tooltip>
+          </div>
+        )}
       </div>
     );
   }

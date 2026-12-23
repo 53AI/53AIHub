@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useRef, forwardRef, useImperativeHandle, useEffect } from "react";
-import { Modal, Spin, Empty, Button, Popover, Tree, message } from "antd";
+import { Modal, Spin, Empty, Button, Popover, Tree, message, Typography } from "antd";
 import type { TreeDataNode, TreeProps } from "antd";
 import { DownOutlined, CloseOutlined } from "@ant-design/icons";
 import { Search, SafeImage } from "@km/shared-components-react";
@@ -629,7 +629,7 @@ export const MyFilesDialog = forwardRef<MyFilesDialogRef, MyFilesDialogProps>(
                 className="h-8 px-2 rounded flex items-center gap-1 text-[#999999] hover:bg-[#F2F3F5] cursor-pointer group overflow-hidden"
               >
                 <SafeImage src={item.icon} className="size-4" alt="" />
-                <span className="flex-1 text-sm text-[#1D1E1F] truncate">{item.name}</span>
+                <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm text-[#1D1E1F]">{item.name}</Typography.Text>
                 <CloseOutlined
                   className="block md:hidden md:group-hover:block"
                   onClick={(e) => {

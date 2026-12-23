@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.2.0/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.3.14/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -7,7 +7,13 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**/*.{js,jsx,ts,tsx,vue,css,scss,less,styl,json,md,yml,yaml}"]
+    "includes": [
+      "**/*.{js,jsx,ts,tsx,vue,css,scss,less,styl,json,md,yml,yaml}",
+      "!**/public",
+      "!**/dist",
+      "!packages/shared-public",
+      "!scripts/assets"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -20,12 +26,19 @@
     "enabled": true,
     "rules": {
       "recommended": true,
+      "a11y": "off",
       "style": {
         "useImportType": "off",
-        "noUnusedVariables": "off"
+        "useConsistentTypeDefinitions": {
+          "level": "error",
+          "options": {
+            "style": "type"
+          }
+        }
       },
       "suspicious": {
-        "noExplicitAny": "warn"
+        "noExplicitAny": "error",
+        "noConsole": "error"
       },
       "correctness": {
         "noUnusedVariables": "error"
@@ -44,5 +57,58 @@
       "trailingCommas": "none",
       "semicolons": "asNeeded"
     }
-  }
+  },
+  "css": {
+    "parser": {
+      "cssModules": true
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["packages/shared-utils/src/md5.ts"],
+      "linter": {
+        "enabled": false
+      }
+    },
+    {
+      "includes": ["packages/shared-utils/src/logger.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/*.css"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noUnknownAtRules": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/*.spec.tsx",
+        "**/e2e/**",
+        "scripts/**",
+        "**/*.config.ts",
+        "**/*.config.js",
+        "**/*.config.mjs"
+      ],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
+          }
+        }
+      }
+    }
+  ]
 }

@@ -28,7 +28,7 @@ function useUrlParams() {
 }
 
 function ChatViewInner({ agentId: agentIdProp, agentInfo: agentInfoProp }: ChatViewProps) {
-  const { initialConversationId, timeout, mode, type } = useUrlParams();
+  const { initialConversationId, type } = useUrlParams();
 
   // 判断是否是 SSO 登录（URL 有 username 参数）
   const isSsoLogin = useMemo(() => {

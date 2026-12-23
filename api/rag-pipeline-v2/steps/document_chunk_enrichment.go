@@ -19,6 +19,8 @@ const (
 	documentChunkEnrichmentPromptVersion = "v1"
 )
 
+var notifyRAGChunkChange = rag.NotifyRAGChunkChange
+
 type documentChunkEnrichmentCacheValue struct {
 	Summary         string   `json:"summary"`
 	CommonQuestions []string `json:"common_questions"`
@@ -290,9 +292,17 @@ func syncDocumentChunkDerivedRetrievalChunks(ctx context.Context, db *gorm.DB, f
 
 	retrievalService := rag.NewRetrievalChunkService(db)
 	savedCount := 0
+	notifySavedChunks := func() {
+		if savedCount == 0 {
+			return
+		}
+		logger.Infof(ctx, "【工具执行】分块派生检索块已同步: file_id=%d, saved_chunks=%d", file.ID, savedCount)
+		notifyRAGChunkChange(ctx, file.Eid, file.ID, "document_chunk_enrichment")
+	}
 	for _, chunk := range chunks {
 		derivedChunks, err := buildDocumentChunkDerivedRetrievalChunks(retrievalService, &chunk, chunkConfig)
 		if err != nil {
+			notifySavedChunks()
 			return err
 		}
 		if len(derivedChunks) == 0 {
@@ -308,18 +318,15 @@ func syncDocumentChunkDerivedRetrievalChunks(ctx context.Context, db *gorm.DB, f
 			}
 			return nil
 		}); err != nil {
+			notifySavedChunks()
 			return fmt.Errorf("保存分块派生检索块失败 (chunk %d): %v", chunk.ID, err)
 		}
 		savedCount++
 	}
 
-	if savedCount > 0 {
-		logger.Infof(ctx, "【工具执行】分块派生检索块已同步: file_id=%d, saved_chunks=%d", file.ID, savedCount)
-	}
-
+	notifySavedChunks()
 	return nil
 }
-
 func buildDocumentChunkDerivedRetrievalChunks(retrievalService *rag.RetrievalChunkService, chunk *model.DocumentChunk, chunkConfig *rag.ChunkConfig) ([]model.RetrievalChunk, error) {
 	if retrievalService == nil {
 		retrievalService = rag.NewRetrievalChunkService(nil)

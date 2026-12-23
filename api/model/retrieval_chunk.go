@@ -110,6 +110,12 @@ func IsFileEmbeddingComplete(eid, fileID int64) bool {
 	return count == 0
 }
 
+// BeforeSave keeps the persisted version marker aligned with the exact row content.
+func (rc *RetrievalChunk) BeforeSave(_ *gorm.DB) error {
+	rc.ContentHash = rc.GenerateContentHash()
+	return nil
+}
+
 // Save 创建检索块
 func (rc *RetrievalChunk) Save() error {
 	// 计算字符数统计
@@ -124,9 +130,6 @@ func (rc *RetrievalChunk) Save() error {
 
 // Update 更新检索块
 func (rc *RetrievalChunk) Update() error {
-	// 更新内容哈希
-	rc.ContentHash = rc.GenerateContentHash()
-
 	// 计算字符数统计
 	rc.CharacterCount = utils.CountCharacters(rc.Content)
 
@@ -451,26 +454,31 @@ func isRetryableError(err error) bool {
 
 // UpdateRetrievalChunkIndexes 更新检索块索引
 func UpdateRetrievalChunkIndexes(eid int64, knowledgeChunkID int64) error {
+	return UpdateRetrievalChunkIndexesWithDB(DB, eid, knowledgeChunkID)
+}
+
+// UpdateRetrievalChunkIndexesWithDB 在指定数据库连接中重排检索块，并同步刷新内容哈希。
+// 传入事务连接时，索引与哈希更新会和调用方的数据变更一起提交或回滚。
+func UpdateRetrievalChunkIndexesWithDB(db *gorm.DB, eid int64, knowledgeChunkID int64) error {
 	var chunks []RetrievalChunk
-	err := DB.Where("eid = ? AND knowledge_chunk_id = ?", eid, knowledgeChunkID).
+	err := db.Where("eid = ? AND knowledge_chunk_id = ?", eid, knowledgeChunkID).
 		Order("id asc").Find(&chunks).Error
 	if err != nil {
 		return err
 	}
 
-	// 重新分配索引
 	for i := range chunks {
 		chunks[i].ChunkIndex = i
 	}
 
-	// 批量更新
 	for _, chunk := range chunks {
-		err = DB.Model(&chunk).Update("chunk_index", chunk.ChunkIndex).Error
-		if err != nil {
+		if err := db.Model(&chunk).Updates(map[string]interface{}{
+			"chunk_index":  chunk.ChunkIndex,
+			"content_hash": chunk.GenerateContentHash(),
+		}).Error; err != nil {
 			return err
 		}
 	}
-
 	return nil
 }
 

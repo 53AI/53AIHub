@@ -232,7 +232,7 @@ const MdRenderer: React.FC<MdRendererProps> = ({
             // Cache result (limit cache size)
             if (highlightCacheRef.current.size > 100) {
               const firstKey = highlightCacheRef.current.keys().next().value;
-              highlightCacheRef.current.delete(firstKey);
+              if (firstKey !== undefined) highlightCacheRef.current.delete(firstKey);
             }
             highlightCacheRef.current.set(cacheKey, highlighted);
             resolve(highlighted);
@@ -490,7 +490,7 @@ const MdRenderer: React.FC<MdRendererProps> = ({
               // Cache result
               if (highlightCacheRef.current.size > 100) {
                 const firstKey = highlightCacheRef.current.keys().next().value;
-                highlightCacheRef.current.delete(firstKey);
+                if (firstKey !== undefined) highlightCacheRef.current.delete(firstKey);
               }
               highlightCacheRef.current.set(cacheKey, value);
             } catch {

@@ -3,6 +3,7 @@ import { message } from 'antd'
 import { t } from '@/locales'
 import { cacheManager, CacheMode } from '@km/shared-utils'
 import recordingApi from '@/api/modules/recording'
+import { resolveFilePreviewUrl } from '@/hooks/useFilePreviewUrl'
 import { STAGE_STATUS } from '../constants/recordingStatus'
 import type { PreviewFile } from '@/views/mine/types'
 import type { RecordingFileSummary, TranscriptionExportResponse } from '@/api/modules/recording/types'
@@ -136,7 +137,8 @@ export function useExport(opts: UseExportOptions): UseExportResult {
       message.warning(t(K.notReady, { type: t(K.audio) }))
       return
     }
-    await downloadFileByUrl(file.file_url, file.name || 'download')
+    const audioUrl = await resolveFilePreviewUrl(file.id, file.file_url)
+    await downloadFileByUrl(audioUrl || file.file_url, file.name || 'download')
     message.success(t(K.success))
   }, [file.file_url, file.name])
 

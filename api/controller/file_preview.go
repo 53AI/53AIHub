@@ -15,7 +15,9 @@ import (
 	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/storage"
+	"github.com/53AI/53AIHub/common/utils/jwt"
 	"github.com/53AI/53AIHub/config"
+	"github.com/53AI/53AIHub/middleware"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service"
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
@@ -37,6 +39,67 @@ func requirePreviewReadPermission(c *gin.Context, eid, fileID int64) bool {
 		return false
 	}
 	return true
+}
+
+// previewTokenScopeMatches 校验预览令牌绑定的文件与本次请求一致（登录态请求直接放行）
+func previewTokenScopeMatches(c *gin.Context, fileID int64) bool {
+	tokenFileID, bounded := middleware.PreviewTokenFileID(c)
+	if !bounded || tokenFileID == fileID {
+		return true
+	}
+	c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(errors.New("预览令牌与文件不匹配")))
+	return false
+}
+
+// FilePreviewTokenResponse 文件预览临时令牌
+type FilePreviewTokenResponse struct {
+	Token     string `json:"token"`
+	ExpiresAt int64  `json:"expires_at"` // 过期时间（Unix 毫秒）
+}
+
+// CreateFilePreviewToken godoc
+// @Summary 签发文件预览临时令牌
+// @Description 为无法携带请求头的预览场景（iframe / kkfileview / 下载）签发短期令牌，令牌绑定文件与租户
+// @Tags 文件管理
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param file_id path int true "文件ID"
+// @Success 200 {object} model.CommonResponse{data=FilePreviewTokenResponse} "Success"
+// @Router /api/files/{file_id}/preview-token [post]
+func CreateFilePreviewToken(c *gin.Context) {
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+
+	// file_id 走路由参数解码：对外 ID 是 hashid（如 "yizCr3"），
+	// HashidsDecoder 中间件已把它解成数字存进上下文，
+	// ParseIDParam 优先取该值、没有时才回退解析原文。
+	// 裸 strconv.ParseInt 只认十进制数字，hashid 会直接 400。
+	fileID, err := middleware.ParseIDParam(c, "file_id")
+	if err != nil || fileID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("无效的文件ID")))
+		return
+	}
+
+	// 文件必须属于当前租户，且当前用户对该文件有读权限
+	if _, err := model.GetFileByID(eid, fileID, c.Request.Context()); err != nil {
+		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+		return
+	}
+	if !requirePreviewReadPermission(c, eid, fileID) {
+		return
+	}
+
+	token, expiresAt, err := jwt.GeneratePreviewToken(fileID, userID, eid, jwt.PreviewTokenTTL)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
+		return
+	}
+
+	c.JSON(http.StatusOK, model.Success.ToResponse(FilePreviewTokenResponse{
+		Token:     token,
+		ExpiresAt: expiresAt.UnixMilli(),
+	}))
 }
 
 var openAIUploadFileOSSObject = func(storageImpl *storage.AliyunOSSStorage, key string) (io.ReadCloser, error) {
@@ -66,9 +129,13 @@ func PreviewRawFileContent(c *gin.Context) {
 		return
 	}
 
-	fileID, err := strconv.ParseInt(idStr, 10, 64)
+	// 同 CreateFilePreviewToken：对外 ID 是 hashid，必须走解码。
+	fileID, err := middleware.ParseIDParam(c, "file_id")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("无效的文件ID")))
+		return
+	}
+	if !previewTokenScopeMatches(c, fileID) {
 		return
 	}
 
@@ -170,6 +237,9 @@ func PreviewRawFileContent(c *gin.Context) {
 		return
 	}
 
+	// 预览优先使用压缩变体，变体被清理时自动回退原件。
+	objectKey, objectSize := uploadFile.ReadableObject()
+
 	filename := uploadFile.FileName
 	encodedFilename := url.QueryEscape(filename)
 
@@ -201,7 +271,7 @@ func PreviewRawFileContent(c *gin.Context) {
 		c.Header("Content-Type", contentType)
 
 		// 获取文件大小
-		fileSize := uploadFile.Size
+		fileSize := objectSize
 
 		// 处理Range请求
 		rangeHeader := c.GetHeader("Range")
@@ -223,7 +293,7 @@ func PreviewRawFileContent(c *gin.Context) {
 			c.Status(http.StatusPartialContent)
 
 			// 使用OSS的Range功能
-			rangeReader, err := storageImpl.GetBucket().GetObject(filepath.ToSlash(uploadFile.Key), oss.Range(start, end))
+			rangeReader, err := storageImpl.GetBucket().GetObject(filepath.ToSlash(objectKey), oss.Range(start, end))
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(fmt.Errorf("oss range request error: %w", err)))
 				return
@@ -241,7 +311,7 @@ func PreviewRawFileContent(c *gin.Context) {
 			c.Header("Content-Length", fmt.Sprintf("%d", fileSize))
 
 			// 获取对象
-			reader, err := storageImpl.GetBucket().GetObject(filepath.ToSlash(uploadFile.Key))
+			reader, err := storageImpl.GetBucket().GetObject(filepath.ToSlash(objectKey))
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(fmt.Errorf("oss file download error: %w", err)))
 				return
@@ -258,14 +328,14 @@ func PreviewRawFileContent(c *gin.Context) {
 		}
 	} else {
 		// 本地存储，使用 http.ServeContent 直接服务文件
-		filePath := uploadFile.Key
+		filePath := objectKey
 		cleanBase := filepath.Clean(config.StorageBasePath)
-		cleanKey := filepath.Clean(uploadFile.Key)
+		cleanKey := filepath.Clean(objectKey)
 		if cleanKey != cleanBase && !strings.HasPrefix(cleanKey, cleanBase+string(os.PathSeparator)) {
 			filePath = filepath.Join(config.StorageBasePath, uploadFile.Key)
 		}
 
-		logger.Infof(c.Request.Context(), "PreviewRawFileContent: local open file_id=%d upload_file_id=%d key=%q resolved_path=%q", fileID, uploadFile.ID, uploadFile.Key, filePath)
+		logger.Infof(c.Request.Context(), "PreviewRawFileContent: local open file_id=%d upload_file_id=%d key=%q resolved_path=%q", fileID, uploadFile.ID, objectKey, filePath)
 
 		// 打开文件
 		file, err := os.Open(filePath)
@@ -484,7 +554,8 @@ func GetFileBodyContent(c *gin.Context) {
 		return
 	}
 
-	fileBodyID, err := strconv.ParseInt(idStr, 10, 64)
+	// file_body_id 同样是 hashid，走解码。
+	fileBodyID, err := middleware.ParseIDParam(c, "file_body_id")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("无效的文件内容ID")))
 		return
@@ -494,6 +565,9 @@ func GetFileBodyContent(c *gin.Context) {
 	fileBody, err := model.GetFileBodyByID(fileBodyID)
 	if err != nil || fileBody.Eid != eid {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(errors.New("未找到文件内容")))
+		return
+	}
+	if !previewTokenScopeMatches(c, fileBody.FileID) {
 		return
 	}
 	if !requirePreviewReadPermission(c, eid, fileBody.FileID) {

@@ -103,10 +103,17 @@ func SetApiRouter(router *gin.Engine) {
 		// 将新增的公共接口移动到 commonRoute 组内
 		commonRoute.GET("/system/redis-stats", controller.GetRedisPoolStatus)
 		commonRoute.GET("/health", controller.HealthCheck)
-		commonRoute.GET("/files/:file_id/preview", middleware.UserTokenAuth(model.RoleGuestUser), controller.PreviewRawFileContent)
-		commonRoute.GET("/files/:file_id/preview/*filename", middleware.UserTokenAuth(model.RoleGuestUser), controller.PreviewRawFileContent)
-		commonRoute.GET("/file-version/:file_body_id", middleware.UserTokenAuth(model.RoleGuestUser), controller.GetFileBodyContent)
-		commonRoute.GET("/file-version/:file_body_id/*filename", middleware.UserTokenAuth(model.RoleGuestUser), controller.GetFileBodyContent)
+		commonRoute.GET("/files/:file_id/preview", middleware.FilePreviewAuth(), controller.PreviewRawFileContent)
+		commonRoute.GET("/files/:file_id/preview/*filename", middleware.FilePreviewAuth(), controller.PreviewRawFileContent)
+		commonRoute.GET("/file-version/:file_body_id", middleware.FilePreviewAuth(), controller.GetFileBodyContent)
+		commonRoute.GET("/file-version/:file_body_id/*filename", middleware.FilePreviewAuth(), controller.GetFileBodyContent)
+	}
+
+	// 文件预览临时令牌：供 iframe / kkfileview / 下载等无法携带请求头的场景使用
+	filePreviewTokenRoute := apiRouter.Group("/files")
+	filePreviewTokenRoute.Use(middleware.UserTokenAuth(model.RoleGuestUser))
+	{
+		filePreviewTokenRoute.POST("/:file_id/preview-token", controller.CreateFilePreviewToken)
 	}
 
 	agentH5Route := apiRouter.Group("/agents/h5")
@@ -141,7 +148,6 @@ func SetApiRouter(router *gin.Engine) {
 	openAPIRoute := router.Group("/openapi/v1")
 	openAPIRoute.Use(middleware.CORS())
 	openAPIRoute.Use(middleware.Logger())
-	openAPIRoute.Use(middleware.SlowAPILogger())
 	openAPIRoute.Use(middleware.HashidsDecoder())
 	openAPIRoute.Use(middleware.RequestDecoder())
 	openAPIRoute.Use(middleware.ResponseEncoder())
@@ -193,6 +199,8 @@ func SetApiRouter(router *gin.Engine) {
 		recordingRoute.GET("/scene-modes", controller.GetSceneModes)
 		recordingRoute.GET("/memories/overview", controller.GetRecordingMemoryOverview)
 		recordingRoute.GET("/memories/entities", controller.ListRecordingMemoryEntities)
+		recordingRoute.GET("/memories/self", controller.GetRecordingSelfIdentity)
+		recordingRoute.PUT("/memories/self", controller.SetRecordingSelfIdentity)
 		recordingRoute.POST("/memories/entities", controller.CreateRecordingMemoryEntity)
 		recordingRoute.GET("/memories/schema", controller.GetRecordingMemoryEntitySchema)
 		recordingRoute.POST("/memories/entity-merges", controller.MergeRecordingMemoryEntities)
@@ -268,11 +276,18 @@ func SetApiRouter(router *gin.Engine) {
 		recordingRoute.GET("/action-runs/:run_id/artifacts/:artifact_id/preview", controller.PreviewActionArtifact)
 		recordingRoute.POST("/files/:file_id/entities/extract", controller.ReExtractEntities)
 		recordingRoute.GET("/files/:file_id/transcription", controller.GetFileTranscription)
+		// 上传后自动认人：按转写段号取该段 16k 单声道 PCM，供端侧算声纹向量。
+		recordingRoute.GET("/files/:file_id/transcription/segments/:segment_index/audio", controller.GetTranscriptSegmentAudio)
 		recordingRoute.GET("/files/:file_id/transcription/export", controller.ExportTranscript)
 		recordingRoute.POST("/files/:file_id/transcription/bind-speaker", controller.BindTranscriptSpeaker)
 		recordingRoute.GET("/speaker-baselines", controller.ListSpeakerBaselines)
+		recordingRoute.POST("/speaker-baselines", controller.CreateSpeakerBaseline)
 		recordingRoute.GET("/speaker-baselines/:baseline_id/audio", controller.PlaySpeakerBaselineAudio)
 		recordingRoute.DELETE("/speaker-baselines/:baseline_id", controller.DeleteSpeakerBaseline)
+		// 声纹库增量同步。刻意用**不含 :baseline_id 的扁平路径**：gin 的
+		// radix 树不允许同一位置既有静态段又有参数段（/speaker-baselines/registry
+		// 与 /speaker-baselines/:baseline_id/audio 会在注册时 panic）。
+		recordingRoute.GET("/speaker-baseline-registry", controller.ListSpeakerBaselineRegistry)
 		recordingRoute.POST("/files/:file_id/share", controller.CreateRecordingShareHandler)
 		recordingRoute.PUT("/files/:file_id/group", controller.MoveRecordingFileToGroup)
 		recordingRoute.GET("/my-queued-count", controller.GetMyQueuedCount)
@@ -369,32 +384,7 @@ func SetApiRouter(router *gin.Engine) {
 
 	apiRouter.GET("/captcha", controller.GetCaptcha)
 
-	userRoute := apiRouter.Group("/users")
-	userRoute.GET("/me", middleware.UserTokenAuth(model.RoleCommonUser), controller.GetCurrentUser)
-	userRoute.PUT("/password", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateUserPassword)
-	userRoute.PATCH("/:id/mobile", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateUserMobile)
-	userRoute.PATCH("/:id/email", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateUserEmail)
-	userRoute.PUT("/me", middleware.UserTokenAuth(model.RoleCommonUser), controller.UpdateCurrentUser)
-	userRoute.POST("/system_log", middleware.UserTokenAuth(model.RoleCommonUser), controller.CreateSystemLogs)
-	userRoute.PUT("/:id/default_subscription", middleware.UserTokenAuth(model.RoleCommonUser), controller.SetUserToDefaultSubscription)
-	userRoute.Use(middleware.UserTokenAuth(model.RoleCommonUser))
-	{
-		userRoute.POST("", controller.EnterpriseAddUser)
-		userRoute.GET("", controller.EnterpriseUsers)
-		userRoute.DELETE("/:id", controller.DeleteEnterpriseUser)
-		userRoute.PUT("/:id", controller.UpdateEnterpriseUser)
-		userRoute.GET("/:user_id/agents/:agent_id/messages", controller.GetUserMessages)
-		userRoute.GET("/:user_id/conversations", controller.GetUserConversations)
-		userRoute.PUT("/batch/admin", controller.SetUserAsAdmin)
-		userRoute.DELETE("/batch/admin", controller.UnsetUserAsAdmin)
-		userRoute.POST("/internal/batch", controller.BatchAddInternalUsers)
-		userRoute.PUT("/register/to/internal", controller.RegisterUserToInternal)
-		userRoute.GET("/internal", controller.GetInternalUsers)
-		userRoute.PATCH("/:id/status", controller.UpdateUserStatus)
-		userRoute.PUT("/internal/:id", controller.UpdateInternalUser)
-		userRoute.GET("/admin", controller.EnterpriseUsers)
-		userRoute.GET("/organization", controller.GetOrganizationUserList)
-	}
+	registerUserRoutes(apiRouter)
 
 	groupRoute := apiRouter.Group("/groups")
 	groupRoute.GET("type/current/:group_type", controller.GetGroups)
@@ -641,6 +631,54 @@ func SetApiRouter(router *gin.Engine) {
 		agentRunGroup.POST("/:run_id/cancel", controller.CancelAgentRun)
 	}
 
+	// 二号总裁持续研究任务
+	researchGroup := apiRouter.Group("/research")
+	researchGroup.Use(middleware.UserTokenAuth(model.RoleCommonUser))
+	{
+		researchGroup.GET("/tasks", controller.ListResearchTasks)
+		researchGroup.POST("/tasks", controller.CreateResearchTask)
+		researchGroup.GET("/tasks/:task_key", controller.GetResearchTask)
+		researchGroup.PATCH("/tasks/:task_key", controller.UpdateResearchTask)
+		researchGroup.POST("/tasks/:task_key/pause", controller.PauseResearchTask)
+		researchGroup.POST("/tasks/:task_key/resume", controller.ResumeResearchTask)
+		researchGroup.POST("/tasks/:task_key/complete", controller.CompleteResearchTask)
+		researchGroup.POST("/tasks/:task_key/delete", controller.DeleteResearchTask)
+		researchGroup.POST("/tasks/:task_key/archive", controller.ArchiveResearchTask)
+		researchGroup.POST("/tasks/:task_key/run", controller.RunResearchTaskNow)
+		researchGroup.GET("/tasks/:task_key/runs", controller.ListResearchTaskRuns)
+		researchGroup.GET("/runs/:run_key", controller.GetResearchRun)
+		researchGroup.GET("/reports/:report_key", controller.GetResearchReport)
+		researchGroup.GET("/pending-actions", controller.ListPendingResearchActions)
+		researchGroup.POST("/pending-actions/:action_id/confirm", controller.ConfirmResearchPendingAction)
+		researchGroup.POST("/pending-actions/:action_id/ignore", controller.IgnoreResearchPendingAction)
+		// 1:1 入向 Webhook 管理 + 出向工具（TK-0138）。
+		researchGroup.GET("/inbound-webhooks", controller.ListInboundWebhooks)
+		researchGroup.POST("/inbound-webhooks", controller.CreateInboundWebhook)
+		researchGroup.POST("/inbound-webhooks/:id/bind", controller.BindInboundWebhook)
+		researchGroup.POST("/inbound-webhooks/:id/reset-token", controller.ResetInboundHookToken)
+		researchGroup.DELETE("/inbound-webhooks/:id", controller.DeleteInboundWebhook)
+		researchGroup.GET("/outbound-tools", controller.ListOutboundTools)
+		researchGroup.POST("/outbound-tools", controller.CreateOutboundTool)
+		researchGroup.DELETE("/outbound-tools/:id", controller.DeleteOutboundTool)
+		researchGroup.POST("/outbound-tools/:id/test", controller.TestOutboundTool)
+	}
+
+	// Personal email accounts (user-scoped, not enterprise-scoped).
+	emailAccountsGroup := apiRouter.Group("/email-accounts")
+	emailAccountsGroup.Use(middleware.UserTokenAuth(model.RoleCommonUser))
+	{
+		emailAccountsGroup.GET("", controller.ListEmailAccounts)
+		emailAccountsGroup.POST("", controller.CreateEmailAccount)
+		emailAccountsGroup.PUT("/:id", controller.UpdateEmailAccount)
+		emailAccountsGroup.DELETE("/:id", controller.DeleteEmailAccount)
+		emailAccountsGroup.POST("/:id/test", controller.TestEmailAccountConnection)
+		emailAccountsGroup.GET("/pending-sends", controller.ListPendingEmailSends)
+		emailAccountsGroup.POST("/pending-sends/:pending_id/resolve", controller.ResolvePendingEmailSend)
+		emailAccountsGroup.GET("/contacts", controller.ListEmailContacts)
+		emailAccountsGroup.POST("/contacts", controller.AddEmailContact)
+		emailAccountsGroup.DELETE("/contacts/:id", controller.RemoveEmailContact)
+	}
+
 	// Messages routes
 	messagesGroup := apiRouter.Group("/messages")
 	messagesGroup.Use(middleware.UserTokenAuth(model.RoleGuestUser))
@@ -648,6 +686,7 @@ func SetApiRouter(router *gin.Engine) {
 		messagesGroup.GET("/:id", controller.GetMessageByID)
 		messagesGroup.GET("/list", controller.GetMessagesList)
 		messagesGroup.GET("/:id/files", controller.GetMessageAIUploadFiles)
+		messagesGroup.DELETE("/:id", controller.DeleteMessageByID)
 	}
 
 	// AI upload files download route
@@ -755,7 +794,14 @@ func SetApiRouter(router *gin.Engine) {
 	// - Webhook（公开，HMAC 验签）：在引擎级注册，绕过 RequestDecoder 等改写 body 的中间件，
 	//   确保 HMAC 签名基于 bot-gateway 推送的原始字节校验。
 	// - 管理接口（admin）：挂 /api 组，复用 Hashids/ResponseEncoder/UserTokenAuth。
-	router.POST("/api/bot-gateway/webhook", middleware.Logger(), middleware.SlowAPILogger(), controller.BotGatewayWebhook)
+	router.POST("/api/bot-gateway/webhook", middleware.Logger(), controller.BotGatewayWebhook)
+	router.POST("/api/research-inbound/webhook", middleware.Logger(), controller.ResearchInboundWebhook)
+	// 1:1 专属入向 Webhook（公开端点，靠 X-Webhook-Token 精确鉴权 + 指纹头防回流）
+	router.POST("/api/research/webhooks/in/:hook_key", middleware.Logger(), controller.ResearchInboundHookTrigger)
+
+	// 前端错误上报（公开，可选 token）：在引擎级注册，绕过 RequestDecoder/ResponseEncoder，
+	// 避免改写 body 与二次包装响应；有 token 解析用户，匿名/失效 token 照常接收。
+	router.POST("/api/client-errors", middleware.Logger(), middleware.OptionalUserTokenAuth(), controller.ClientErrors)
 	botGatewayManageRoute := apiRouter.Group("/bot-gateway")
 	botGatewayManageRoute.Use(middleware.UserTokenAuth(model.RoleAdminUser))
 	{
@@ -778,7 +824,6 @@ func SetApiRouter(router *gin.Engine) {
 	apiV1Router := router.Group("/v1")
 	apiV1Router.Use(middleware.CORS())
 	apiV1Router.Use(middleware.Logger())
-	apiV1Router.Use(middleware.SlowAPILogger())
 	apiV1Router.Use(middleware.HashidsDecoder()) // 路由参数解码
 	apiV1Router.Use(middleware.RequestDecoder()) // 请求体解码
 	apiV1Router.Use(middleware.RelayTokenAuth())
@@ -809,6 +854,18 @@ func SetApiRouter(router *gin.Engine) {
 	{
 		adminFeedback.GET("", controller.GetFeedbackList)
 		adminFeedback.GET("/stats", controller.GetFeedbackStats)
+	}
+
+	// 异步导出任务路由：问答数据(data) / 反馈数据(feedback)
+	// 路由层 guest 门禁；两种类型均需管理员，校验在 CreateExportTask handler 内执行；:id/download 需放在 /:id 前。
+	exportGroup := apiRouter.Group("/export/tasks")
+	exportGroup.Use(middleware.UserTokenAuth(model.RoleGuestUser))
+	{
+		// 限流只针对创建任务（写操作）；GET 轮询任务状态约 2s/次，若挂全组会被 429 误伤
+		exportGroup.POST("", middleware.ExportRateLimit(), controller.CreateExportTask)
+		exportGroup.GET("", controller.ListExportTasks)
+		exportGroup.GET("/:id/download", controller.DownloadExportTask)
+		exportGroup.GET("/:id", controller.GetExportTask)
 	}
 
 	paySettingRouter := apiRouter.Group("/pay_settings")
@@ -920,6 +977,8 @@ func SetApiRouter(router *gin.Engine) {
 	apiRouter.GET("/system_logs/chat_debug/ui", controller.GetChatDebugUI)
 	apiRouter.GET("/system_logs/chat_debug/traces", middleware.FileLogViewerAuth(), controller.GetChatDebugTraces)
 	apiRouter.GET("/system_logs/chat_debug/traces/:request_id", middleware.FileLogViewerAuth(), controller.GetChatDebugTraceDetail)
+	apiRouter.POST("/system_logs/chat_debug/traces/:request_id/share", middleware.FileLogViewerAuth(), controller.CreateChatDebugTraceShare)
+	apiRouter.GET("/system_logs/chat_debug/shared", controller.GetChatDebugSharedTrace)
 	apiRouter.GET("/system_logs/api_trace/ui", controller.GetAPITraceUI)
 	apiRouter.GET("/system_logs/api_trace/debug_flags", middleware.FileLogViewerAuth(), controller.GetAPITraceDebugFlags)
 	apiRouter.GET("/system_logs/recording_insight_debug/ui", controller.GetRecordingInsightDebugUI)
@@ -1029,11 +1088,29 @@ func SetApiRouter(router *gin.Engine) {
 		libraryRoute.PUT("/:library_id", controller.UpdateLibrary)
 		libraryRoute.DELETE("/:library_id", controller.DeleteLibrary)
 		libraryRoute.POST("/sort", controller.BatchUpdateLibrarySort)
+		libraryRoute.PUT("/:library_id/pin", controller.UpdateLibraryPin) // 置顶/取消置顶（仅空间管理员）
 		// 知识库查询历史管理
 		libraryRoute.GET("/:library_id/queries", controller.GetLibraryQueries) // 获取知识库的查询历史
 
 		// 知识库搜索接口
 		libraryRoute.POST("/:library_id/search", controller.LibrarySearch) // 在指定知识库中进行搜索
+	}
+
+	// 容量管控路由
+	storageRoute := apiRouter.Group("/storage")
+	storageRoute.Use(middleware.UserTokenAuth(model.RoleCommonUser))
+	{
+		storageRoute.GET("/overview", controller.GetStorageOverview)
+		storageRoute.GET("/libraries", controller.GetStorageLibraries)
+		storageRoute.GET("/temp-files", controller.GetTempChatFiles)
+		storageRoute.GET("/libraries/:library_id", controller.GetStorageLibrary)
+		storageRoute.GET("/libraries/:library_id/trend", controller.GetStorageLibraryTrend)
+		storageRoute.GET("/trend", controller.GetStorageTrend)
+		storageRoute.GET("/rules", controller.GetStorageRules)
+		storageRoute.POST("/rules", controller.CreateStorageRule)
+		storageRoute.PUT("/rules/:id", controller.UpdateStorageRule)
+		storageRoute.DELETE("/rules/:id", controller.DeleteStorageRule)
+		storageRoute.POST("/snapshot", controller.CreateStorageSnapshot)
 	}
 
 	wikiController := controller.NewWikiPageController(model.DB)
@@ -1089,6 +1166,7 @@ func SetApiRouter(router *gin.Engine) {
 		wikiQueueRoute.POST("/retry", wikiRetryQueueController.RetryTasks)
 		wikiDocumentQueueController := controller.NewWikiDocumentQueueController(model.DB)
 		wikiQueueRoute.GET("/documents", wikiDocumentQueueController.ListDocuments)
+		wikiQueueRoute.GET("/documents/count", wikiDocumentQueueController.CountDocuments)
 		wikiQueueRoute.GET("/documents/:file_id/pages", wikiDocumentQueueController.ListPages)
 	}
 	vectorizationTaskRoute := apiRouter.Group("/wiki/vectorization-tasks")
@@ -1116,6 +1194,9 @@ func SetApiRouter(router *gin.Engine) {
 		fileRoute.GET("/children", controller.GetFileChildrenList)
 		fileRoute.GET("/all", controller.GetAllFileList)
 		fileRoute.GET("/all/stats", controller.GetRagFileRunStats)
+		fileRoute.GET("/status", controller.GetFileStatusSnapshots) // 轮询专用：库内文件状态轻量快照
+		fileRoute.GET("/ids", controller.GetFileIDList)             // 跨页全选/批量：只回 id 清单
+		fileRoute.GET("/corpus", controller.GetCorpusFileList)      // 语料视图：服务端筛选+分页
 		fileRoute.GET("/:file_id", controller.GetFile)
 		fileRoute.PUT("/:file_id/raw", controller.UpdateRawFileContent)
 		fileRoute.GET("/:file_id/parent-exists", controller.ParentExists)
@@ -1379,12 +1460,12 @@ func SetApiRouter(router *gin.Engine) {
 	ragAdminRoute.Use(middleware.UserTokenAuth(model.RoleAdminUser))
 	{
 		ragAdminRoute.POST("/reprocess-retrieval-chunks", controller.ReprocessRetrievalChunks)
+		ragAdminRoute.POST("/chunk-es-backfills", controller.CreateRAGChunkESBackfill)
 	}
 
 	// RAG V2 路由组 - 统一挂载在 /api/rag/v2 下
 	ragV2Route := ragRoute.Group("/v2")
 	ragV2Route.Use(middleware.Logger())
-	ragV2Route.Use(middleware.SlowAPILogger())
 	ragV2Route.Use(middleware.HashidsDecoder())
 	ragV2Route.Use(middleware.RequestDecoder())
 	ragV2Route.Use(middleware.ResponseEncoder())

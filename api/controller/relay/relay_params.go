@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/utils/hashids"
@@ -27,6 +28,12 @@ func ProcessRequestParams(c *gin.Context, body []byte) ([]byte, *model.Agent, er
 	var rawMap map[string]interface{}
 	if err := json.Unmarshal(body, &rawMap); err != nil {
 		return nil, nil, errors.New("无法解析请求体")
+	}
+
+	// 前端把聊天截图按 type=file + mime_type=image/* 上报，下游渠道适配器
+	// 只把 type=image 转成视觉输入，需先归一化，避免截图被当作普通文件丢弃。
+	if messages, ok := rawMap["messages"].([]interface{}); ok {
+		normalizeMessageImageAttachments(messages)
 	}
 
 	if agent.IsOpenClawWSCompatible() {
@@ -54,6 +61,55 @@ func ProcessRequestParams(c *gin.Context, body []byte) ([]byte, *model.Agent, er
 	}
 
 	return processedBody, agent, nil
+}
+
+// normalizeMessageImageAttachments 把以 type=file + mime_type=image/* 上报的聊天截图
+// 归一化为 type=image，使下游渠道适配器能将其转成多模态视觉输入（image_url）。
+// content 既可能是结构化数组，也可能是 JSON 数组字符串，两种形态都要处理。
+func normalizeMessageImageAttachments(messages []any) {
+	for _, msg := range messages {
+		m, ok := msg.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch content := m["content"].(type) {
+		case string:
+			var parts []map[string]any
+			if err := json.Unmarshal([]byte(content), &parts); err != nil {
+				continue // 纯文本，非结构化 content
+			}
+			changed := false
+			for _, part := range parts {
+				if normalizeImagePart(part) {
+					changed = true
+				}
+			}
+			if changed {
+				if out, err := json.Marshal(parts); err == nil {
+					m["content"] = string(out)
+				}
+			}
+		case []any:
+			for _, item := range content {
+				if part, ok := item.(map[string]any); ok {
+					normalizeImagePart(part)
+				}
+			}
+		}
+	}
+}
+
+// normalizeImagePart 将图片 MIME 的 file part 改为 image part，返回是否发生改动
+func normalizeImagePart(part map[string]any) bool {
+	if part["type"] != "file" {
+		return false
+	}
+	mime, _ := part["mime_type"].(string)
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(mime)), "image/") {
+		return false
+	}
+	part["type"] = "image"
+	return true
 }
 
 // processConversationID 处理 conversation_id 参数的类型转换

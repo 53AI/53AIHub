@@ -3,10 +3,11 @@
  * 用于在本地持久化录音数据块和草稿状态
  */
 
+import type { ClientTranscriptSentence } from '@/api/modules/recording/types'
+
 const DB_NAME = 'km-recording'
 const STORE_NAME = 'recording-drafts'
 const DB_VERSION = 1
-
 /**
  * 音频数据块
  */
@@ -24,12 +25,14 @@ export interface ChunkData {
 export interface RecordingDraft {
   recordingId: string
   chunks: ChunkData[]
+  clientTranscriptSentences?: ClientTranscriptSentence[]
+  /** 端侧句子超过 5000 句上限被丢弃过：候选不完整，不能当正式结果提交。 */
+  clientTranscriptTruncated?: boolean
   startTime: number
   status: 'recording' | 'paused'
   format: string
   name: string
 }
-
 /**
  * 打开或创建 IndexedDB 数据库
  */
@@ -151,6 +154,37 @@ export const recordingIdbService = {
     })
   },
 
+  /** 原子追加定稿的端侧转写句子；与音频草稿共用一条 IndexedDB 记录。 */
+  async addTranscriptSentence(recordingId: string, sentence: ClientTranscriptSentence): Promise<void> {
+    const db = await openDB()
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction([STORE_NAME], 'readwrite')
+      const store = transaction.objectStore(STORE_NAME)
+      const request = store.get(recordingId)
+      request.onerror = () => reject(new Error(`Failed to get draft: ${request.error?.message}`))
+      request.onsuccess = () => {
+        const draft = request.result as RecordingDraft | undefined
+        if (!draft) return
+        const sentences = draft.clientTranscriptSentences ?? []
+        const duplicate = sentences.some((item) => item.begin_time === sentence.begin_time && item.end_time === sentence.end_time && item.speaker_id === sentence.speaker_id && item.text === sentence.text)
+        if (duplicate) return
+        if (sentences.length >= 5000) {
+          // 超出上限：标记候选不完整，后续 flush 会整体放弃，避免把截断内容
+          // 当成完整正式结果（交接约定「不得截断后当完整正式结果」）。
+          if (!draft.clientTranscriptTruncated) {
+            draft.clientTranscriptTruncated = true
+            store.put(draft)
+          }
+          return
+        }
+        draft.clientTranscriptSentences = [...sentences, sentence]
+        store.put(draft)
+      }
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(new Error(`Transaction failed: ${transaction.error?.message}`))
+    })
+  },
+
   /**
    * 从草稿中移除音频数据块
    * @param recordingId 录音ID
@@ -190,6 +224,25 @@ export const recordingIdbService = {
       transaction.onerror = () => {
         reject(new Error(`Transaction failed: ${transaction.error?.message}`))
       }
+    })
+  },
+
+  /** 清空已上传音频块，但保留客户端 ASR 候选和草稿元数据，供恢复后的 finalize 使用。 */
+  async clearChunks(recordingId: string): Promise<void> {
+    const db = await openDB()
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction([STORE_NAME], 'readwrite')
+      const store = transaction.objectStore(STORE_NAME)
+      const request = store.get(recordingId)
+      request.onerror = () => reject(new Error(`Failed to get draft: ${request.error?.message}`))
+      request.onsuccess = () => {
+        const draft = request.result as RecordingDraft | undefined
+        if (!draft) return
+        draft.chunks = []
+        store.put(draft)
+      }
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(new Error(`Transaction failed: ${transaction.error?.message}`))
     })
   },
 

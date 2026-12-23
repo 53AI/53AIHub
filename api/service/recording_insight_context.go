@@ -330,10 +330,11 @@ func getInsightContextFile(ctx context.Context, eid, userID, fileID int64) (*mod
 }
 
 type insightPersonalContext struct {
-	User         *model.User
-	Position     string
-	Style        string
-	CustomMemory string
+	User           *model.User
+	Position       string
+	Style          string
+	CustomMemory   string
+	SelfPersonName string
 }
 
 func loadInsightPersonalContext(ctx context.Context, eid, userID, fileID int64) insightPersonalContext {
@@ -345,6 +346,13 @@ func loadInsightPersonalContext(ctx context.Context, eid, userID, fileID int64) 
 		}
 	}
 	if memory, _ := model.GetUserMemory(eid, userID); memory != nil {
+		if memory.SelfPersonEntityID > 0 {
+			var person model.RecordingMemoryEntity
+			if err := model.DB.WithContext(ctx).Where("id = ? AND eid = ? AND owner_id = ? AND entity_type = ? AND is_deleted = ? AND merged_into_id = ?",
+				memory.SelfPersonEntityID, eid, userID, "person", false, 0).First(&person).Error; err == nil {
+				personal.SelfPersonName = person.CanonicalName
+			}
+		}
 		personal.Position = memory.Position
 		personal.Style = memory.Style
 		if items, err := memory.GetCustomMemoryItems(); err == nil {
@@ -355,7 +363,11 @@ func loadInsightPersonalContext(ctx context.Context, eid, userID, fileID int64) 
 }
 
 func (personal insightPersonalContext) formatted() string {
-	return formatPersonalBackground(personal.User, personal.Position, personal.Style, personal.CustomMemory)
+	formatted := formatPersonalBackground(personal.User, personal.Position, personal.Style, personal.CustomMemory)
+	if personal.SelfPersonName != "" {
+		formatted += "\n本人身份（已确认人物记忆）：" + personal.SelfPersonName + "；不代表本场会议已识别本人发言。"
+	}
+	return strings.TrimSpace(formatted)
 }
 
 func defaultInsightBackground(ctx context.Context, eid, userID int64, file *model.File) InsightBackground {
@@ -1039,6 +1051,8 @@ func loadMemoryRecallHistoryByTerms(ctx context.Context, eid, ownerID, currentFi
 			MemoryID:          claim.ID,
 			Kind:              claim.ClaimKind,
 			Content:           string(claim.Content),
+			SourceItemID:      claim.SourceItemID,
+			MinutesHash:       claim.MinutesHash,
 			RecallReason:      insightRecallReason(claim, terms),
 			AssertionState:    claim.AssertionState,
 			LifecycleState:    claim.LifecycleState,

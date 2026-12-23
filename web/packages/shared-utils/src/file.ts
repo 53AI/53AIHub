@@ -18,7 +18,7 @@ const FILE_TYPE_EXTENSIONS = {
  * 判断是否为 Office 文件
  */
 export const isOfficeFile = (extension: string) => {
-  return ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pdf'].includes(extension)
+  return ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pdf'].includes(extension.toLowerCase())
 }
 
 /**
@@ -68,6 +68,7 @@ export const isKKFileViewSupported = (extension: string) => {
  * 获取 Office 文件类型
  */
 export const getOfficeFileType = (extension: string) => {
+  extension = extension.toLowerCase()
   if (['doc', 'docx'].includes(extension)) {
     return 'doc'
   }
@@ -227,15 +228,15 @@ export const formatFileInfo = (fileName: string, isfolder: boolean = false): For
       const lastPart = parts[parts.length - 1]
       const secondLastPart = parts[parts.length - 2]
 
-      if (lastPart === 'md' && allExtensions.includes(secondLastPart)) {
-        file_ext = secondLastPart
+      if (lastPart.toLowerCase() === 'md' && allExtensions.includes(secondLastPart.toLowerCase())) {
+        file_ext = secondLastPart.toLowerCase()
         displayName = parts.slice(0, -1).join('.')
       } else {
-        file_ext = lastPart
+        file_ext = lastPart.toLowerCase()
         displayName = parts.slice(0, -1).join('.')
       }
     } else {
-      file_ext = parts.slice(-1)[0] || ''
+      file_ext = parts.length > 1 ? (parts[parts.length - 1] || '').toLowerCase() : ''
       displayName = file_name
     }
 

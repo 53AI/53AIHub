@@ -1,6 +1,6 @@
 import { useMemo, useCallback, useState } from "react";
 import { Button, Collapse, Tag, Tooltip } from "antd";
-import { SvgIcon, SafeImage } from "@km/shared-components-react";
+import { SvgIcon, SafeImage, IconAction } from "@km/shared-components-react";
 import { t } from "@/locales";
 import { MODEL_USE_TYPE } from "@/constants/platform/config";
 import type { ChannelGroup, ModelTypeEntry } from "../Model";
@@ -179,44 +179,41 @@ export function ModelGroup({
                       </div>
 
                       <div
-                        className={`flex items-center gap-2 group-hover:visible invisible ${group.multiple ? "flex-1 gap-1" : "gap-2"}`}
+                        className={`flex items-center ${group.multiple ? "flex-1 gap-1" : "gap-2"}`}
                       >
                         {group.multiple && <div className="flex-1" />}
-                        <Tooltip title={t("action_test")}>
-                          <Button
-                            type="link"
-                            className="px-0"
-                            loading={testResult?.loading}
-                            onClick={() =>
-                              handleModelTest({
-                                channel_id: channel.channel_id,
-                                model_id: model.value,
-                                model_name: model.label || model.value,
-                                platform_name: channel.platform_name || "",
-                                model_type: model.modelType,
-                                isVoice: String(model.modelType) === String(MODEL_USE_TYPE.VOICE),
-                              })
-                            }
-                          >
-                            <SvgIcon name="tool" width="14"></SvgIcon>
-                          </Button>
-                        </Tooltip>
-                        <Tooltip title={t("action_setting")}>
-                          <span
-                            className={`${group.multiple ? "flex-none" : ""} cursor-pointer text-placeholder`}
-                            onClick={() => handleSettingClick(model, entry)}
-                          >
-                            <SvgIcon name="config" width="14"></SvgIcon>
-                          </span>
-                        </Tooltip>
-                        <Tooltip title={t("action_delete")}>
-                          <span
-                            className={`${group.multiple ? "flex-none" : ""} cursor-pointer text-placeholder`}
-                            onClick={() => handleDeleteClick(model, entry)}
-                          >
-                            <SvgIcon name="delete" width="14"></SvgIcon>
-                          </span>
-                        </Tooltip>
+                        <IconAction
+                          variant="row"
+                          title={t("action_test")}
+                          loading={testResult?.loading}
+                          onClick={() =>
+                            handleModelTest({
+                              channel_id: channel.channel_id,
+                              model_id: model.value,
+                              model_name: model.label || model.value,
+                              platform_name: channel.platform_name || "",
+                              model_type: model.modelType,
+                              isVoice: String(model.modelType) === String(MODEL_USE_TYPE.VOICE),
+                            })
+                          }
+                        >
+                          <SvgIcon name="tool" width="14"></SvgIcon>
+                        </IconAction>
+                        <IconAction
+                          variant="row"
+                          title={t("action_setting")}
+                          onClick={() => handleSettingClick(model, entry)}
+                        >
+                          <SvgIcon name="config" width="14"></SvgIcon>
+                        </IconAction>
+                        <IconAction
+                          variant="row"
+                          danger
+                          title={t("action_delete")}
+                          onClick={() => handleDeleteClick(model, entry)}
+                        >
+                          <SvgIcon name="delete" width="14"></SvgIcon>
+                        </IconAction>
                       </div>
                     </li>
                   );

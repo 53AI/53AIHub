@@ -267,8 +267,9 @@ func HandleStatsQuery(c *gin.Context, chatRequest *ChatRequest, ctx context.Cont
 	userID := config.GetUserId(c)
 
 	// 库级权限过滤：仅统计用户可访问的知识库（未指定库时查 eid 全部库并过滤），
-	// 防止统计数字泄露无权限库的文档数量。
-	accessibleLibs, err := filterAccessibleLibraryIDsForStats(agent.Eid, userID, searchTarget.LibraryIDs)
+	// 防止统计数字泄露无权限库的文档数量；智能体公开绑定范围时跳过单用户过滤但仍严格限定绑定库。
+	skipUserPerm := shouldSkipKBUserPermission(c, agent)
+	accessibleLibs, err := filterAccessibleLibraryIDsForStats(agent.Eid, userID, searchTarget.LibraryIDs, skipUserPerm)
 	if err != nil {
 		return 0, nil, "", fmt.Errorf("库级权限过滤失败: %v", err)
 	}
@@ -276,16 +277,18 @@ func HandleStatsQuery(c *gin.Context, chatRequest *ChatRequest, ctx context.Cont
 	esClient := elasticsearch.GetGlobalClient()
 	if esClient == nil || esClient.IsDisabled() {
 		// SQL 降级：文件名 + 文件内容 LIKE 计数（内容级统计需要，否则"和XX相关"若关键词不在文件名则为 0）
-		total, files, err := statsCountViaSQL(ctx, agent.Eid, userID, keyword, accessibleLibs)
+		total, files, err := statsCountViaSQL(ctx, agent.Eid, userID, keyword, accessibleLibs, searchTarget.FileIDs, skipUserPerm)
 		return total, files, "sql", err
 	}
 	svc := elasticsearch.NewFileNameSearchService(esClient, model.DB)
-	total, files, err := svc.SearchStats(keyword, accessibleLibs, maxStatsFileList)
+	total, files, err := svc.SearchStats(agent.Eid, keyword, accessibleLibs, searchTarget.FileIDs, maxStatsFileList)
 	if err != nil {
 		return 0, nil, "es", fmt.Errorf("ES 统计检索失败: %v", err)
 	}
 	files = enrichStatsContentPreviews(ctx, files)
-	files = filterStatsFilePermission(ctx, agent.Eid, userID, files)
+	if !skipUserPerm {
+		files = filterStatsFilePermission(ctx, agent.Eid, userID, files)
+	}
 	return total, files, "es", nil
 }
 
@@ -333,7 +336,8 @@ func enrichStatsContentPreviews(ctx context.Context, files []elasticsearch.Stats
 }
 
 // filterAccessibleLibraryIDsForStats 过滤用户可访问的普通知识库（与全局搜索同口径）。
-func filterAccessibleLibraryIDsForStats(eid, userID int64, libraryIDs []int64) ([]int64, error) {
+func filterAccessibleLibraryIDsForStats(eid, userID int64, libraryIDs []int64, skipUserPerm ...bool) ([]int64, error) {
+	bypass := len(skipUserPerm) > 0 && skipUserPerm[0]
 	var libraries []model.Library
 	query := model.DB.Where("eid = ?", eid)
 	if len(libraryIDs) > 0 {
@@ -341,6 +345,16 @@ func filterAccessibleLibraryIDsForStats(eid, userID int64, libraryIDs []int64) (
 	}
 	if err := query.Find(&libraries).Error; err != nil {
 		return nil, err
+	}
+	if bypass {
+		accessible := make([]int64, 0, len(libraries))
+		for _, library := range libraries {
+			if library.LibraryKind != model.LIBRARY_KIND_REGULAR {
+				continue
+			}
+			accessible = append(accessible, library.ID)
+		}
+		return accessible, nil
 	}
 	resolver, err := common.NewPermissionResolver(eid, userID)
 	if err != nil {
@@ -387,16 +401,19 @@ func filterStatsFilePermission(ctx context.Context, eid, userID int64, files []e
 
 // statsCountViaSQL SQL 降级：文件名（path）或文件内容（file_bodies.content）LIKE 计数。
 // 必须匹配内容，否则"和基金相关的文档"在关键词不在文件名（如"FOF"产品名）时误报 0。
-func statsCountViaSQL(ctx context.Context, eid, userID int64, keyword string, libraryIDs []int64) (int64, []elasticsearch.StatsSearchResult, error) {
+func statsCountViaSQL(ctx context.Context, eid, userID int64, keyword string, libraryIDs []int64, fileIDs []int64, skipUserPerm ...bool) (int64, []elasticsearch.StatsSearchResult, error) {
 	if keyword == "" {
 		return 0, nil, fmt.Errorf("检索关键词为空")
 	}
 	like := "%" + keyword + "%"
-	base := model.DB.Model(&model.File{}).
+	base := model.DB.WithContext(ctx).Model(&model.File{}).
 		Where("eid = ? AND is_deleted = ? AND type = ?", eid, false, model.FILE_TYPE_FILE).
 		Where("(path LIKE ? OR EXISTS(SELECT 1 FROM file_bodies WHERE file_bodies.file_id = files.id AND file_bodies.content LIKE ?))", like, like)
 	if len(libraryIDs) > 0 {
 		base = base.Where("library_id IN ?", libraryIDs)
+	}
+	if len(fileIDs) > 0 {
+		base = base.Where("id IN ?", fileIDs)
 	}
 
 	var total int64
@@ -423,8 +440,10 @@ func statsCountViaSQL(ctx context.Context, eid, userID int64, keyword string, li
 	}
 	// 回填文件正文预览（file_bodies.content），与 ES 路径一致
 	out = enrichStatsContentPreviews(ctx, out)
-	// 文件级权限过滤（无查看权限的文件剔除）
-	out = filterStatsFilePermission(ctx, eid, userID, out)
+	// 文件级权限过滤（无查看权限的文件剔除；智能体公开绑定跳过单用户过滤）
+	if !(len(skipUserPerm) > 0 && skipUserPerm[0]) {
+		out = filterStatsFilePermission(ctx, eid, userID, out)
+	}
 	return total, out, nil
 }
 

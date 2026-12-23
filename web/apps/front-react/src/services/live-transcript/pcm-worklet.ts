@@ -6,9 +6,10 @@
  * registerProcessor 是运行时全局，但 TS lib.dom 不含 AudioWorkletGlobalScope
  * 声明，这里自行声明。
  *
- * 重采样两路径（输入采样率 = AudioContext.sampleRate），逻辑全部内联在
- * process 中——实测（Windows + Vite dev）拆成实例方法会导致 processor
- * 静默不实例化（process 从不被调用、无 processorerror），勿拆：
+ * 重采样两路径（输入采样率 = AudioContext.sampleRate），逻辑内联在 process
+ * 中——实测（Windows + Vite dev）抽成实例 helper 会导致 processor 静默不实例化
+ * （process 从不被调用、无 processorerror），勿拆。flush/pause 控制逻辑内联在
+ * constructor 的 port handler 中，不抽成实例方法：
  *   - 整数倍（48000/3=16000）：整除平均抽取（简单低通抗混叠，POC 实测路径）
  *   - 非整数倍（如 44100，AudioContext 48k 不被支持时的降级路径）：相位步进
  *     线性插值，精确到 16kHz（Math.round(44100/16000)=3 会输出 14700Hz，
@@ -37,8 +38,51 @@ class PcmDownsampleWorklet extends AudioWorkletProcessor {
   private outLen = 0
   private buf = new Float32Array(8192)
   private bufLen = 0
+  private paused = false
+
+  constructor() {
+    super()
+    this.port.onmessage = (event: MessageEvent<{ type: string }>) => {
+      const type = event.data?.type
+      const requestId = (event.data as { requestId?: number } | undefined)?.requestId
+      if (type === 'resume') {
+        this.paused = false
+        this.port.postMessage({ type: 'resumed' })
+        return
+      }
+      if (type !== 'flush' && type !== 'pause') return
+
+      // process() 只发送满 OUT_CHUNK 的块。结束/暂停时把不足一块的有效
+      // 输出也发出去，再发 ack；主线程收到 ack 时，前面的 PCM 已按端口顺序到达。
+      if (this.isIntegerRatio) {
+        const outChunk = Math.floor(this.bufLen / this.ratio)
+        if (outChunk > 0) {
+          const out = new Float32Array(outChunk)
+          for (let i = 0; i < outChunk; i++) {
+            let sum = 0
+            const base = i * this.ratio
+            for (let j = 0; j < this.ratio; j++) sum += this.buf[base + j]
+            out[i] = sum / this.ratio
+          }
+          this.port.postMessage(out, [out.buffer])
+        }
+      } else if (this.outLen > 0) {
+        const out = this.outBuf.slice(0, this.outLen)
+        this.port.postMessage(out, [out.buffer])
+      }
+
+      // 非整数倍路径最后不足一个插值区间的输入样本没有可用上界，不能外推。
+      // 其余已计算的 outBuf 已全部发送；清空残留，避免暂停期间的音频跨段混入。
+      this.bufLen = 0
+      this.phase = 0
+      this.outLen = 0
+      this.paused = true
+      this.port.postMessage({ type: type === 'pause' ? 'paused' : 'flushed', requestId })
+    }
+  }
 
   process(inputs: Float32Array[][]): boolean {
+    if (this.paused) return true
     const input = inputs[0]?.[0]
     if (!input || input.length === 0) return true
 
@@ -103,3 +147,5 @@ class PcmDownsampleWorklet extends AudioWorkletProcessor {
 }
 
 registerProcessor('pcm-downsample-worklet', PcmDownsampleWorklet)
+
+export {}

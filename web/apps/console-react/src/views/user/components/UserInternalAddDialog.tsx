@@ -92,7 +92,7 @@ export default function UserInternalAddDialog({
       const failed = res?.data?.failed || res?.failed || [];
       if (failed && failed.length > 0) {
         const registerList = failed
-          .filter((item: any) => item.existing_type == 1)
+          .filter((item: any) => Number(item.existing_type) === 1)
           .map((item: any) => {
             const data =
               users.find((u: any) => u.username === item.username) || {};
@@ -101,7 +101,7 @@ export default function UserInternalAddDialog({
 
         // 处理非注册用户的已存在账号（如站点创建者）
         const otherExistingList = failed.filter(
-          (item: any) => item.existing_type != 1
+          (item: any) => Number(item.existing_type) !== 1
         );
 
         // 如果有非注册用户的已存在账号，显示错误提示

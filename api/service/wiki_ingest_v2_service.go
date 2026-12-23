@@ -34,8 +34,9 @@ type WikiIngestV2Service struct {
 	dedup                  *WikiDedupService
 	index                  *WikiIndexIntroService
 	pageUpdateBatchAcquire wikiPageUpdateBatchAcquire
-	identitySemanticSearch func(context.Context, *gorm.DB, int64, int64, WikiDedupItem) ([]int64, error)
-	identityESearch        func(context.Context, int64, int64, WikiDedupItem) ([]int64, error)
+	identitySemanticSearch    func(context.Context, *gorm.DB, int64, int64, WikiDedupItem) ([]int64, error)
+	identityESearch           func(context.Context, int64, int64, WikiDedupItem) ([]int64, error)
+	reduceSlugUpdatesForTest  func(context.Context, int64, int64, int64, string, []WikiSlugUpdate) (bool, error)
 }
 
 type WikiIngestV2MapDocumentInput struct {
@@ -239,6 +240,16 @@ func (s *WikiIngestV2Service) mapDocument(ctx context.Context, in WikiIngestV2Ma
 		} else {
 			citations, discovered = citation.citations, citation.discovered
 			attachWikiCitationSources(candidates, citations)
+			attachWikiCitationSources(discovered, citations)
+			if len(discovered) > 0 {
+				candidates = mergeWikiIngestV2Candidates(candidates, discovered)
+				normalized, normalizeErr := s.deduplicateWikiCandidates(ctx, in, candidates)
+				if normalizeErr != nil {
+					return nil, nil, normalizeErr
+				}
+				candidates = normalized
+				discovered = nil
+			}
 			if len(citation.chunks) > 0 {
 				chunks = citation.chunks
 			}
@@ -297,6 +308,7 @@ func (s *WikiIngestV2Service) deduplicateWikiCandidates(ctx context.Context, in 
 	}
 
 	newItems := make([]WikiDedupItem, 0, len(candidates))
+	candidateBySlug := make(map[string]wikiIngestV2Candidate, len(candidates))
 	for _, candidate := range candidates {
 		slug := strings.TrimSpace(candidate.Slug)
 		if slug == "" {
@@ -305,104 +317,70 @@ func (s *WikiIngestV2Service) deduplicateWikiCandidates(ctx context.Context, in 
 		newItems = append(newItems, WikiDedupItem{
 			Slug:        slug,
 			Type:        candidate.PageType,
+			EntityType:  candidate.EntityType,
 			Name:        candidate.Name,
 			Description: candidate.Description,
 			Aliases:     append([]string(nil), candidate.Aliases...),
 		})
+		if _, exists := candidateBySlug[slug]; !exists {
+			candidateBySlug[slug] = candidate
+		}
 	}
 	if len(newItems) == 0 {
 		return candidates, nil
 	}
 
 	merges := make(map[string]string)
-	for i, item := range newItems {
-		// 同批次同类型、标题完全相同的候选确定性归并，避免依赖 LLM 是否返回 merges。
-		name := normalizeWikiDedupTitle(item.Name)
-		if name != "" {
-			for _, prior := range newItems[:i] {
-				if prior.Type != item.Type || normalizeWikiDedupTitle(prior.Name) != name {
-					continue
-				}
-				target := prior.Slug
-				if resolved := merges[target]; resolved != "" {
-					target = resolved
-				}
-				merges[item.Slug] = target
-				break
-			}
-			if merges[item.Slug] != "" {
-				continue
-			}
-		}
+	existingPages, err := s.loadWikiDedupExistingPages(ctx, in.Eid, in.LibraryID, newItems)
+	if err != nil {
+		return nil, err
+	}
 
-		existingPages, err := s.loadWikiDedupExistingPages(ctx, in.Eid, in.LibraryID, []WikiDedupItem{item})
-		if err != nil {
-			return nil, err
-		}
-		// 唯一的历史同名词条是明确身份匹配；只在存在多个同名页面时交给 LLM 消歧。
-		name = normalizeWikiDedupTitle(item.Name)
-		var exactTitleMatches []WikiDedupPage
-		if name != "" {
-			for _, page := range existingPages {
-				if normalizeWikiDedupTitle(page.Title) == name {
-					exactTitleMatches = append(exactTitleMatches, page)
-				}
-			}
-		}
-		if len(exactTitleMatches) == 1 {
-			merges[item.Slug] = exactTitleMatches[0].Slug
-			logger.Infof(ctx, "【Wiki去重】候选词条与已有词条标题完全匹配，直接复用已有页面：新候选=%s，已有页面=%s", item.Slug, exactTitleMatches[0].Slug)
-			continue
-		}
-		for _, prior := range newItems[:i] {
-			if prior.Type != item.Type || !wikiIdentityNamesOverlap(item, prior) {
-				continue
-			}
-			target := prior.Slug
-			if resolved := merges[target]; resolved != "" {
-				target = resolved
-			}
-			found := false
-			for _, page := range existingPages {
-				if page.Slug == target {
-					found = true
-					break
-				}
-			}
-			if !found && target != item.Slug {
-				if len(existingPages) == 20 {
-					existingPages = existingPages[:19]
-				}
-				existingPages = append(existingPages, WikiDedupPage{Slug: target, Type: prior.Type, Title: prior.Name, Summary: prior.Description, Aliases: prior.Aliases})
-			}
-		}
-		if len(existingPages) == 0 {
-			continue
-		}
+	// 名称相同只是候选召回信号，不直接证明实体相同。整批候选统一交给身份消歧，
+	// 由名称、实体类型、描述和来源证据决定是否归一。
+	if len(existingPages) > 0 || len(newItems) > 1 {
 		resolved, err := s.dedup.PlanDedup(ctx, WikiDedupInput{
-			NewItems:      []WikiDedupItem{item},
+			NewItems:      newItems,
 			ExistingPages: existingPages,
 		})
 		if err != nil {
-			logger.Warnf(ctx, "【Wiki生成】候选 %s 消歧失败，保留独立词条继续生成：%v", item.Slug, err)
-			continue
-		}
-		for source, target := range resolved {
-			merges[source] = target
+			logger.Warnf(ctx, "【Wiki生成】本批候选语义归一失败，保留独立词条继续生成：%v", err)
+		} else {
+			for source, target := range resolved {
+				merges[source] = target
+			}
 		}
 	}
 	if len(merges) == 0 {
 		return candidates, nil
 	}
 
+	canonicalNames := make(map[string]string, len(candidateBySlug)+len(existingPages))
+	for slug, candidate := range candidateBySlug {
+		canonicalNames[slug] = candidate.Name
+	}
+	for _, page := range existingPages {
+		if strings.TrimSpace(page.Title) != "" {
+			canonicalNames[page.Slug] = page.Title
+		}
+	}
+
 	mergedBySlug := make(map[string]wikiIngestV2Candidate, len(candidates))
 	for _, candidate := range candidates {
-		finalSlug := strings.TrimSpace(candidate.Slug)
-		if replacement, ok := merges[finalSlug]; ok && strings.TrimSpace(replacement) != "" {
-			finalSlug = strings.TrimSpace(replacement)
+		originalSlug := strings.TrimSpace(candidate.Slug)
+		finalSlug, resolved := resolveWikiDedupSlug(originalSlug, merges)
+		if !resolved {
+			finalSlug = originalSlug
 		}
 		if finalSlug == "" {
 			continue
+		}
+		if finalSlug != originalSlug {
+			canonicalName := strings.TrimSpace(canonicalNames[finalSlug])
+			candidate.Aliases = mergeWikiIdentityAliases(canonicalName, candidate.Aliases, []string{candidate.Name})
+			if canonicalName != "" {
+				candidate.Name = canonicalName
+			}
 		}
 		candidate.Slug = finalSlug
 		if existing, ok := mergedBySlug[finalSlug]; ok {
@@ -411,10 +389,10 @@ func (s *WikiIngestV2Service) deduplicateWikiCandidates(ctx context.Context, in 
 		}
 		mergedBySlug[finalSlug] = candidate
 	}
+
 	if len(mergedBySlug) == 0 {
 		return candidates, nil
 	}
-
 	slugs := make([]string, 0, len(mergedBySlug))
 	for slug := range mergedBySlug {
 		slugs = append(slugs, slug)
@@ -432,14 +410,74 @@ func normalizeWikiDedupTitle(title string) string {
 	return strings.ToLower(strings.TrimSpace(title))
 }
 
+func resolveWikiDedupSlug(slug string, merges map[string]string) (string, bool) {
+	current := slug
+	seen := make(map[string]struct{}, len(merges))
+	for {
+		if _, exists := seen[current]; exists {
+			return slug, false
+		}
+		seen[current] = struct{}{}
+		target, ok := merges[current]
+		if !ok {
+			return current, true
+		}
+		target = strings.TrimSpace(target)
+		if target == "" {
+			return slug, false
+		}
+		current = target
+	}
+}
+
+func mergeWikiIdentityAliases(canonicalName string, groups ...[]string) []string {
+	seen := make(map[string]struct{})
+	if key := normalizeWikiDedupTitle(canonicalName); key != "" {
+		seen[key] = struct{}{}
+	}
+	var aliases []string
+	for _, group := range groups {
+		for _, alias := range group {
+			alias = strings.TrimSpace(alias)
+			key := normalizeWikiDedupTitle(alias)
+			if key == "" {
+				continue
+			}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			aliases = append(aliases, alias)
+		}
+	}
+	return aliases
+}
 func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, eid, libraryID int64, items []WikiDedupItem) ([]WikiDedupPage, error) {
 	if s.db == nil {
 		return nil, nil
 	}
-	const candidateLimit = 20
+	const candidateLimitPerItem = 20
+	const lexicalLimitPerItem = 12
+	candidateLimit := candidateLimitPerItem * len(items)
 	var existing []WikiDedupPage
-	seen := make(map[string]bool)
+	existingIndex := make(map[string]int, candidateLimit)
+	addPage := func(page model.WikiPage, names []string) {
+		if index, ok := existingIndex[page.Slug]; ok {
+			existing[index].Aliases = mergeWikiStringSlices(wikiIdentityRankAliases(page.Aliases, names), existing[index].Aliases)
+			return
+		}
+		if len(existing) >= candidateLimit {
+			return
+		}
+		existingIndex[page.Slug] = len(existing)
+		existing = append(existing, WikiDedupPage{
+			Slug: page.Slug, Title: page.Title, Summary: page.Summary, Type: page.PageType,
+			Aliases: wikiIdentityRankAliases(page.Aliases, names),
+		})
+	}
+
 	for _, item := range items {
+		itemStartCount := len(existing)
 		// 先独立查询精确标题和 Slug，避免别名候选达到上限后挤掉真正的同名页面。
 		// 同名结果可能不止一个，因此保留全部候选交给后续的歧义判断。
 		names := append([]string{item.Slug, item.Name}, item.Aliases...)
@@ -448,11 +486,11 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 			if err := s.db.WithContext(ctx).Model(&model.WikiPage{}).
 				Select("id", "slug", "title", "summary", "page_type", "aliases").
 				Where("eid = ? AND library_id = ? AND status = ? AND page_type = ?", eid, libraryID, model.WikiPageStatusActive, item.Type).
-				Where("LOWER(TRIM(title)) = ?", title).Order("id ASC").Limit(candidateLimit).Find(&exactPages).Error; err != nil {
+				Where("LOWER(TRIM(title)) = ?", title).Order("id ASC").Limit(candidateLimitPerItem).Find(&exactPages).Error; err != nil {
 				return nil, fmt.Errorf("retrieve exact wiki title matches: %w", err)
 			}
 		}
-		if slug := strings.TrimSpace(item.Slug); slug != "" && len(exactPages) < candidateLimit {
+		if slug := strings.TrimSpace(item.Slug); slug != "" && len(exactPages) < candidateLimitPerItem {
 			var slugPages []model.WikiPage
 			if err := s.db.WithContext(ctx).Model(&model.WikiPage{}).
 				Select("id", "slug", "title", "summary", "page_type", "aliases").
@@ -471,11 +509,9 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 			exactPages = append(exactPages, slugPages...)
 		}
 		for _, page := range exactPages {
-			if !seen[page.Slug] && len(existing) < candidateLimit {
-				seen[page.Slug] = true
-				existing = append(existing, WikiDedupPage{Slug: page.Slug, Title: page.Title, Summary: page.Summary, Type: page.PageType, Aliases: wikiIdentityRankAliases(page.Aliases, names)})
-			}
+			addPage(page, names)
 		}
+
 		var esIDs []int64
 		if s.identityESearch != nil {
 			ids, esErr := s.identityESearch(ctx, eid, libraryID, item)
@@ -485,11 +521,7 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 				esIDs = ids
 			}
 		}
-		const lexicalLimit = 12
-		for pass := 0; pass < 2 && len(existing) < lexicalLimit; pass++ {
-			if pass == 1 && len(esIDs) > 0 {
-				break
-			}
+		for pass := 0; pass < 2 && len(existing)-itemStartCount < lexicalLimitPerItem; pass++ {
 			var match *gorm.DB
 			for _, value := range names {
 				name := strings.ToLower(strings.TrimSpace(value))
@@ -518,35 +550,30 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 				Where("eid = ? AND library_id = ? AND status = ? AND page_type = ?", eid, libraryID, model.WikiPageStatusActive, item.Type).
 				Where(match).
 				Order(gorm.Expr("CASE WHEN LOWER(TRIM(title)) = ? THEN 0 WHEN LOWER(TRIM(slug)) = ? THEN 1 ELSE 2 END, id ASC", normalizeWikiDedupTitle(item.Name), normalizeWikiDedupTitle(item.Slug))).
-				Limit(lexicalLimit - len(existing)).Find(&pages).Error; err != nil {
+				Limit(lexicalLimitPerItem - (len(existing) - itemStartCount)).Find(&pages).Error; err != nil {
 				return nil, fmt.Errorf("retrieve wiki identity candidates: %w", err)
 			}
 			for _, page := range pages {
-				if !seen[page.Slug] {
-					seen[page.Slug] = true
-					existing = append(existing, WikiDedupPage{Slug: page.Slug, Title: page.Title, Summary: page.Summary, Type: page.PageType, Aliases: wikiIdentityRankAliases(page.Aliases, names)})
-				}
+				addPage(page, names)
 			}
 		}
+
 		// ES 词法候选经过数据库重新确认身份范围，避免依赖 ES 中可能滞后的元数据。
 		if len(esIDs) > 0 && len(existing) < candidateLimit {
-			ids := esIDs
 			var pages []model.WikiPage
 			if err := s.db.WithContext(ctx).Model(&model.WikiPage{}).
 				Select("id", "slug", "title", "summary", "page_type", "aliases").
-				Where("eid = ? AND library_id = ? AND status = ? AND page_type = ? AND id IN ?", eid, libraryID, model.WikiPageStatusActive, item.Type, ids).
-				Limit(candidateLimit).Find(&pages).Error; err != nil {
+				Where("eid = ? AND library_id = ? AND status = ? AND page_type = ? AND id IN ?", eid, libraryID, model.WikiPageStatusActive, item.Type, esIDs).
+				Limit(candidateLimitPerItem).Find(&pages).Error; err != nil {
 				return nil, err
 			}
 			byID := make(map[int64]model.WikiPage, len(pages))
 			for _, page := range pages {
 				byID[page.ID] = page
 			}
-			for _, id := range ids {
-				page, ok := byID[id]
-				if ok && !seen[page.Slug] && len(existing) < candidateLimit {
-					seen[page.Slug] = true
-					existing = append(existing, WikiDedupPage{Slug: page.Slug, Title: page.Title, Summary: page.Summary, Type: page.PageType, Aliases: wikiIdentityRankAliases(page.Aliases, names)})
+			for _, id := range esIDs {
+				if page, ok := byID[id]; ok {
+					addPage(page, names)
 				}
 			}
 		}
@@ -558,7 +585,7 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 				var pages []model.WikiPage
 				if err := s.db.WithContext(ctx).Select("id", "slug", "title", "summary", "page_type", "aliases").
 					Where("eid = ? AND library_id = ? AND status = ? AND page_type = ? AND id IN ?", eid, libraryID, model.WikiPageStatusActive, item.Type, ids).
-					Limit(candidateLimit).Find(&pages).Error; err != nil {
+					Limit(candidateLimitPerItem).Find(&pages).Error; err != nil {
 					return nil, err
 				}
 				byID := make(map[int64]model.WikiPage, len(pages))
@@ -566,10 +593,8 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 					byID[page.ID] = page
 				}
 				for _, id := range ids {
-					page, ok := byID[id]
-					if ok && !seen[page.Slug] && len(existing) < candidateLimit {
-						seen[page.Slug] = true
-						existing = append(existing, WikiDedupPage{Slug: page.Slug, Title: page.Title, Summary: page.Summary, Type: page.PageType, Aliases: wikiIdentityRankAliases(page.Aliases, names)})
+					if page, ok := byID[id]; ok {
+						addPage(page, names)
 					}
 				}
 			}
@@ -577,7 +602,6 @@ func (s *WikiIngestV2Service) loadWikiDedupExistingPages(ctx context.Context, ei
 	}
 	return existing, nil
 }
-
 func (s *WikiIngestV2Service) extractCandidateSlugs(ctx context.Context, in WikiIngestV2MapDocumentInput, content string, previousSlugs string) ([]wikiIngestV2Candidate, error) {
 	prompt, err := s.prompts.Render(WikiCandidateSlugPrompt, map[string]any{
 		"Content":             content,
@@ -960,37 +984,22 @@ func buildWikiIngestV2SlugUpdates(
 }
 
 func buildWikiCitationResults(candidates []wikiIngestV2Candidate, citations map[string][]string) []WikiIngestV2CitationResult {
-	if len(citations) == 0 {
-		return nil
-	}
-
-	candidateBySlug := make(map[string]wikiIngestV2Candidate, len(candidates))
+	results := make([]WikiIngestV2CitationResult, 0, len(candidates))
 	for _, candidate := range candidates {
-		candidateBySlug[candidate.Slug] = candidate
-	}
-
-	slugs := make([]string, 0, len(citations))
-	for slug := range citations {
-		slugs = append(slugs, slug)
-	}
-	sort.Strings(slugs)
-
-	results := make([]WikiIngestV2CitationResult, 0, len(slugs))
-	for _, slug := range slugs {
-		candidate, ok := candidateBySlug[slug]
-		if !ok {
+		sourceChunks := dedupeWikiChunkRefs(append(append([]string(nil), candidate.SourceChunks...), citations[candidate.Slug]...))
+		if len(sourceChunks) == 0 {
 			continue
 		}
 		results = append(results, WikiIngestV2CitationResult{
-			Slug:         slug,
+			Slug:         candidate.Slug,
 			PageType:     candidate.PageType,
 			Title:        candidate.Name,
-			SourceChunks: dedupeWikiChunkRefs(citations[slug]),
+			SourceChunks: sourceChunks,
 		})
 	}
+	sort.Slice(results, func(i, j int) bool { return results[i].Slug < results[j].Slug })
 	return results
 }
-
 func renderWikiSummarySlugListing(candidates []wikiIngestV2Candidate) string {
 	if len(candidates) == 0 {
 		return "(none)"
@@ -1206,13 +1215,16 @@ func mergeWikiIngestV2Candidate(primary wikiIngestV2Candidate, discovered wikiIn
 	if strings.TrimSpace(merged.Name) == "" {
 		merged.Name = discovered.Name
 	}
+	if strings.TrimSpace(merged.EntityType) == "" {
+		merged.EntityType = discovered.EntityType
+	}
 	if strings.TrimSpace(merged.Description) == "" {
 		merged.Description = discovered.Description
 	}
 	if strings.TrimSpace(merged.Details) == "" {
 		merged.Details = discovered.Details
 	}
-	merged.Aliases = mergeWikiStringSlices(primary.Aliases, discovered.Aliases)
+	merged.Aliases = mergeWikiIdentityAliases(merged.Name, primary.Aliases, discovered.Aliases, []string{discovered.Name})
 	merged.SourceChunks = dedupeWikiChunkRefs(append(append([]string(nil), primary.SourceChunks...), discovered.SourceChunks...))
 	return merged
 }

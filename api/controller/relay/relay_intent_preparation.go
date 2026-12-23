@@ -66,7 +66,7 @@ func prepareIntentRoutingPrerequisites(
 }
 
 func shouldSkipIntentClassification(request *ChatRequest, agent *model.Agent) bool {
-	return agent.AgentUsage == model.AgentUsageHub || (request.DatasetIsSoloDocument() && !service.IsAuthorizedDiscussionAgent(agent))
+	return !agentSupportsKnowledgeRAG(agent) || (request.DatasetIsSoloDocument() && !service.IsAuthorizedDiscussionAgent(agent))
 }
 
 func currentIntentAttachmentTypes(request *ChatRequest, agent *model.Agent) []string {

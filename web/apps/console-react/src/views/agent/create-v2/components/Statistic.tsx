@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Table, Select, Button, Tag, Spin, Tooltip } from "antd";
+import { Table, Select, Button, Tag, Spin, Tooltip, message } from "antd";
 import { t } from "@/locales";
 import { SvgIcon, Search, IconAction } from "@km/shared-components-react";
 import recordApi from "@/api/modules/record";
@@ -18,6 +18,7 @@ import {
     SOURCE_TYPE,
 } from "@/api/modules/record/types";
 import { getLastTimeAsDay } from "@km/shared-utils";
+import { useExportTask } from "@/hooks/useExportTask";
 
 interface StatisticProps {
   agentId?: string | number;
@@ -27,7 +28,6 @@ interface StatisticProps {
 }
 
 const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, showCleanFilter = true, showStatusFilter = true }) => {
-  const [loading, setLoading] = useState(false);
   const detailRef = useRef<DetailRef>(null);
 
   const [recordList, setRecordList] = useState({
@@ -89,6 +89,33 @@ const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, 
   const userListRef = useRef<Record<number, string>>({});
   const [isClearIconAvailable, setIsClearIconAvailable] = useState(false);
   const [askerClearKey, setAskerClearKey] = useState(0);
+  const { exporting, startExport } = useExportTask();
+
+  // 按当前筛选条件导出全部问答数据
+  const handleExport = () => {
+    if (!tableTotal) {
+      message.info(t("search-export.no_data"));
+      return;
+    }
+    startExport({
+      type: "data",
+      agent_id: String(agentId ?? ""),
+      uid: detailedForm.uid ?? undefined,
+      filters: {
+        keyword: detailedForm.keyword || undefined,
+        thinking_mode: detailedForm.thinking_mode || undefined,
+        response_status: detailedForm.response_status || undefined,
+        knowledge_type:
+          detailedForm.knowledge_type && detailedForm.knowledge_type !== 0
+            ? String(detailedForm.knowledge_type)
+            : undefined,
+        source: detailedForm.source || undefined,
+        start_date: detailedDateValue[0],
+        end_date: detailedDateValue[1],
+      },
+    });
+  };
+
   // 获取默认日期范围的辅助函数
   const getDefaultDateRange = (): [number, number] => {
     const endDate = new Date();
@@ -116,11 +143,14 @@ const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, 
     userListRef.current = userMap;
   };
 
-  const loadRecordStats = async (source?: string | null) => {
-    if (statisticsDateValue.length === 0) return;
+  const loadRecordStats = async (
+    source?: string | null,
+    dates = statisticsDateValue,
+  ) => {
+    if (!dates || dates.length === 0) return;
     const recordStats = await recordApi.getMessageStats({
-      start_date: Math.floor(statisticsDateValue[0] / 1000),
-      end_date: Math.floor(statisticsDateValue[1] / 1000),
+      start_date: Math.floor(dates[0] / 1000),
+      end_date: Math.floor(dates[1] / 1000),
       agent_id: agentId || undefined,
       source: source || undefined,
     });
@@ -355,6 +385,7 @@ const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, 
     {
       title: t("operation"),
       key: "operation",
+      align: "right" as const,
       width: 60,
       render: (_: any, record: RecordDisplayItem, index: number) => (
         <IconAction
@@ -380,8 +411,9 @@ const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, 
             valueFormat={(date: Date) => new Date(date).getTime()}
             onChange={(value) => {
               if (value && value.length === 2) {
-                setStatisticsDateValue(value as [number, number]);
-                loadRecordStats();
+                const newDates = value as [number, number];
+                setStatisticsDateValue(newDates);
+                loadRecordStats(undefined, newDates);
               }
             }}
           />
@@ -519,6 +551,15 @@ const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, 
               </Button>
             )
           }
+          <Button
+            className="flex-none"
+            icon={<SvgIcon name="download-one" width="16px" />}
+            loading={exporting}
+            disabled={!tableTotal}
+            onClick={handleExport}
+          >
+            {t("search-export.export")}
+          </Button>
         </div>
         <Spin spinning={tableLoading}>
           <div className="flex-1 overflow-y-auto bg-white rounded-lg mt-4">
@@ -536,7 +577,6 @@ const WorkAIStatistic: React.FC<StatisticProps> = ({ agentId, showSourceFilter, 
                 total: tableTotal,
                 pageSize: detailedForm.limit,
                 current: Math.floor(detailedForm.offset / detailedForm.limit) + 1,
-                showSizeChanger: true,
                 showTotal: (total) => t("table_footer_text", { total }),
                 onChange: (page, pageSize) => {
                   if (pageSize !== detailedForm.limit) {

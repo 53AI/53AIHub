@@ -608,6 +608,13 @@ func ResolveModelConfig(channelType int, channelConfig, modelName string) (Model
 		if !config.APIFormatConfigured && catalogMeta.UpstreamAPIFormat != "" && (channelType != channeltype.Azure || config.BaseModelID != "") {
 			config.UpstreamAPIFormat = catalogMeta.UpstreamAPIFormat
 		}
+		// 存量脏数据修正：显式 chat_completions 却带 web_search 时，若目录声明该模型支持 responses+web_search，
+		// 按目录能力纠正为 responses，避免旧 config 盖住目录能力导致原生联网搜索不可用。
+		if config.APIFormatConfigured && config.UpstreamAPIFormat != APIFormatResponses &&
+			config.EnabledTools["web_search"] && (channelType != channeltype.Azure || config.BaseModelID != "") &&
+			catalogMeta.UpstreamAPIFormat == APIFormatResponses && slices.Contains(catalogMeta.EnabledTools, "web_search") {
+			config.UpstreamAPIFormat = APIFormatResponses
+		}
 	}
 	if !hasEnabledTools(config) && (channelType != channeltype.Azure || config.BaseModelID != "") {
 		if catalogMeta != nil {

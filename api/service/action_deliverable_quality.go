@@ -12,7 +12,7 @@ func actionDeliverableQualityGuidance(op actionsystem.ActionOpportunity, plan ac
 	purpose := strings.Join([]string{op.Objective, plan.Objective, contract.Title}, " ")
 	requirements := []string{
 		"优先解决本次经营问题，先给能支持实际使用的结论；以用户确认的行动目标、交付物和验收标准为准，不扩展无关主题。",
-		"区分已核实事实、业务判断、假设与数据缺口；任何未取得的成本、客户数据、金额或结论不得编造，重要判断说明依据与适用条件。",
+		"交付内容必须贴合本次具体客户、事项或项目及真实使用场景，明确给谁用、解决哪一步问题；使用者或关键事实不明时标注待确认，不用泛化策略替代。区分已核实事实、业务判断、假设与数据缺口；未取得的数据和结论不得编造，重要判断说明依据与适用条件。",
 		"对重要取舍提供可执行的替代选项、限制和需要负责人确认的事项；老板的既有判断是决策参考而不是不可质疑的事实。",
 	}
 	switch contract.Format {

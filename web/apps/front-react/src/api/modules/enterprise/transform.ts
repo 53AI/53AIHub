@@ -40,8 +40,8 @@ export const getFormatEnterpriseData = (info = {}) => {
   data.apply_id = data.apply.apply_id || data.apply.id || ''
   data.apply_name = data.apply.enterprise_name || ''
   data.name = data.name || data.enterprise.display_name || data.apply_name || ''
-  data.is_process = data.apply.status == 0
-  data.is_reject = data.apply.status == 2
+  data.is_process = data.apply.status === 0
+  data.is_reject = data.apply.status === 2
   data.reject_reason = data.apply.reject_reason || data.apply.reason || ''
   data.expired_time = data.apply.expired_time || 0
   data.is_expired = data.expired_time ? data.expired_time < Date.now() : false

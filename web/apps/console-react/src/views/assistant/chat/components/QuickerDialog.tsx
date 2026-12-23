@@ -11,7 +11,7 @@ import { deepCopy } from "@/utils";
 import promptApi from "@/api/modules/prompt";
 import { Sortable } from "@km/shared-components-react";
 import { SvgIcon } from "@km/shared-components-react";
-import PromptInput from "@/components/Prompt/input";
+import { PromptInput } from "@km/shared-components-react";
 
 export interface QuickerDialogRef {
   open: (group: any, list: any[]) => void;
@@ -139,7 +139,7 @@ export const QuickerDialog = forwardRef<QuickerDialogRef, QuickerDialogProps>(
     const handleSave = async () => {
       try {
         await form.validateFields();
-      } catch (err) {
+      } catch (_err) {
         const values = form.getFieldsValue();
         if (!values.content?.trim()) {
           message.warning(t("form.slide_empty_tip"));
@@ -297,6 +297,7 @@ export const QuickerDialog = forwardRef<QuickerDialogRef, QuickerDialogProps>(
                   placeholder="请输入指令"
                   showLine
                   wordWrap
+                  t={t}
                   className="h-[310px] border rounded bg-[#FAFBFC]"
                 />
               </Form.Item>

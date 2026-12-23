@@ -16,6 +16,7 @@ type WikiCandidateSlugBatch struct {
 
 type WikiDiscoveredSlug struct {
 	Type         string   `json:"type"`
+	EntityType   string   `json:"entity_type,omitempty"`
 	Name         string   `json:"name"`
 	Slug         string   `json:"slug"`
 	Aliases      []string `json:"aliases"`

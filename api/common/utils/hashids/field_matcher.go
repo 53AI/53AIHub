@@ -16,6 +16,7 @@ var DefaultIDFieldMatcher = &IDFieldMatcher{
 	exactPatterns: []string{
 		"id",
 		"related_entity_id",
+		"relation_id",
 		// "user_id",
 		// "userId",
 		"agent_id",
@@ -51,6 +52,9 @@ var DefaultIDFieldMatcher = &IDFieldMatcher{
 		"current_version_id",
 		"retry_task_ids",
 		"file_id",
+		"rule_id",
+		"after_file_id",
+		"next_after_file_id",
 		"fileId",
 		"document_id",
 		"documentId",

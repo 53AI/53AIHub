@@ -23,13 +23,10 @@ interface TranscriptPanelProps {
   initialLoadDone: boolean
   /** 是否正在生成 */
   generating: boolean
+  /** 转写来源：client_provisional 表示端侧临时候选（服务端转写待完成），需在列表顶部提示 */
+  transcriptionSource?: string | null
   /** 开始生成回调；只读模式（分享页）下不传，按钮会被隐藏 */
   onStartGenerate?: () => void
-  /**
-   * 点击某行的「关联」按钮：在右侧 Flutter 面板打开该说话人的关联抽屉
-   * （参数为该行说话人）。不传（分享页等只读场景）时不渲染行内关联按钮。
-   */
-  onOpenSpeakerBind?: (speaker: string) => void
   /**
    * 限制 ParsingPlaceholder 渲染的步骤集合；
    * 库视图等不展示洞察 Tab 的场景可传 `['transcript','summary']`，
@@ -47,10 +44,12 @@ export function TranscriptPanel({
   showTranscriptPending,
   initialLoadDone,
   generating,
+  transcriptionSource,
   onStartGenerate,
-  onOpenSpeakerBind,
   visibleSteps,
 }: TranscriptPanelProps) {
+  // 端侧临时候选提示：服务端 ASR 尚未接管时用本地候选文本，明确标注避免被当成正式识别结果。
+  const isProvisionalTranscript = transcriptionSource === 'client_provisional'
   const scrollContainerRef = useRef<HTMLDivElement>(null)
 
   // 重命名说话人弹窗
@@ -58,12 +57,8 @@ export function TranscriptPanel({
   const [renameValue, setRenameValue] = useState('')
   const [syncAll, setSyncAll] = useState(false)
 
-  const openRename = (item: TranscriptItem) => (e: MouseEvent) => {
+  const openRename = (_item: TranscriptItem) => (_e: MouseEvent) => {
     return false
-    e.stopPropagation()
-    setRenameValue(item.speaker || '')
-    setSyncAll(false)
-    setRenameTarget(item)
   }
 
   const handleRenameConfirm = () => {
@@ -103,6 +98,11 @@ export function TranscriptPanel({
           if (transcriptList.length > 0) {
             return (
               <div className="py-4 flex flex-col">
+                {isProvisionalTranscript && (
+                  <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-[#FFF7E6] text-[13px] text-[#AD6800]">
+                    当前显示的是设备本地识别的临时文字稿，服务端转写完成后会自动替换为正式结果。
+                  </div>
+                )}
                 {transcriptList.map((item) => {
                   const speakerLabel = item.speaker || ''
                   const isActive = currentTranscriptId === item.id
@@ -111,7 +111,7 @@ export function TranscriptPanel({
                     <div
                       key={item.id}
                       data-transcript-id={item.id}
-                      className={`group cursor-pointer px-4 py-3 rounded-xl transition-colors duration-200 hover:bg-[#F0F3FA] ${isActive ? 'bg-[#F0F3FA]' : ''}`}
+                      className={`cursor-pointer px-4 py-3 rounded-xl transition-colors duration-200 hover:bg-[#F0F3FA] ${isActive ? 'bg-[#F0F3FA]' : ''}`}
                       onClick={() => onTranscriptClick(item)}
                     >
                       {/* 头像颜色与分享页同源，绑定后仍使用人员头像。 */}
@@ -132,21 +132,6 @@ export function TranscriptPanel({
                             {isActive && (
                               <span className="ml-2 w-6 h-[18px] bg-[#E6EDFF] rounded inline-flex items-center justify-center">
                                 <SvgIcon name="align-bottom-two-filled" color="#2563EB" size={14} />
-                              </span>
-                            )}
-                            {/* 关联：对齐 Flutter 行内「🔗 关联」按钮，hover 本行才
-                                出现（group-hover），点击在右侧 Flutter 面板打开该
-                                说话人的关联抽屉；stopPropagation 避免触发整行跳播。 */}
-                            {onOpenSpeakerBind && (
-                              <span
-                                className="ml-2 inline-flex cursor-pointer items-center gap-0.5 rounded text-[12.5px] font-medium text-[#2563EB] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  onOpenSpeakerBind(item.speaker || '')
-                                }}
-                              >
-                                <SvgIcon name="link-two" size={14} />
-                                关联
                               </span>
                             )}
                           </div>

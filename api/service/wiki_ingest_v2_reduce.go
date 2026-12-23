@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/common/tracing"
 	"github.com/53AI/53AIHub/model"
+	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/gorm"
 )
 
@@ -20,7 +23,26 @@ func (s *WikiIngestV2Service) reduceSlugUpdates(ctx context.Context, eid, librar
 	if isSummarySlug(slug) {
 		return s.upsertSummaryPage(ctx, eid, libraryID, spaceID, slug, folderID, updates)
 	}
-	return s.upsertCompiledPage(ctx, eid, libraryID, spaceID, slug, folderID, updates)
+	return s.upsertCompiledPage(ctx, eid, s.resolveWikiPageTargetLibrary(ctx, eid, libraryID, spaceID, slug), spaceID, slug, folderID, updates)
+}
+
+// resolveWikiPageTargetLibrary 将同一空间内已存在的实体词条归档到其原始库，避免跨库重复生成。
+// 历史重复词条按最早页面（ID 最小）为准，未找到或 spaceID 无效时沿用调用方库。
+func (s *WikiIngestV2Service) resolveWikiPageTargetLibrary(ctx context.Context, eid, libraryID, spaceID int64, slug string) int64 {
+	if spaceID <= 0 || s.db == nil {
+		return libraryID
+	}
+	var page model.WikiPage
+	err := s.db.WithContext(ctx).
+		Where("eid = ? AND space_id = ? AND slug = ? AND status <> ?", eid, spaceID, slug, model.WikiPageStatusArchived).
+		Order("id ASC").First(&page).Error
+	if err == nil && page.LibraryID > 0 {
+		return page.LibraryID
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		logger.Warnf(ctx, "【WIKI生成】解析实体词条归属库失败，沿用调用方库：%v", err)
+	}
+	return libraryID
 }
 
 func isSummarySlug(slug string) bool {
@@ -967,6 +989,16 @@ func persistWikiPageWrite(ctx context.Context, tx *gorm.DB, page *model.WikiPage
 	if page == nil {
 		return nil
 	}
+	// 在 span 上标注本次页面写入，死锁的 db.sql span 可据此定位页面与写入原因。
+	if span := tracing.SpanFromContext(ctx); span.IsRecording() {
+		span.SetAttributes(
+			attribute.Int64("wiki.page_id", page.ID),
+			attribute.String("wiki.slug", page.Slug),
+			attribute.String("wiki.write_reason", reason),
+		)
+	}
+	// 绑定 ctx，让事务内所有 db.sql span 挂到 wiki.generate，死锁时可回溯页面。
+	tx = tx.WithContext(ctx)
 	if err := saveWikiPageForWrite(tx, page); err != nil {
 		return err
 	}

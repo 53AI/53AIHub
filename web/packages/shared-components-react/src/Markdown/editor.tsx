@@ -8,6 +8,13 @@ import {
 } from "react";
 import { Spin } from "antd";
 
+declare global {
+  interface Window {
+    // Vditor 以 UMD 脚本方式从 CDN 加载，无类型声明
+    Vditor: any;
+  }
+}
+
 export interface MarkdownEditorConfig {
   /** CDN path for Vditor library */
   cdn: string;

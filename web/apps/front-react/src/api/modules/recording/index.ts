@@ -17,6 +17,7 @@ import type {
   SegmentUploadResponse,
   MissingSegmentsResponse,
   FinalizeResponse,
+  ClientTranscriptPayload,
   FfmpegHealthResponse,
   RecordingsResponse,
   GetRecordingsParams,
@@ -35,6 +36,7 @@ import type {
   InsightWorkshopChatResponse,
   InsightRegenerationRequest,
   TranscriptionExportResponse,
+  TranscriptionResponse,
   PipelineResult,
   RecordingMemoryEntityList,
   RecordingMemoryEntityDetail,
@@ -212,8 +214,8 @@ export async function getMissingSegments(jobId: string): Promise<MissingSegments
  * POST /api/recordings/{job_id}/finalize
  * 注意：返回格式已更新，不再返回 job 对象
  */
-async function finalizeRecording(jobId: string): Promise<FinalizeResponse> {
-  const res = await request.post<ApiResponse<FinalizeResponse>>(`/api/recordings/${jobId}/finalize`).catch(handleError)
+async function finalizeRecording(jobId: string, clientTranscript?: ClientTranscriptPayload): Promise<FinalizeResponse> {
+  const res = await request.post<ApiResponse<FinalizeResponse>>(`/api/recordings/${jobId}/finalize`, clientTranscript).catch(handleError)
   return res.data
 }
 
@@ -331,6 +333,14 @@ export async function getMemorySchema(
   params: { category?: RecordingMemorySchemaCategory } = {},
 ): Promise<RecordingMemoryEntitySchemas> {
   const res = await request.get<ApiResponse<RecordingMemoryEntitySchemas>>('/api/recordings/memories/schema', { params }).catch(handleError)
+  return res.data
+}
+
+/** 当前登录用户在个人记忆中确认的“本人”人物身份。 */
+export async function getMemorySelfIdentity(): Promise<{ entity_id: string; name: string }> {
+  const res = await request
+    .get<ApiResponse<{ entity_id: string; name: string }>>('/api/recordings/memories/self')
+    .catch(handleError)
   return res.data
 }
 
@@ -620,14 +630,26 @@ export async function promoteInsightExternalConstraints(fileId: string, external
   ).catch(handleError)
 }
 
-// ============= 转写导出 =============
+// ============= 转写 =============
+
+/**
+ * 获取转写详情（与 KM-Record `getTranscription` 同源）。
+ * GET /api/recordings/files/{file_id}/transcription
+ *
+ * 与 export 的区别：`content` 保留 `<!--contact:...-->` 隐藏注释，并额外
+ * 下发 `speaker_stats`（转写 Tab 顶部统计条要展示「几人已确认·几人待关联」）。
+ */
+export async function getTranscription(fileId: string, config?: AxiosRequestConfig, silent = false): Promise<TranscriptionResponse> {
+  const res = await request.get<ApiResponse<TranscriptionResponse>>(`/api/recordings/files/${fileId}/transcription`, config).catch((e) => handleError(e, { ignoreMessage: silent }))
+  return res.data
+}
 
 /**
  * 导出转写（后端把 DashScope 转写 JSON 渲染为 Markdown 直接返回，不是文件下载）
  * GET /api/recordings/files/{file_id}/transcription/export
  */
-export async function exportTranscription(fileId: string, config?: AxiosRequestConfig): Promise<TranscriptionExportResponse> {
-  const res = await request.get<ApiResponse<TranscriptionExportResponse>>(`/api/recordings/files/${fileId}/transcription/export`, config).catch(handleError)
+export async function exportTranscription(fileId: string, config?: AxiosRequestConfig, silent = false): Promise<TranscriptionExportResponse> {
+  const res = await request.get<ApiResponse<TranscriptionExportResponse>>(`/api/recordings/files/${fileId}/transcription/export`, config).catch((e) => handleError(e, { ignoreMessage: silent }))
   return res.data
 }
 
@@ -856,6 +878,7 @@ export const recordingApi = {
   // 排队文件数 / 实体记忆
   getMyQueuedCount,
   getMemoryEntities,
+  getMemorySelfIdentity,
   getMemorySchema,
   getMemoryEntity,
   getMemoryCurrentView,
@@ -893,6 +916,7 @@ export const recordingApi = {
   chatInsightWorkshop,
   regenerateInsights,
   promoteInsightExternalConstraints,
+  getTranscription,
   exportTranscription,
 
   // 继续生成管线

@@ -25,7 +25,7 @@ export const subscriptionApi = {
       item.relations = item.relations || []
       const relations = item.relations || []
       item.year_info = JSON.parse(
-        JSON.stringify(relations.find((row: any) => row.type == 1 && row.time_unit === 'year') || {}),
+        JSON.stringify(relations.find((row: any) => Number(row.type) === 1 && row.time_unit === 'year') || {}),
       )
       item.year_info.amount = (Number(item.year_info.amount || 0) / 100).toFixed(2)
       item.year_info.currency = item.year_info.currency || 'CNY'
@@ -33,7 +33,7 @@ export const subscriptionApi = {
       item.year_info.time_unit = item.year_info.time_unit || 'year'
       item.year_info.type = item.year_info.type ?? 1
       item.month_info = JSON.parse(
-        JSON.stringify(relations.find((row: any) => row.type == 1 && row.time_unit === 'month') || {}),
+        JSON.stringify(relations.find((row: any) => Number(row.type) === 1 && row.time_unit === 'month') || {}),
       )
       item.month_info.amount = (Number(item.month_info.amount || 0) / 100).toFixed(2)
       item.month_info.currency = item.month_info.currency || 'CNY'
@@ -41,7 +41,7 @@ export const subscriptionApi = {
       item.month_info.time_unit = item.month_info.time_unit || 'month'
       item.month_info.type = item.month_info.type ?? 1
       item.point_month_info = JSON.parse(
-        JSON.stringify(relations.find((row: any) => row.type == 2) || {}),
+        JSON.stringify(relations.find((row: any) => Number(row.type) === 2) || {}),
       )
       item.point_month_info.amount = Number(item.point_month_info.amount || 0)
       item.point_month_info.currency = item.point_month_info.currency || ''

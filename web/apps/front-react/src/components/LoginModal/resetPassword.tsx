@@ -71,7 +71,7 @@ const ResetPassword = forwardRef<ResetPasswordRef, ResetPasswordProps>(({ onSucc
       message.success(t('status.update_success'))
       onSuccess?.()
       resetForm()
-    } catch (error) {
+    } catch (_error) {
       message.error(t('status.update_fail'))
     }
   }

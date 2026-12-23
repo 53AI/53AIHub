@@ -43,6 +43,7 @@ function ChatMessagesInner({
   welcome,
   loadMore,
   messageAction,
+  editingMessageId,
   fileAction,
   sourceAction,
   isShareMode = false,
@@ -70,6 +71,8 @@ function ChatMessagesInner({
   const {
     onSuggestionClick,
     onRegenerate,
+    onEditResend,
+    onEditingChange,
     onShare,
     onAddAsMd,
     onFeedback,
@@ -157,6 +160,8 @@ function ChatMessagesInner({
     () => ({
       onSelect: onMessageSelect,
       onRegenerate,
+      onEditResend,
+      onEditingChange,
       onShare,
       onAddAsMd,
       onFeedback,
@@ -169,6 +174,8 @@ function ChatMessagesInner({
     [
       onMessageSelect,
       onRegenerate,
+      onEditResend,
+      onEditingChange,
       onShare,
       onAddAsMd,
       onFeedback,
@@ -262,6 +269,7 @@ function ChatMessagesInner({
               isSelected={selectedMessageIds.includes(msg.id)}
               openclaw={memoizedOpenclaw}
               messageAction={memoizedMessageAction}
+              isEditing={editingMessageId === msg.id}
               fileAction={memoizedFileAction}
               sourceAction={memoizedSourceAction}
               slots={memoizedSlots}

@@ -304,8 +304,8 @@ type RecordingTaxonomyParticipant struct {
 
 // RecordingTaxonomyParticipants 读取纪要 JSON 中的参与人列表（确定性信息）。
 func RecordingTaxonomyParticipants(fileID int64) []RecordingTaxonomyParticipant {
-	summary, err := model.GetSummaryByTemplateID(fileID, 0)
-	if err != nil || summary == nil {
+	raw, err := loadCleanMinutesJSON(fileID)
+	if err != nil || raw == "" {
 		return nil
 	}
 	var payload struct {
@@ -313,7 +313,7 @@ func RecordingTaxonomyParticipants(fileID int64) []RecordingTaxonomyParticipant 
 			Participants []RecordingTaxonomyParticipant `json:"participants"`
 		} `json:"meeting"`
 	}
-	if json.Unmarshal([]byte(summary.SummaryContent), &payload) != nil {
+	if json.Unmarshal([]byte(raw), &payload) != nil {
 		return nil
 	}
 	result := make([]RecordingTaxonomyParticipant, 0, len(payload.Meeting.Participants))

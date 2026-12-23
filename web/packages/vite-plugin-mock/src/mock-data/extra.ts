@@ -2,7 +2,6 @@ import type { MockRoute } from '../router'
 import { Buffer } from 'node:buffer'
 
 const ok = (data: any) => ({ code: 0, message: 'ok', data })
-const now = Math.floor(Date.now() / 1000)
 
 export const uploadRoutes: MockRoute[] = [
   {

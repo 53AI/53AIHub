@@ -242,12 +242,16 @@ func buildWikiProgressItem(ctx context.Context, db *gorm.DB, file *model.File) W
 	}
 	item.Progress = item.SuccessCount * 100 / item.TotalSteps
 	item.Status = wikiProgressStatus(jobs)
+	// 完成态也需要保留整次 Wiki 运行的起始时间，不能只在存在未完成 Job 时赋值。
+	item.StartTime = jobs[0].CreatedTime
 	for _, job := range jobs {
 		if job.Status != model.RagJobStatusSuccess {
 			item.CurrentJobType = job.Type
 			item.StepKey = job.Type
 			item.StepName = wikiProgressStepName(job.Type)
-			item.StartTime = job.CreatedTime
+			if item.StartTime == 0 {
+				item.StartTime = job.CreatedTime
+			}
 			break
 		}
 	}

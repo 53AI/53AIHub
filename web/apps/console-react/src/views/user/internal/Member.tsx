@@ -141,7 +141,12 @@ export const UserMember = forwardRef<MemberRef, MemberProps>(
 		);
 		const { state, stateRef, updateState } = useListState<MemberUrlState>(
 			defaultUrlState,
-			{ enableUrlSync: true, urlPrefix: "intl_mem_" },
+			{
+				enableUrlSync: true,
+				urlPrefix: "intl_mem_",
+				// 状态筛选变化属于筛选条件变化，重置分页（offset 归零）并清理 URL 中的分页参数
+				searchFields: ["status"],
+			},
 		);
 
 		// Relate state
@@ -399,12 +404,13 @@ export const UserMember = forwardRef<MemberRef, MemberProps>(
 				{
 					title: t("operation"),
 					key: "operation",
+					align: "right" as const,
 					width: 110,
 					fixed: "end",
 					render: (_: any, record: Member) => (
-						<div className="opacity-0 group-hover:opacity-100 transition-opacity">
+						<div>
 							{record.user_id ? (
-								<div className="flex items-center gap-1">
+								<div className="flex items-center justify-end gap-1">
 									<IconAction
 										variant="row"
 										title={t("action.edit")}
@@ -549,7 +555,6 @@ export const UserMember = forwardRef<MemberRef, MemberProps>(
 							current: state.page,
 							pageSize: state.pageSize,
 							total: tableTotal,
-							showSizeChanger: true,
 							showTotal: (total) => t("table_footer_text", { total }),
 							onChange: (page, pageSize) => {
 								updateState({ page, pageSize });

@@ -45,7 +45,6 @@ export default function UserAddDialog({
 
   useEffect(() => {
     if (open) {
-      const filteredOptions = subscriptionOptions.filter((item) => item.value !== 0);
       const defaultGroupId = data.group_id || (subscriptionOptions[0] || {}).value || 0;
       const validGroupId = subscriptionOptions.find((item) => item.value === defaultGroupId)
         ? defaultGroupId

@@ -302,6 +302,10 @@ func (sm *ServiceManager) reindexRetrievalOnly(eid, fileID int64, userID int64) 
 		return fmt.Errorf("重新索引检索块失败: %v", err)
 	}
 
+	if err := EnqueueRAGChunkESReconcile(context.Background(), eid, fileID, "retrieval_reindexed"); err != nil {
+		log.Printf("【RAG分片索引】仅重建检索块后登记同步任务失败：%v", err)
+	}
+
 	// 异步处理embedding，避免阻塞HTTP请求
 	go func() {
 		// 添加一些延迟，确保主事务已提交
@@ -504,6 +508,9 @@ func (sm *ServiceManager) rechunkAndReindex(eid, fileID int64, userID int64) err
 		return fmt.Errorf("failed to create rechunk_and_reindex job: %v", err)
 	}
 
+	if err := EnqueueRAGChunkESReconcile(context.Background(), eid, fileID, "document_rechunked"); err != nil {
+		log.Printf("【RAG分片索引】重新分片后登记同步任务失败：%v", err)
+	}
 	return nil
 }
 

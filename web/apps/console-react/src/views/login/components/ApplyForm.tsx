@@ -22,21 +22,15 @@ export function ApplyForm({ onLogin }: ApplyFormProps) {
 
   const [activeStep, setActiveStep] = useState(0)
   const [submitting, setSubmitting] = useState(false)
-  const [loading, setLoading] = useState(false)
 
   // Load existing application status
   useEffect(() => {
     const loadData = async () => {
       const { access_token } = userStore.info
       if (access_token) {
-        setLoading(true)
-        try {
-          const { list = [] } = await enterpriseStore.loadListData({ data: { status: 0 } })
-          if (list.length > 0) {
-            setActiveStep(1)
-          }
-        } finally {
-          setLoading(false)
+        const { list = [] } = await enterpriseStore.loadListData({ data: { status: 0 } })
+        if (list.length > 0) {
+          setActiveStep(1)
         }
       }
       // Clear login_type from localStorage
@@ -70,11 +64,6 @@ export function ApplyForm({ onLogin }: ApplyFormProps) {
     } catch (error) {
       console.error('Apply error:', error)
     }
-  }
-
-  // Reset form
-  const reset = () => {
-    form.resetFields()
   }
 
   const steps = [

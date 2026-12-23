@@ -46,7 +46,7 @@ function UsageGuide({ useCases, defaultImage = DEFAULT_IMG, showChannel = false,
     try {
       await copyToClip(text);
       message.success(t("action.copy_success") || "复制成功");
-    } catch (err) {
+    } catch (_err) {
       message.error(t("action.copy_failed") || "复制失败");
     }
   };

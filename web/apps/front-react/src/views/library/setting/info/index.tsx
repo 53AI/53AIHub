@@ -1,13 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Form, Input, Button, Radio, message, Modal } from "antd";
 import { EyeOutlined, EyeInvisibleOutlined } from "@ant-design/icons";
 import { useLibraryStore } from "@/stores/modules/library";
 import { useNavigate } from "react-router-dom";
 import librariesApi from "@/api/modules/libraries";
 import { SetIcon } from "@/views/knowledge/library/SetIcon";
-import { Header } from "@/components/Header";
-import { createIconFileFromStatic } from "@km/shared-utils";
-import UploadService from "@/services/upload";
+import { Header } from "@km/shared-components-react";
+import { buildPresetIconUrl } from "@km/shared-utils";
 import "./setting.css";
 
 const VISIBILITY_TYPE = {
@@ -22,7 +21,8 @@ function LibraryInfo() {
   const navigate = useNavigate();
 
   const [icon, setIcon] = useState("");
-  const [iconFile, setIconFile] = useState<File | null>(null);
+  const [iconFile, setIconFile] = useState<string | null>(null);
+  const activeLibraryIdRef = useRef<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [visibility, setVisibility] = useState<number>(VISIBILITY_TYPE.inherit);
 
@@ -32,42 +32,29 @@ function LibraryInfo() {
         name: libraryStore.library.name || "",
         description: libraryStore.library.description || "",
       });
-      setIcon(libraryStore.library.icon || "");
+      const libraryIcon = libraryStore.library.icon || "";
+      if (activeLibraryIdRef.current !== libraryStore.library.id) {
+        setIconFile(null);
+        activeLibraryIdRef.current = libraryStore.library.id;
+      }
+      setIcon(libraryIcon);
       setVisibility(libraryStore.library.visibility ?? VISIBILITY_TYPE.inherit);
     }
   }, [libraryStore.library, form]);
 
-  const handleIconParams = async (data: {
+  const handleIconParams = (data: {
     icon: string;
     bgLight: string;
     bgDark: string;
   }) => {
     try {
       if (data.icon && data.bgLight && data.bgDark) {
-        const file = (await createIconFileFromStatic(
-          data.icon,
-          data.bgLight,
-          data.bgDark
-        )) as File;
-        setIconFile(file);
+        setIconFile(buildPresetIconUrl(data.icon, data.bgLight, data.bgDark));
       } else {
         setIconFile(null);
       }
     } catch (error) {
-      console.error("Failed to create icon file:", error);
-    }
-  };
-
-  const uploadIcon = async (dataFile: File): Promise<string> => {
-    try {
-      const result = await UploadService.uploadImage(dataFile, {
-        onError: (error: any) => {
-          message.error(`上传失败：${error.message}`);
-        },
-      });
-      return result.url;
-    } catch (error) {
-      return "";
+      console.error("Failed to build preset icon URL:", error);
     }
   };
 
@@ -78,10 +65,7 @@ function LibraryInfo() {
 
       setLoading(true);
 
-      let iconUrl = icon;
-      if (iconFile) {
-        iconUrl = await uploadIcon(iconFile);
-      }
+      const iconUrl = iconFile || icon;
 
       await librariesApi.update(libraryStore.library.id, {
         ...values,
@@ -123,6 +107,7 @@ function LibraryInfo() {
           <Form form={form} layout="vertical">
             <div className="flex gap-4 items-center mb-[18px]">
               <SetIcon
+                key={libraryStore.library?.id}
                 value={icon}
                 onChange={setIcon}
                 onIconParams={handleIconParams}

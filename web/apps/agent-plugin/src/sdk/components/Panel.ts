@@ -15,12 +15,11 @@ export function createPanel(options: PanelOptions): {
   setOpen: (isOpen: boolean) => void;
   setLoading: (isLoading: boolean) => void;
 } {
-  const { config, onClose } = options;
+  const { config } = options;
   const position = config.position || 'bottom-right';
   const width = config.width || '440px';
   const height = config.height || '100vh';
   const name = config.name || 'Agent Chat';
-  const bgColor = config.theme?.backgroundColor || '#ffffff';
 
   // Main panel container
   const panel = document.createElement('div');

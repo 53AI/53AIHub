@@ -10,6 +10,7 @@ import { Spin } from "antd";
 import loadLib from "@/utils/loadLib";
 import { lib_host, api_host } from "@/utils/config";
 import { buildPreviewUrl } from "@/utils/preview";
+import "./editor.css";
 
 export interface MarkdownEditorProps {
   className?: string;
@@ -299,24 +300,6 @@ export const MarkdownEditor = forwardRef<
             {wordCount} {maxlength ? `/ ${maxlength}` : "字符"}
           </div>
         )}
-        <style>{`
-          .vditor-custom .vditor-toolbar {
-            padding-left: 0 !important;
-          }
-          .vditor-custom .vditor-reset {
-            padding: 10px 30px !important;
-          }
-          .vditor-custom .vditor-toolbar--hide {
-            display: none;
-          }
-          .vditor-preview .vditor-reset {
-            padding: 0 !important;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            display: -webkit-box;
-            -webkit-box-orient: vertical;
-          }
-        `}</style>
       </div>
     );
   },

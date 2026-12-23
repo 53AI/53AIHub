@@ -63,6 +63,7 @@ func MergeChunks(c *gin.Context) {
 		return
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, req.FileID, "knowledge_batch_merged")
 	c.JSON(http.StatusOK, model.Success.ToResponse(mergedChunk))
 }
 
@@ -93,7 +94,8 @@ func SplitChunk(c *gin.Context) {
 	}
 
 	// 验证分块权限
-	if _, _, ok := requireChunkPermission(c, eid, userID, id, model.PERMISSION_EDIT_ALL, "无权限管理此分块"); !ok {
+	chunk, _, ok := requireChunkPermission(c, eid, userID, id, model.PERMISSION_EDIT_ALL, "无权限管理此分块")
+	if !ok {
 		return
 	}
 
@@ -127,5 +129,6 @@ func SplitChunk(c *gin.Context) {
 		return
 	}
 
+	scheduleRAGChunkESReconcile(c, eid, chunk.FileID, "knowledge_batch_split")
 	c.JSON(http.StatusOK, model.Success.ToResponse(newChunks))
 }

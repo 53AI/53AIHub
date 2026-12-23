@@ -42,7 +42,7 @@ export const ModelSettingDialog = forwardRef<ModelSettingDialogRef, ModelSetting
   ({ onSuccess }, ref) => {
     const [form] = Form.useForm()
     const [visible, setVisible] = useState(false)
-    const [loading, setLoading] = useState(false)
+    const [loading] = useState(false)
     const [submitting, setSubmitting] = useState(false)
     const [originData, setOriginData] = useState<ModelData>({})
 

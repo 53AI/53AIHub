@@ -4,11 +4,17 @@ import { recordingApi } from '@/api/modules/recording'
 import filesApi from '@/api/modules/files'
 import { useBatchProgress } from '@/hooks/useBatchProgress'
 import { t } from '@/locales'
+import { MAX_AUDIO_IMPORT_SIZE } from '@/views/recording/constants/recordingLimits'
 
 const AUDIO_EXTENSIONS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'aac']
 
-/** 音频导入默认单文件大小上限：200MB。调用方可通过 maxSize 覆盖。 */
-const DEFAULT_MAX_AUDIO_SIZE = 200 * 1024 * 1024
+/**
+ * 音频导入默认单文件大小上限：与移动端 `kMaxAudioImportSizeBytes` 同一条线。
+ *
+ * 语义是「不能大于」—— 恰好 200MB 合法，超过才拒。早先这里写成 `>=`，
+ * 恰好 200MB 的文件在 Web 被拒、在服务端放行，同一份文件两条链路结论不一致。
+ */
+const DEFAULT_MAX_AUDIO_SIZE = MAX_AUDIO_IMPORT_SIZE
 
 export interface AudioImportConfig {
   ensureLibraryId: () => Promise<string>
@@ -66,14 +72,20 @@ export function useAudioImport(config: AudioImportConfig): UseAudioImportReturn 
         }[] = []
         const validFiles: File[] = []
         let totalSize = 0
+        // 分开计数：跳过原因不同，用户要做的事也不同（换格式 / 换更短的文件）。
+        let skippedTooLarge = 0
+        let skippedUnsupported = 0
 
         for (const file of Array.from(files)) {
           const ext = file.name.split('.').pop()?.toLowerCase()
           if (!ext || !AUDIO_EXTENSIONS.includes(ext)) {
+            skippedUnsupported += 1
             message.warning(t('mine.audio_format_skip', { name: file.name }))
             continue
           }
-          if (file.size >= maxSize) {
+          // 用 `>` 而不是 `>=`：上限语义是「不能大于」，恰好等于上限应当放行。
+          if (file.size > maxSize) {
+            skippedTooLarge += 1
             message.warning(t('file.file_exceed', { size: maxSizeMB, name: file.name }))
             continue
           }
@@ -90,7 +102,14 @@ export function useAudioImport(config: AudioImportConfig): UseAudioImportReturn 
         }
 
         if (fileStructure.length === 0) {
-          message.error(t('mine.no_audio_to_import'))
+          // 全被拒时要说清原因：只说「没有有效的音频文件」会让用户不知道
+          // 该换格式还是该换更短的文件。
+          const allTooLarge = skippedTooLarge > 0 && skippedUnsupported === 0
+          message.error(
+            allTooLarge
+              ? t('file.file_exceed_only', { size: maxSizeMB })
+              : t('mine.no_audio_to_import'),
+          )
           setImporting(false)
           return
         }

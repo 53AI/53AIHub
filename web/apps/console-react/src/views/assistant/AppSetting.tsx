@@ -3,7 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { Button, message, Spin, Image } from "antd";
 import { PageLayoutContent } from "@/components/PageLayout";
 import { t } from "@/locales";
-import PromptInput, { PromptInputRef } from "@/components/Prompt/input";
+import { PromptInput, type PromptInputRef } from "@km/shared-components-react";
 import { groupApi } from "@/api/modules/group";
 import { GROUP_TYPE } from "@/constants/group";
 import settingApi from "@/api/modules/setting";
@@ -14,14 +14,20 @@ import { debounce } from "@km/shared-utils";
 import { SvgIcon } from "@km/shared-components-react";
 
 const DOCUMENT_APPLICATION = "document_application";
+const RECORDING_APPLICATION = "recording_application";
 
 const APP_KEY_TITLE_MAP: Record<string, string> = {
   [DOCUMENT_APPLICATION]: "module.document_app",
+  [RECORDING_APPLICATION]: "module.recording",
 };
 
-const APP_KEY_FALLBACK_PATH_MAP: Record<string, string> = {};
+const APP_KEY_FALLBACK_PATH_MAP: Record<string, string> = {
+  [RECORDING_APPLICATION]: "/recording",
+};
 
-const APP_KEY_ADD_SUCCESS_REDIRECT_MAP: Record<string, string> = {};
+const APP_KEY_ADD_SUCCESS_REDIRECT_MAP: Record<string, string> = {
+  [RECORDING_APPLICATION]: "/recording",
+};
 
 interface DocumentAppAgent {
   agent_id: number;
@@ -43,7 +49,7 @@ export function AppSettingPage() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(false);
-  const [allAgents, setAllAgents] = useState<AgentData[]>([]);
+  const [, setAllAgents] = useState<AgentData[]>([]);
   const [currentAgent, setCurrentAgent] = useState<DocumentAppAgent>({
     agent_id: 0,
     name: "",
@@ -376,14 +382,15 @@ export function AppSettingPage() {
                           </div>
                           <div className="h-28 border rounded w-full">
                             <PromptInput
-                              ref={(el) =>
-                                (promptInputRef.current[index] = el)
-                              }
+                              ref={(el) => {
+                                promptInputRef.current[index] = el
+                              }}
                               placeholder={t(
                                 "form.set_variable_placeholder",
                               )}
                               style={{ height: "100%" }}
                               variables={variables}
+                              t={t}
                               value={
                                 currentAgent.field_mapping[field.id] ?? ""
                               }

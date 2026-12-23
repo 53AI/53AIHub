@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Empty, Spin } from 'antd'
 import recordingApi from '@/api/modules/recording'
 import { t } from '@/locales'
+import { ExpandSidebarButton } from '@/components/Layout/ExpandSidebarButton'
 
 type SceneStatus = 'loading' | 'empty' | 'error'
 
@@ -50,12 +51,20 @@ export function RecordingSceneRoute() {
   }
 
   return (
-    <div className="flex-1 flex items-center justify-center">
-      <Empty
-        description={
-          status === 'error' ? '录音列表加载失败，请刷新重试' : t('mine.no_recording_empty')
-        }
-      />
+    <div className="flex-1 flex flex-col">
+      {/* 空/错误状态下页面没有别的标题区，主菜单入口只能靠这个按钮
+          （移动端侧边栏抽屉、桌面端收起时都需要它） */}
+      <div className="flex items-center gap-2 px-8 pt-7">
+        <ExpandSidebarButton />
+        <span className="text-2xl font-medium text-[#333332]">经营</span>
+      </div>
+      <div className="flex-1 flex items-center justify-center">
+        <Empty
+          description={
+            status === 'error' ? '录音列表加载失败，请刷新重试' : t('mine.no_recording_empty')
+          }
+        />
+      </div>
     </div>
   )
 }

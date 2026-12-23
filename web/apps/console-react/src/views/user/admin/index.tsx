@@ -190,6 +190,7 @@ export function UserAdminPage() {
 			{
 				title: t("operation"),
 				key: "operation",
+				align: "right" as const,
 				width: 60,
 				fixed: "end",
 				render: (_: any, record: AdminUser) => {
@@ -246,7 +247,6 @@ export function UserAdminPage() {
 					current: state.page,
 					pageSize: state.pageSize,
 					total: tableTotal,
-					showSizeChanger: true,
 					showTotal: (total) => t("table_footer_text", { total }),
 					onChange: (newPage, newPageSize) => {
 						if (newPageSize !== state.pageSize) {

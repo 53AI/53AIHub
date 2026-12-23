@@ -7,6 +7,7 @@ import chunksApi, { type KnowledgeChunk } from '@/api/modules/chunks'
 import { LibraryItem, librariesApi } from '@/api/modules/libraries'
 import { type PermissionItem } from '@/api/modules/permissions'
 import { formatFile, buildFileTree } from '@/api/modules/files/transform'
+import { PERMISSION_TYPE } from '@/components/KMPermission/constant'
 
 import { getSimpleDateFormatString, cacheManager as cache, CacheMode } from '@km/shared-utils'
 
@@ -64,6 +65,8 @@ interface LibraryState {
   sidebarCollapsed: boolean
   sidebarWidth: number
   currentFileId: string
+  /** 当前预览文件的全量详情（深链接直达时可能不在按层加载的 files 中）；独立于列表，不污染 children 树 */
+  currentFileDetail: FileItem | null
   space: SpaceItem | null
   library: LibraryItem | null
   /** 库能力：是否具备“可编辑知识+语料”范围（驱动语料视图切换展示） */
@@ -112,6 +115,16 @@ interface LibraryState {
   setSidebarWidth: (width: number) => Promise<void>
   loadSidebarWidth: () => Promise<void>
   loadFilesAll: () => Promise<void>
+  /** 刷新已加载过的目录（懒加载模式下的“全局刷新”） */
+  refreshLoadedDirs: () => Promise<void>
+  /** 按目录懒加载：拉取 path 下一层子项并合并进 files（已加载目录直接返回） */
+  loadDir: (path: string, force?: boolean) => Promise<void>
+  /** 已加载过子项的目录集合 */
+  dirLoaded: Record<string, boolean>
+  /** 只拉变化文件的轻量状态（轮询用），替代每 5s 重拉整库 */
+  refreshFileStatuses: () => Promise<void>
+  /** 增量轮询水位：上次同步到的最大 updated_time */
+  lastStatusSync: number
   hasProcessingFiles: () => boolean
   startPollingIfNeeded: () => void
   stopPolling: () => void
@@ -136,6 +149,9 @@ interface LibraryState {
   clearState: () => void
 }
 
+// 目录级单飞：同一目录并发展开/预取时只发一次请求
+const dirInFlight = new Map<string, Promise<void>>()
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   // Initial state
   library_id: '',
@@ -144,6 +160,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   sidebarCollapsed: false,
   sidebarWidth: MIN_SIDEBAR_WIDTH,
   currentFileId: '',
+  currentFileDetail: null,
   space: null,
   library: null,
   hasEditCorpusScope: false,
@@ -152,6 +169,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   restoreContent: '',
   fileViewType: 'preview',
   files: [],
+  lastStatusSync: 0,
+  dirLoaded: {},
   pollingTimer: null,
   expandedKeys: [],
   uploadQueue: [],
@@ -167,6 +186,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   // Getters
   currentFile: () => {
     const state = get()
+    // 详情缓存优先：深链接直达的文件可能不在按层加载的 files 中；
+    // 且详情带全量字段与真实权限，列表是 light 数据不能用。
+    if (state.currentFileDetail?.id === state.currentFileId) {
+      return state.currentFileDetail
+    }
     return state.files.find((item) => item.id === state.currentFileId)
   },
 
@@ -335,27 +359,85 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
   },
 
-  loadFilesAll: () => {
+  // 兼容旧调用：懒加载模式下不再整库拉取，改为刷新「已展开过的目录」
+  loadFilesAll: () => get().refreshLoadedDirs(),
+
+  refreshLoadedDirs: () => {
     const state = get()
     if (!state.library_id) return Promise.resolve()
-    return filesApi.all({ library_id: state.library_id }).then((data) => {
-      const list = data.map(formatFile)
-      const formattedFiles = list.map((item) => {
-        const file = state.files.find((file) => file.id === item.id)
-        if (file) {
-          return {
-            ...item,
-            last_body_time: file.last_body_time,
-            is_favorite: file.is_favorite,
-            file_url: file.file_url
-          }
-        } else {
-          return item
-        }
+    const dirs = Object.keys(state.dirLoaded)
+    if (dirs.length === 0) return get().loadDir('/')
+    return Promise.all(dirs.map((dir) => get().loadDir(dir, true))).then(() => undefined)
+  },
+
+
+  loadDir: (path: string, force: boolean = false) => {
+    const state = get()
+    if (!state.library_id) return Promise.resolve()
+    const libraryId = state.library_id
+    // 统一成带前导斜杠的绝对路径：接口返回的 file.path 都是 "/A/B"，而深链接补齐祖先链时
+    // 调用方可能传 "A/B"；不归一化会让同一目录出现两个 dirLoaded key，并给后端传错 path 参数。
+    const withLeadingSlash = `/${(path || '').replace(/^\/+/, '')}`
+    const normalized = withLeadingSlash !== '/' ? withLeadingSlash.replace(/\/$/, '') : '/'
+    if (!force && state.dirLoaded[normalized]) return Promise.resolve()
+    const inflightKey = `${libraryId}:${normalized}`
+    const running = dirInFlight.get(inflightKey)
+    if (running) return running
+    const basePath = normalized === '/' ? '' : normalized
+    let request: Promise<void>
+    request = filesApi
+      .children({ library_id: libraryId, path: normalized, limit: 200, fields: 'light', with_total: 0 })
+      .then((res) => {
+        if (get().library_id !== libraryId) return
+        const incoming = (res.entries || []).map(formatFile)
+        set((s) => ({
+          files: [...s.files.filter((f) => f.base_path !== basePath), ...incoming],
+          dirLoaded: { ...s.dirLoaded, [normalized]: true },
+        }))
+        get().startPollingIfNeeded()
+        // 不做「根层加载后预取前几个一级目录」：那是额外的 N+1 请求，且定时器不受
+        // 组件生命周期约束（切库后仍会发出）。子层统一由展开/悬停/深链接按需触发。
       })
-      set({ files: formattedFiles })
-      get().startPollingIfNeeded()
+      .finally(() => {
+        if (dirInFlight.get(inflightKey) === request) dirInFlight.delete(inflightKey)
+      })
+    dirInFlight.set(inflightKey, request)
+    return request
+  },
+
+  refreshFileStatuses: async () => {
+    const state = get()
+    if (!state.library_id) return
+    const rows = await filesApi.statuses({
+      library_id: state.library_id,
+      updated_after: state.lastStatusSync || undefined,
     })
+    if (!rows || rows.length === 0) {
+      // 没有变化也要检查是否还需要继续轮询
+      if (!get().hasProcessingFiles()) get().stopPolling()
+      return
+    }
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    let maxUpdated = state.lastStatusSync
+    const files = state.files.map((file) => {
+      const row = byId.get(file.id)
+      if (!row) return file
+      maxUpdated = Math.max(maxUpdated, row.updated_time || 0)
+      const updatedTime = row.updated_time || file.updated_time
+      return {
+        ...file,
+        updated_time: updatedTime,
+        updated_at: getSimpleDateFormatString({
+          date: updatedTime,
+          format: 'YYYY-MM-DD hh:mm',
+        }),
+        cleaning_info: row.cleaning_rule_info
+          ? JSON.parse(row.cleaning_rule_info)
+          : null,
+      }
+    })
+    set({ files, lastStatusSync: maxUpdated })
+    if (!get().hasProcessingFiles()) get().stopPolling()
   },
 
   hasProcessingFiles: () => {
@@ -368,7 +450,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     if (get().hasProcessingFiles()) {
       const timer = setInterval(() => {
-        get().loadFilesAll()
+        get().refreshFileStatuses()
       }, POLLING_INTERVAL)
       set({ pollingTimer: timer })
     }
@@ -400,6 +482,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
           } else if (file.isfile) {
             files[fileIndex] = {
               ...files[fileIndex],
+              name: file.name,
+              base_path: file.base_path,
+              file_ext: file.file_ext,
+              file_mime: file.file_mime,
+              file_type: file.file_type,
+              icon: file.icon,
+              file_hash: file.file_hash,
+              file_size: file.file_size,
               is_favorite: file.is_favorite,
               last_body_time: file.last_body_time,
               parse_type: file.parse_type,
@@ -407,7 +497,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
               updated_at: file.updated_at,
               updated_time: file.updated_time,
               file_url: file.file_url,
-              cleaning_info: file.cleaning_info
+              cleaning_info: file.cleaning_info,
+              // 单文件接口未下发 permission 时 formatFile 兜底为 loading，
+              // 不能用它覆盖列表中已有的真实权限
+              permission: file.permission === PERMISSION_TYPE.loading
+                ? files[fileIndex].permission
+                : file.permission
             }
           } else {
             files[fileIndex] = {
@@ -439,13 +534,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   setCurrentFileId: async (file_id: string) => {
     const state = get()
-    if (state.currentFileId === file_id) return state.currentFile()
+    if (state.currentFileId === file_id && state.currentFileDetail?.id === file_id) {
+      return state.currentFileDetail
+    }
     try {
-      const file = await get().loadFile(file_id)
-      set({ currentFileId: file_id })
+      // 列表已瘦身（fields=light），详情必须强制拉全量，否则 summary/questions/knowledge_map 为空
+      const file = await get().loadFile(file_id, true)
+      // 详情单独缓存，不写入 files 列表：列表是 children 按层懒加载的 light 数据，
+      // 深链接直达的文件可能不在其中；若把它塞进 files 会污染树结构且重复。
+      // currentFile() 优先读此详情缓存，解决深链接找不到文件 → loading → 右侧空白。
+      set({ currentFileId: file_id, currentFileDetail: file ?? null })
       return file || undefined
-    } catch (error) {
-      set({ currentFileId: file_id })
+    } catch (_error) {
+      set({ currentFileId: file_id, currentFileDetail: null })
       return undefined
     }
   },
@@ -540,7 +641,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   deleteFile: (file: FileItem) => {
     return filesApi.delete(file.id).then((res) => {
-      get().loadFilesAll()
+      // 懒加载模式下只刷新被删文件所在目录
+      get().loadDir(file.base_path || '/', true)
       // 清除 Space 弹窗知识目录文件缓存
       const libraryId = get().library_id
       if (libraryId) {
@@ -593,8 +695,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       sidebarCollapsed: false,
       fileViewType: 'preview',
       currentFileId: '',
+      currentFileDetail: null,
       chunks: [],
       files: [],
+      dirLoaded: {},
+      lastStatusSync: 0,
       isRestore: false,
       expandedKeys: [],
       fileRefreshKey: 0,

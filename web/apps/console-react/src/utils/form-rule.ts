@@ -149,8 +149,9 @@ export function imageValidator(opts: ValidatorOpts = {} as ValidatorOpts) {
   const { value, callback, message = 'form_input_placeholder' } = opts
   const v = String(value ?? '').trim()
   if (!v) return callback(new Error(t(message)))
-  if (!/^https?:\/\/.+\.(jpg|jpeg|png|gif|bmp|webp)$/.test(v))
-    return callback(new Error(t('form_image_validator')))
+  const isImageUrl = /^https?:\/\/.+\.(jpg|jpeg|png|gif|bmp|webp)$/.test(v)
+  const isPresetIconUrl = /^https?:\/\/.+\/api\/preset-icon(?:\?.*)?$/.test(v)
+  if (!isImageUrl && !isPresetIconUrl) return callback(new Error(t('form_image_validator')))
   callback()
 }
 

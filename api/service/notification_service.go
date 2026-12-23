@@ -199,6 +199,7 @@ func (s *notificationService) Stats(ctx context.Context, eid int64, userID int64
 		string(model.NotificationTypePending):        0,
 		string(model.NotificationTypeMentionComment): 0,
 		string(model.NotificationTypeSystem):         0,
+		string(model.NotificationTypeResearch):       0,
 	}
 	for _, r := range rows {
 		res[r.Type] += r.Count
@@ -210,7 +211,7 @@ func (s *notificationService) MarkAllRead(ctx context.Context, eid int64, userID
 	if eid <= 0 || userID <= 0 {
 		return 0, errors.New("invalid args")
 	}
-	tx := s.db.WithContext(ctx).Model(&model.Notification{}).Where("eid = ? AND receiver_user_id = ? AND is_read = 0", eid, userID).Updates(map[string]interface{}{
+	tx := s.db.WithContext(ctx).Model(&model.Notification{}).Where("eid = ? AND receiver_user_id = ? AND is_read = ?", eid, userID, false).Updates(map[string]interface{}{
 		"is_read":      true,
 		"updated_time": time.Now().UTC().UnixMilli(),
 	})
@@ -226,7 +227,7 @@ func (s *notificationService) MarkOneRead(ctx context.Context, eid int64, userID
 		return 0, errors.New("invalid args")
 	}
 	tx := s.db.WithContext(ctx).Model(&model.Notification{}).
-		Where("eid = ? AND id = ? AND receiver_user_id = ? AND is_read = 0", eid, id, userID).
+		Where("eid = ? AND id = ? AND receiver_user_id = ? AND is_read = ?", eid, id, userID, false).
 		Updates(map[string]interface{}{
 			"is_read":      true,
 			"updated_time": time.Now().UTC().UnixMilli(),

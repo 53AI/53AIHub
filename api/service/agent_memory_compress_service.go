@@ -463,6 +463,8 @@ func filterRecentMessages(messages []*model.Message, thresholdMs int64) []*model
 func (s *AgentMemoryCompressService) buildCompressSystemPrompt(agentName, existingContent string, existingItems []model.MemoryItem, existingToolLessonsMarkdown string, existingSmartMemoryMarkdown string) string {
 	prompt := `你是一个专业的记忆分析助手。请基于对话历史，提取并总结关于用户的关键信息。
 
+区分用户明确陈述的事实、待判断的问题和助手的回答。不得将提问中的假设、现场数据的合规性或助手推断记为已确认事实。知识库问答中的条款、数值、检索命中与缺口不写入长期记忆或工具教训；用户明确纠正的回答方法与引用要求归入 preferences。
+
 请分类提取以下三类信息：
 1. preferences（偏好/习惯）：用户的回答风格偏好、工作习惯、沟通风格等
 2. facts（核心事实/项目知识）：用户身份、项目背景、技术栈、团队协作信息等

@@ -79,7 +79,7 @@ const CreateSkillDialog = forwardRef<CreateSkillDialogRef>((props, ref) => {
   const [scanJobId, setScanJobId] = useState<string | null>(null);
   const [repoForm] = Form.useForm<RepoFormData>();
   const uploadRef = useRef<any>(null);
-  const [uploadForm, setUploadForm] = useState<UploadFormData>({ file: [] });
+  const [, setUploadForm] = useState<UploadFormData>({ file: [] });
   const [uploadedFile, setUploadedFile] = useState<UploadedFile>({ name: "" });
 
   const typeOptions = getTypeOptions();

@@ -33,8 +33,21 @@ const (
 	staleJobCutoff         = 30 * time.Minute
 	pendingReclaimInterval = 30 * time.Second
 	pendingReclaimCutoff   = 30 * time.Second
+	pendingReclaimBatch    = 500
 	// lightQueueSuffix 轻文本（txt/md/markdown）专用解析队列后缀，避免被重 OCR 任务堵住。
 	lightQueueSuffix = "_light"
+)
+
+type pendingReclaimResult string
+
+const (
+	pendingRequeued        pendingReclaimResult = "requeued"
+	pendingRestored        pendingReclaimResult = "restored"
+	pendingAlreadyQueued   pendingReclaimResult = "already_queued"
+	pendingProcessing      pendingReclaimResult = "processing"
+	pendingLockBusy        pendingReclaimResult = "lock_busy"
+	pendingNotPending      pendingReclaimResult = "not_pending"
+	pendingHeartbeatActive pendingReclaimResult = "heartbeat_active"
 )
 
 // StepHandler 定义每个步骤的处理函数
@@ -65,19 +78,22 @@ func LoadRecoveryConfigFromEnv() RecoveryConfig {
 
 // RagJobEngineV2 V2版本任务引擎
 type RagJobEngineV2 struct {
-	rdb                 redis.Cmdable
-	db                  *gorm.DB
-	factory             *v2factory.JobFactory
-	queuePrefix         string
-	workers             int
-	handlers            map[string]StepHandler
-	recoveryHandlers    map[string]StepHandler // recovery handler 注册表
-	recoveryConfig      RecoveryConfig         // 恢复配置
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	wg                  sync.WaitGroup
-	processingQueueName string // 统一前缀，实际使用时拼接 step_key
-	postFinalizeHook    func(ctx context.Context, job model.RagJob, currentIndex int, profile v2model.RuntimeProfile) error
+	rdb                   redis.Cmdable
+	db                    *gorm.DB
+	factory               *v2factory.JobFactory
+	queuePrefix           string
+	workers               int
+	handlers              map[string]StepHandler
+	recoveryHandlers      map[string]StepHandler // recovery handler 注册表
+	recoveryConfig        RecoveryConfig         // 恢复配置
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	wg                    sync.WaitGroup
+	processingQueueName   string // 统一前缀，实际使用时拼接 step_key
+	postFinalizeHook      func(ctx context.Context, job model.RagJob, currentIndex int, profile v2model.RuntimeProfile) error
+	pendingReclaimMu      sync.Mutex
+	pendingReclaimAfter   int64
+	pendingReclaimThrough int64
 }
 
 // JobWrapper 队列消息包装
@@ -275,6 +291,7 @@ func (e *RagJobEngineV2) processJob(workerID, payload, stepKey, processingQueue 
 		return
 	}
 	job.Status = model.RagJobStatusProcessing
+	model.RefreshWikiQueueStateForJobBestEffort(e.ctx, e.db, &job)
 
 	// 写入 Redis 心跳：标记 job 正在运行
 	if err := e.rdb.Set(e.ctx, fmt.Sprintf("%s:%d", heartbeatKeyPrefix, job.JobID),
@@ -437,6 +454,8 @@ func (e *RagJobEngineV2) handleContentCleaningFailure(wrapper JobWrapper, job mo
 		return
 	}
 
+	model.RefreshWikiQueueStateForJobBestEffort(e.ctx, e.db, &job)
+
 	if job.PipelineID > 0 {
 		if err := e.db.Model(&model.RagPipelineProfile{}).Where("id = ?", job.PipelineID).Updates(map[string]interface{}{
 			"failure_count": gorm.Expr("failure_count + ?", 1),
@@ -523,7 +542,8 @@ func (e *RagJobEngineV2) handleFailure(wrapper JobWrapper, reason string) {
 
 	// 获取任务信息以更新 Pipeline 统计
 	var job model.RagJob
-	if err := e.db.Select("pipeline_id, run_id, related_id, start_parameters, type, created_time, failure_reason").First(&job, wrapper.JobID).Error; err == nil {
+	if err := e.db.Select("job_id, eid, pipeline_id, run_id, related_id, start_parameters, type, created_time, failure_reason").First(&job, wrapper.JobID).Error; err == nil {
+		model.RefreshWikiQueueStateForJobBestEffort(e.ctx, e.db, &job)
 		fileID := model.ExtractFileIDFromJob(&job)
 		if fileID > 0 {
 			statusUpdate := "failed"
@@ -569,6 +589,17 @@ func (e *RagJobEngineV2) handleCancellation(wrapper JobWrapper, reason string) {
 		"end_time": time.Now().UnixMilli(),
 	})
 	e.rdb.Del(e.ctx, fmt.Sprintf("%s:%d", heartbeatKeyPrefix, wrapper.JobID))
+	e.refreshWikiQueueStateByJobID(wrapper.JobID)
+}
+
+// refreshWikiQueueStateByJobID 按任务当前状态重算对应 Wiki 文档的队列状态列。
+// 队列接口直接读取 files.wiki_queue_status，因此所有任务状态变更都要同步。
+func (e *RagJobEngineV2) refreshWikiQueueStateByJobID(jobID int64) {
+	var job model.RagJob
+	if err := e.db.Select("job_id, eid, type, related_id").First(&job, jobID).Error; err != nil {
+		return
+	}
+	model.RefreshWikiQueueStateForJobBestEffort(e.ctx, e.db, &job)
 }
 
 // startHeartbeat 启动心跳 goroutine，定期向 Redis 写入心跳标记
@@ -594,11 +625,22 @@ func (e *RagJobEngineV2) startHeartbeat(ctx context.Context, jobID int64) func()
 // enqueueJob 将 job 入队到 Redis 步骤队列（从未开始的孤儿 pending 重新入队用）。
 // document_parsing 按原始文件类型分流：txt/md/markdown 走轻文本专用队列，不被重 OCR 任务堵住。
 // worker 领取时校验 DB status（非 pending 跳过），重复入队不会重复执行。
-func (e *RagJobEngineV2) enqueueJob(ctx context.Context, job model.RagJob) error {
+func (e *RagJobEngineV2) enqueueJob(ctx context.Context, job model.RagJob) (pendingReclaimResult, error) {
 	queueName, processingQueue := e.jobQueueNames(ctx, job)
 	wrapper := JobWrapper{JobID: job.JobID, Eid: job.Eid, Type: job.Type, EnqueuedAt: time.Now()}
 	payload, _ := json.Marshal(wrapper)
-	return EnqueueJobIdempotent(ctx, e.rdb, queueName, processingQueue, fmt.Sprint(job.JobID), string(payload))
+	n, err := enqueueJobScript.Run(ctx, e.rdb, []string{queueName, processingQueue}, fmt.Sprint(job.JobID), string(payload)).Int()
+	if err != nil {
+		return "", err
+	}
+	switch n {
+	case 1:
+		return pendingRequeued, nil
+	case 2:
+		return pendingProcessing, nil
+	default:
+		return pendingAlreadyQueued, nil
+	}
 }
 
 func (e *RagJobEngineV2) jobQueueNames(ctx context.Context, job model.RagJob) (string, string) {
@@ -609,30 +651,35 @@ func (e *RagJobEngineV2) jobQueueNames(ctx context.Context, job model.RagJob) (s
 	return queueName, fmt.Sprintf("%s:%s", e.processingQueueName, job.Type)
 }
 
-func (e *RagJobEngineV2) reconcilePendingJob(ctx context.Context, jobID int64) error {
+func (e *RagJobEngineV2) reconcilePendingJob(ctx context.Context, jobID int64) (pendingReclaimResult, error) {
 	token, locked, err := AcquireJobLock(ctx, e.rdb, jobID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !locked {
-		return nil
+		return pendingLockBusy, nil
 	}
 	defer func() { _ = ReleaseJobLock(ctx, e.rdb, jobID, token) }()
 
 	var current model.RagJob
 	if err := e.db.WithContext(ctx).First(&current, jobID).Error; err != nil {
-		return err
+		return "", err
 	}
 	if current.Status != model.RagJobStatusPending {
-		return nil
+		return pendingNotPending, nil
 	}
 	active, err := e.rdb.Exists(ctx, fmt.Sprintf("%s:%d", heartbeatKeyPrefix, jobID)).Result()
-	if err != nil || active > 0 {
-		return err
+	if err != nil {
+		return "", err
+	}
+	if active > 0 {
+		return pendingHeartbeatActive, nil
 	}
 	queueName, processingQueue := e.jobQueueNames(ctx, current)
-	if _, err := RestoreProcessingJob(ctx, e.rdb, queueName, processingQueue, jobID); err != nil {
-		return err
+	if restored, err := RestoreProcessingJob(ctx, e.rdb, queueName, processingQueue, jobID); err != nil {
+		return "", err
+	} else if restored {
+		return pendingRestored, nil
 	}
 	return e.enqueueJob(ctx, current)
 }
@@ -750,9 +797,10 @@ func (e *RagJobEngineV2) cleanupStaleProcessingJobs(ctx context.Context) {
 				continue
 			}
 			// 孤儿 pending：从未开始 → 重新入队复活
-			if err := e.reconcilePendingJob(ctx, job.JobID); err != nil {
+			result, err := e.reconcilePendingJob(ctx, job.JobID)
+			if err != nil {
 				logger.Warnf(ctx, "【StaleJobCleaner】重新入队孤儿 pending job %d 失败，保留当前状态: %v", job.JobID, err)
-			} else {
+			} else if result == pendingRequeued || result == pendingRestored {
 				logger.Infof(ctx, "【StaleJobCleaner】孤儿 pending job %d 重新入队 (type=%s)", job.JobID, job.Type)
 				reclaimedCount++
 			}
@@ -800,6 +848,7 @@ func (e *RagJobEngineV2) cleanupStaleProcessingJobs(ctx context.Context) {
 					"status":         model.RagJobStatusCancelled,
 					"failure_reason": "上游步骤超时失败，流水线终止",
 				})
+				model.RefreshWikiQueueStateForJobBestEffort(ctx, e.db, &rj)
 				logger.Warnf(ctx, "【StaleJobCleaner】已取消下游 job %d (type=%s)", rj.JobID, rj.Type)
 			}
 		}
@@ -813,22 +862,96 @@ func (e *RagJobEngineV2) cleanupStaleProcessingJobs(ctx context.Context) {
 }
 
 func (e *RagJobEngineV2) reclaimPendingJobs(ctx context.Context, cutoff int64) {
+	// 启动扫描与定时扫描共享游标，串行推进，避免并发轮次覆盖进度。
+	e.pendingReclaimMu.Lock()
+	defer e.pendingReclaimMu.Unlock()
+	started := time.Now()
+	if e.pendingReclaimThrough == 0 {
+		// 固定本轮遍历的上界，持续新建任务也不会阻止游标回绕重试旧任务。
+		var newest model.RagJob
+		if err := e.db.WithContext(ctx).Select("job_id").Order("job_id DESC").Limit(1).Find(&newest).Error; err != nil {
+			logger.Errorf(ctx, "【流水线恢复】读取待执行任务扫描上界失败：%v", err)
+			return
+		}
+		e.pendingReclaimThrough = newest.JobID
+	}
 	var jobs []model.RagJob
-	if err := e.db.Where("status = ? AND updated_time < ?", model.RagJobStatusPending, cutoff).
-		Limit(500).Find(&jobs).Error; err != nil {
+	if err := e.db.WithContext(ctx).Select("job_id", "type").
+		Where("status = ? AND updated_time < ? AND job_id > ? AND job_id <= ?", model.RagJobStatusPending, cutoff, e.pendingReclaimAfter, e.pendingReclaimThrough).
+		Order("job_id ASC").Limit(pendingReclaimBatch).Find(&jobs).Error; err != nil {
 		logger.Errorf(ctx, "【流水线恢复】查询 pending job 失败: %v", err)
 		return
 	}
+	queued, err := e.pendingQueueSnapshot(ctx, jobs)
+	if err != nil {
+		logger.Warnf(ctx, "【流水线恢复】本轮待执行任务回收已跳过：读取队列快照失败（%v）", err)
+		return // 快照不完整时不补投，也不推进游标，下轮重试。
+	}
+	counts := make(map[pendingReclaimResult]int)
+	var failed, unhandled int
 	for _, job := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
 		if !e.HasHandler(job.Type) {
+			unhandled++
 			continue
 		}
-		if err := e.reconcilePendingJob(ctx, job.JobID); err != nil {
+		if _, exists := queued[job.Type][job.JobID]; exists {
+			counts[pendingAlreadyQueued]++
+			continue
+		}
+		result, err := e.reconcilePendingJob(ctx, job.JobID)
+		if err != nil {
+			failed++
 			logger.Warnf(ctx, "【流水线恢复】补投 pending job %d 失败: %v", job.JobID, err)
 			continue
 		}
-		logger.Infof(ctx, "【流水线恢复】补投 pending job %d (type=%s)", job.JobID, job.Type)
+		counts[result]++
 	}
+	e.pendingReclaimAfter = 0
+	if len(jobs) == pendingReclaimBatch && jobs[len(jobs)-1].JobID < e.pendingReclaimThrough {
+		e.pendingReclaimAfter = jobs[len(jobs)-1].JobID
+	} else {
+		e.pendingReclaimThrough = 0
+	}
+	if len(jobs) > 0 {
+		logger.Infof(ctx, "【流水线恢复】本轮待执行任务回收完成：扫描%d个，新增入队%d个，恢复处理中消息%d个，已在队列%d个，正在领取%d个，锁占用%d个，状态已变化%d个，心跳活跃%d个，无处理器%d个，失败%d个（耗时%s）",
+			len(jobs), counts[pendingRequeued], counts[pendingRestored], counts[pendingAlreadyQueued], counts[pendingProcessing], counts[pendingLockBusy], counts[pendingNotPending], counts[pendingHeartbeatActive], unhandled, failed, time.Since(started))
+	}
+}
+
+// pendingQueueSnapshot 每种任务每轮只读一次各等待队列。快照仅用于跳过已排队任务；
+// 未命中仍需加锁、重读状态并原子去重。processing 中的 pending 不能直接跳过，
+// 否则 worker 领取后崩溃且未写心跳的消息会永久丢失恢复机会。
+func (e *RagJobEngineV2) pendingQueueSnapshot(ctx context.Context, jobs []model.RagJob) (map[string]map[int64]struct{}, error) {
+	queued := make(map[string]map[int64]struct{})
+	for _, job := range jobs {
+		if _, loaded := queued[job.Type]; loaded || !e.HasHandler(job.Type) {
+			continue
+		}
+		ids := make(map[int64]struct{})
+		queues := []string{fmt.Sprintf("%s:queue:%s", e.queuePrefix, job.Type)}
+		if job.Type == "document_parsing" {
+			queues = append(queues, queues[0]+lightQueueSuffix)
+		}
+		for _, queue := range queues {
+			payloads, err := e.rdb.LRange(ctx, queue, 0, -1).Result()
+			if err != nil {
+				return nil, err
+			}
+			for _, payload := range payloads {
+				var wrapper struct {
+					JobID int64 `json:"job_id"`
+				}
+				if json.Unmarshal([]byte(payload), &wrapper) == nil {
+					ids[wrapper.JobID] = struct{}{}
+				}
+			}
+		}
+		queued[job.Type] = ids
+	}
+	return queued, nil
 }
 
 // finalizeJob 共享最终化逻辑，processJob 和 recoverOneJob 共用
@@ -885,6 +1008,8 @@ func (e *RagJobEngineV2) finalizeJob(ctx context.Context, job model.RagJob, curr
 		logger.Errorf(ctx, "finalizeJob 事务失败: job=%d, err=%v", job.JobID, err)
 		return fmt.Errorf("finalizeJob transaction failed: %w", err)
 	}
+
+	model.RefreshWikiQueueStateForJobBestEffort(ctx, e.db, &job)
 
 	if e.postFinalizeHook != nil {
 		if hookErr := e.postFinalizeHook(ctx, job, currentIndex, profile); hookErr != nil {
@@ -1007,10 +1132,11 @@ func (e *RagJobEngineV2) RecoverStuckJobs(ctx context.Context) {
 			e.handleFailure(JobWrapper{JobID: job.JobID, Eid: job.Eid, Type: job.Type}, "孤儿 pending 无可用 handler")
 			continue
 		}
-		if err := e.enqueueJob(ctx, job); err != nil {
+		result, err := e.enqueueJob(ctx, job)
+		if err != nil {
 			logger.Errorf(ctx, "【流水线恢复】孤儿 pending job %d 重新入队失败，标记失败: %v", job.JobID, err)
 			e.handleFailure(JobWrapper{JobID: job.JobID, Eid: job.Eid, Type: job.Type}, "孤儿 pending 重新入队失败: "+err.Error())
-		} else {
+		} else if result == pendingRequeued {
 			logger.Infof(ctx, "【流水线恢复】孤儿 pending job %d 重新入队 (type=%s)", job.JobID, job.Type)
 		}
 	}

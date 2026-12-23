@@ -63,7 +63,7 @@ export default function Statistic({ agentId }: StatisticProps) {
   const [tableData, setTableData] = useState<any[]>([]);
   const [tableTotal, setTableTotal] = useState(0);
   const [tableLoading, setTableLoading] = useState(false);
-  const [isCleared, setIsCleared] = useState(false);
+  const [isCleared] = useState(false);
   const userListRef = useRef<Record<number, string>>({});
   const recordDetailRef = useRef<any>(null);
 
@@ -174,6 +174,7 @@ export default function Statistic({ agentId }: StatisticProps) {
     },
     {
       title: t("search-record.operation"),
+      align: "right" as const,
       width: 60,
       render: (_: any, __: any, index: number) => (
         <IconAction

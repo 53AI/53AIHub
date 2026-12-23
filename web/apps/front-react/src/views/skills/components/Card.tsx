@@ -79,7 +79,7 @@ const SkillCard: React.FC<SkillCardProps> = ({ skill, type, groupId, keyword = '
     try {
       await skillApi.updateMySkillStatus(bindingId, { status: newStatus })
       await skillsStore.loadSkillList({ isRefresh: true })
-    } catch (error) {
+    } catch (_error) {
       skill.binding_status = checked ? 'disabled' : 'enabled'
       message.error(`${t('action.operation_failed')}，${t('common.try_again')}`)
     }

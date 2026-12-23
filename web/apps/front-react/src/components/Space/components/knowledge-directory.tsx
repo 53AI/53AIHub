@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { Spin, Empty, Table, Checkbox, Tooltip } from "antd";
+import { Spin, Empty, Table, Checkbox, Tooltip, Typography } from "antd";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import type { SpaceItem } from "@/api/modules/spaces";
 import type { LibraryItem } from "@/api/modules/libraries";
@@ -7,7 +7,7 @@ import type { FileItem } from "@/api/modules/files/types";
 import { t } from "@/locales";
 import { getPublicPath } from "@/utils/config";
 import { useResponsive } from "@/hooks/useResponsive";
-import { SafeImage } from "@km/shared-components-react";
+import { SafeImage, SvgIcon } from "@km/shared-components-react";
 
 // 支持懒加载的文件项
 interface FileItemWithLoaded extends FileItem {
@@ -238,9 +238,7 @@ export function KnowledgeDirectory({
                   />
                 )}
                 <SafeImage src={item.icon} kind="space" className="size-5" alt="" />
-                <Tooltip title={item.name}>
-                  <span className="flex-1 text-sm truncate">{item.name}</span>
-                </Tooltip>
+                <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm">{item.name}</Typography.Text>
                 {spaceId === item.id && (
                   <RightOutlined className="text-xs text-[#999]" />
                 )}
@@ -301,11 +299,24 @@ export function KnowledgeDirectory({
                   <SafeImage src={item.icon} kind="knowledge" className="size-5" alt="" />
                 </div>
                 <Tooltip title={item.name}>
-                  <span className="flex-1 text-sm truncate">{item.name}</span>
+                  {/* min-w-0：长名称必须能收缩，否则 truncate 不生效、会把右侧图钉顶走 */}
+                  <Typography.Text ellipsis={{ tooltip: item.name }} className="min-w-0 flex-1 text-sm">{item.name}</Typography.Text>
                 </Tooltip>
-                {libraryId === item.id && (
-                  <RightOutlined className="text-xs text-[#999]" />
+                {item.is_pinned && (
+                  <Tooltip title={t("library.pin")}>
+                    <SvgIcon
+                      name="pushpin-fill"
+                      size={14}
+                      className="flex-none text-[#5B6069]"
+                    />
+                  </Tooltip>
                 )}
+                {/* 固定占位：选中态箭头出现/消失不再挤动图钉 */}
+                <span className="flex-none w-3 flex items-center justify-center">
+                  {libraryId === item.id && (
+                    <RightOutlined className="text-xs text-[#999]" />
+                  )}
+                </span>
               </div>
             ))
           )}

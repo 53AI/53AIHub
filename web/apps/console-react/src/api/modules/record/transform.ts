@@ -87,7 +87,7 @@ export const transformRecordItem = (item: RecordItem): RecordDisplayItem => {
         original_question = textItem.content
       }
     }
-  } catch (e) {
+  } catch (_e) {
     original_question = original_question || item.message
   }
 

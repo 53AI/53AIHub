@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import { Form, Input, Button, message } from "antd";
 import { getEmailRules } from "@/utils/form-rules";
 import commonApi from "@/api/modules/common";
@@ -16,11 +16,6 @@ const EmailForm: React.FC<EmailFormProps> = ({ onSuccess, onClose }) => {
   const [form] = Form.useForm();
   const userStore = useUserStore();
   const { sendEmailCode, emailCodeRule, emailCodeCount, emailSending } = useEmail();
-
-  const isEmail = useMemo(() => {
-    const email = form.getFieldValue("email") || "";
-    return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(email);
-  }, [form]);
 
   const handleGetCode = () => {
     const email = form.getFieldValue("email");
@@ -52,7 +47,7 @@ const EmailForm: React.FC<EmailFormProps> = ({ onSuccess, onClose }) => {
 
       message.success(msg);
       onSuccess?.();
-    } catch (error) {
+    } catch (_error) {
       // Handle error
     }
   };

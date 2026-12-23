@@ -63,11 +63,9 @@ const ACCEPT_MAP: Record<string, string> = {
 export const CropperDialog = forwardRef<CropperDialogRef, CropperDialogProps>(
   (
     {
-      type = "systemLogo",
       allowTypeList = ["jpg", "png", "jpeg"],
       limitSize = 10,
       fixedNumber = [1, 1],
-      fixedNumberAider = [1, 1],
       previewWidth = 160,
       title,
       showWidth = 300,
@@ -230,7 +228,7 @@ export const CropperDialog = forwardRef<CropperDialogRef, CropperDialogProps>(
         try {
           const result = await onUpload(fileToUse);
           onConfirm?.(result);
-        } catch (error) {
+        } catch (_error) {
           message.error(uploadFailed);
         } finally {
           setUploading(false);
@@ -268,7 +266,7 @@ export const CropperDialog = forwardRef<CropperDialogRef, CropperDialogProps>(
         const result = await onUpload(file);
         onConfirm?.(result);
         handleClose();
-      } catch (error) {
+      } catch (_error) {
         message.error(uploadFailed);
       } finally {
         setUploading(false);

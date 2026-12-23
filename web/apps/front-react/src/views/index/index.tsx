@@ -24,7 +24,6 @@ export function IndexView() {
   const [searchValue, setSearchValue] = useState("");
   const navigate = useNavigate();
 
-  const navigationStore = useNavigationStore();
   const agentStore = useAgentStore();
   const promptStore = usePromptStore();
   const linksStore = useLinksStore();

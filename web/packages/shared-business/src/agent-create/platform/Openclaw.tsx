@@ -94,7 +94,7 @@ export const Openclaw = forwardRef<OpenclawRef, OpenclawProps>(
             },
           })
           message.success(t('action.reset_success') || t('action.success'))
-        } catch (error) {
+        } catch (_error) {
           // Ignore
         }
       }

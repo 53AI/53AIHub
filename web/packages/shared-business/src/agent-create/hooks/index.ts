@@ -2,14 +2,15 @@ import { useCallback } from 'react'
 import { useAgentFormStore } from '../store'
 import type {
   AgentFormData,
-  Settings,
   CustomConfig,
   FieldItem,
-  RelateAgent,
   FileParseConfig,
   ImageParseConfig,
+  KnowledgeScopeSetting,
+  RelateAgent,
+  Settings,
   SuggestedQuestion,
-  UseAgentFormReturn,
+  UseAgentFormReturn
 } from '../types'
 
 /**
@@ -46,91 +47,158 @@ export function useAgentForm(): UseAgentFormReturn {
   const supportImage = store.support_image
 
   // ========== 字段更新 ==========
-  const updateField = useCallback(<K extends keyof AgentFormData>(key: K, value: AgentFormData[K]) => {
-    store.updateField(key, value)
-  }, [store])
+  const updateField = useCallback(
+    <K extends keyof AgentFormData>(key: K, value: AgentFormData[K]) => {
+      store.updateField(key, value)
+    },
+    [store]
+  )
 
-  const updateFields = useCallback((updates: Partial<AgentFormData>) => {
-    store.updateFields(updates)
-  }, [store])
+  const updateFields = useCallback(
+    (updates: Partial<AgentFormData>) => {
+      store.updateFields(updates)
+    },
+    [store]
+  )
 
   // ========== Settings 更新 ==========
-  const updateSettings = useCallback((updates: Partial<Settings>) => {
-    store.updateSettings(updates)
-  }, [store])
+  const updateSettings = useCallback(
+    (updates: Partial<Settings>) => {
+      store.updateSettings(updates)
+    },
+    [store]
+  )
 
-  const updateOpeningStatement = useCallback((statement: string) => {
-    store.updateOpeningStatement(statement)
-  }, [store])
+  const updateOpeningStatement = useCallback(
+    (statement: string) => {
+      store.updateOpeningStatement(statement)
+    },
+    [store]
+  )
 
-  const updateSuggestedQuestions = useCallback((questions: SuggestedQuestion[]) => {
-    store.updateSuggestedQuestions(questions)
-  }, [store])
+  const updateSuggestedQuestions = useCallback(
+    (questions: SuggestedQuestion[]) => {
+      store.updateSuggestedQuestions(questions)
+    },
+    [store]
+  )
 
-  const updateFileParse = useCallback((config: Partial<FileParseConfig>) => {
-    store.updateFileParse(config)
-  }, [store])
+  const updateFileParse = useCallback(
+    (config: Partial<FileParseConfig>) => {
+      store.updateFileParse(config)
+    },
+    [store]
+  )
 
-  const updateImageParse = useCallback((config: Partial<ImageParseConfig>) => {
-    store.updateImageParse(config)
-  }, [store])
+  const updateImageParse = useCallback(
+    (config: Partial<ImageParseConfig>) => {
+      store.updateImageParse(config)
+    },
+    [store]
+  )
 
   // ========== 字段管理 ==========
-  const updateInputFields = useCallback((fields: FieldItem[]) => {
-    store.updateInputFields(fields)
-  }, [store])
+  const updateInputFields = useCallback(
+    (fields: FieldItem[]) => {
+      store.updateInputFields(fields)
+    },
+    [store]
+  )
 
-  const updateOutputFields = useCallback((fields: FieldItem[]) => {
-    store.updateOutputFields(fields)
-  }, [store])
+  const updateOutputFields = useCallback(
+    (fields: FieldItem[]) => {
+      store.updateOutputFields(fields)
+    },
+    [store]
+  )
 
   // ========== 关联应用管理 ==========
-  const updateRelateAgents = useCallback((agents: RelateAgent[]) => {
-    store.updateRelateAgents(agents)
-  }, [store])
+  const updateRelateAgents = useCallback(
+    (agents: RelateAgent[]) => {
+      store.updateRelateAgents(agents)
+    },
+    [store]
+  )
 
-  const addRelateAgent = useCallback((agent: RelateAgent) => {
-    store.addRelateAgent(agent)
-  }, [store])
+  const updateKnowledgeScopeSetting = useCallback(
+    (config: KnowledgeScopeSetting) => {
+      store.updateKnowledgeScopeSetting(config)
+    },
+    [store]
+  )
 
-  const removeRelateAgent = useCallback((agentId: string | number) => {
-    store.removeRelateAgent(agentId)
-  }, [store])
+  const addRelateAgent = useCallback(
+    (agent: RelateAgent) => {
+      store.addRelateAgent(agent)
+    },
+    [store]
+  )
 
-  const updateRelateAgent = useCallback((agentId: string | number, updates: Partial<RelateAgent>) => {
-    store.updateRelateAgent(agentId, updates)
-  }, [store])
+  const removeRelateAgent = useCallback(
+    (agentId: string | number) => {
+      store.removeRelateAgent(agentId)
+    },
+    [store]
+  )
+
+  const updateRelateAgent = useCallback(
+    (agentId: string | number, updates: Partial<RelateAgent>) => {
+      store.updateRelateAgent(agentId, updates)
+    },
+    [store]
+  )
 
   // ========== CustomConfig 更新 ==========
-  const updateCustomConfig = useCallback((updates: Partial<CustomConfig>) => {
-    store.updateCustomConfig(updates)
-  }, [store])
+  const updateCustomConfig = useCallback(
+    (updates: Partial<CustomConfig>) => {
+      store.updateCustomConfig(updates)
+    },
+    [store]
+  )
 
   // ========== 基本信息更新 ==========
-  const updateName = useCallback((name: string) => {
-    store.updateField('name', name)
-  }, [store])
+  const updateName = useCallback(
+    (name: string) => {
+      store.updateField('name', name)
+    },
+    [store]
+  )
 
-  const updateLogo = useCallback((logo: string) => {
-    store.updateField('logo', logo)
-  }, [store])
+  const updateLogo = useCallback(
+    (logo: string) => {
+      store.updateField('logo', logo)
+    },
+    [store]
+  )
 
-  const updateDescription = useCallback((description: string) => {
-    store.updateField('description', description)
-  }, [store])
+  const updateDescription = useCallback(
+    (description: string) => {
+      store.updateField('description', description)
+    },
+    [store]
+  )
 
-  const updateGroupId = useCallback((groupId: number) => {
-    store.updateField('group_id', groupId)
-  }, [store])
+  const updateGroupId = useCallback(
+    (groupId: number) => {
+      store.updateField('group_id', groupId)
+    },
+    [store]
+  )
 
-  const updateUseCases = useCallback((useCases: any[]) => {
-    store.updateField('use_cases', useCases)
-  }, [store])
+  const updateUseCases = useCallback(
+    (useCases: any[]) => {
+      store.updateField('use_cases', useCases)
+    },
+    [store]
+  )
 
   // ========== 其他方法 ==========
-  const setSupportImage = useCallback((support: boolean) => {
-    store.setSupportImage(support)
-  }, [store])
+  const setSupportImage = useCallback(
+    (support: boolean) => {
+      store.setSupportImage(support)
+    },
+    [store]
+  )
 
   const getSupportFile = useCallback(() => {
     return store.getSupportFile()
@@ -168,6 +236,7 @@ export function useAgentForm(): UseAgentFormReturn {
     addRelateAgent,
     removeRelateAgent,
     updateRelateAgent,
+    updateKnowledgeScopeSetting,
 
     // CustomConfig 更新
     updateCustomConfig,
@@ -182,7 +251,7 @@ export function useAgentForm(): UseAgentFormReturn {
     // 其他方法
     setSupportImage,
     setAgentType: store.setAgentType,
-    getSupportFile,
+    getSupportFile
   }
 }
 
@@ -203,27 +272,23 @@ export function createValidateForm(form: any) {
   }
 }
 
-export { usePlatformChannel } from './usePlatformChannel'
-export type { UsePlatformChannelOptions, UsePlatformChannelReturn } from './usePlatformChannel'
-
-export { default as ChannelConfigContext, useChannelConfig } from './useChannelConfig'
+export type {
+  AgentPreviewModelOption,
+  AgentPreviewSenderConfig,
+  KnowledgeSourceConfig,
+  PreviewKnowledgeSourceState
+} from './useAgentPreviewSender'
+// Preview sender capability hook (workbench skills + knowledge models)
+export { buildKnowledgeSourcePayload, useAgentPreviewSender } from './useAgentPreviewSender'
 export type { ChannelConfig } from './useChannelConfig'
-
-// 模型值工具
-export { parseModelValue, encodeModelValue, isModelValueEmpty } from './useModelValue'
-export type { ModelValueParts } from './useModelValue'
-
+export { default as ChannelConfigContext, useChannelConfig } from './useChannelConfig'
+export type { ModelConfig, ValidateModelOptions } from './useModelValidation'
 // 模型验证工具
 export { validateModelConfig } from './useModelValidation'
-export type { ModelConfig, ValidateModelOptions } from './useModelValidation'
-
-// Preview sender capability hook (workbench skills + knowledge models)
-export { useAgentPreviewSender, buildKnowledgeSourcePayload } from './useAgentPreviewSender'
-export type {
-  AgentPreviewSenderConfig,
-  AgentPreviewModelOption,
-  PreviewKnowledgeSourceState,
-  KnowledgeSourceConfig,
-} from './useAgentPreviewSender'
+export type { ModelValueParts } from './useModelValue'
+// 模型值工具
+export { encodeModelValue, isModelValueEmpty, parseModelValue } from './useModelValue'
+export type { UsePlatformChannelOptions, UsePlatformChannelReturn } from './usePlatformChannel'
+export { usePlatformChannel } from './usePlatformChannel'
 
 export default useAgentForm

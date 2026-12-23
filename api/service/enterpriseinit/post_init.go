@@ -179,6 +179,12 @@ func EnsureEnterprisePostInit(tx *gorm.DB, enterprise *model.Enterprise, adminUs
 		return err
 	}
 
+	// 默认导航集中在此幂等落库（含 /research），读接口不再有补建副作用。
+	// /knowledge 等菜单的显示由前端按版本与部署开关过滤。
+	if err := model.EnsureDefaultNavigations(tx, enterprise.Eid); err != nil {
+		return err
+	}
+
 	if err := EnsureDefaultRagPipelineAndStrategy(tx, enterprise.Eid); err != nil {
 		return err
 	}

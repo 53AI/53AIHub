@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useCallback, useEffect, type ReactNode } from "react";
-import { Tree, message } from "antd";
+import { Tree, message, Typography } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 import { markdownPreview } from "./helper";
 import {
@@ -182,7 +182,7 @@ const SimpleOutline: React.FC<SimpleOutlineProps> = ({
                   ▶
                 </span>
               )}
-              <span className="truncate">{item.text}</span>
+              <Typography.Text ellipsis={{ tooltip: item.text }}>{item.text}</Typography.Text>
             </div>
           );
         })}
@@ -384,7 +384,7 @@ export default function ChunkView({
         } catch (err) {
           console.error("清除自动高亮失败:", err);
         }
-        inst.state && (inst.state.isSelecting = false);
+        if (inst.state) inst.state.isSelecting = false;
       });
 
       // 还原：把选中文本重新派发一次 selection-change，保持 Chat 侧
@@ -444,7 +444,9 @@ export default function ChunkView({
       // 处理积压事件：首个高亮器就绪后回放队列
       if (eventCallbackRef.current.length > 0) {
         const pending = eventCallbackRef.current.splice(0);
-        pending.forEach((e) => viewerEvent(e));
+        pending.forEach((e) => {
+          viewerEvent(e);
+        });
       }
     },
     [enableTextSelection, viewerEvent],

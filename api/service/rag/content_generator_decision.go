@@ -14,6 +14,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// CHITCHAT needs a higher bar than RAG routes: false positives suppress retrieval.
+const chitchatConfidenceFloor = 0.95
+
 // Decision routing is enabled only by the enterprise site model configuration.
 // Existing agent-level intent_decision_config values are intentionally ignored.
 func loadIntentDecisionSettings(db *gorm.DB, eid int64) (*model.IntentDecisionConfig, error) {
@@ -47,10 +50,11 @@ func loadIntentDecisionSettings(db *gorm.DB, eid int64) (*model.IntentDecisionCo
 }
 
 func eligibleForDecisionIntent(request *IntentClassificationRequest, skills []*skill.Skill) bool {
-	// These tasks require the richer LLM fields or access to previous turns.
+	// These tasks require the richer LLM fields (such as multi_doc_aggregation)
+	// or access to previous turns.
 	return request != nil && strings.TrimSpace(request.Query) != "" && len(request.Conversation) == 0 &&
 		len(request.AttachmentTypes) == 0 && len(skills) == 0 && len([]rune(request.Query)) <= 500 &&
-		!requiresEnhancedIntent(request.Query)
+		!request.ScopedMultiDoc && !requiresEnhancedIntent(request.Query)
 }
 
 // Document titles and field names can themselves be quoted; only instructions
@@ -126,7 +130,7 @@ func containsIntentTerm(question string, terms ...string) bool {
 	return false
 }
 
-func (s *ContentGeneratorService) tryDecisionIntent(ctx context.Context, eid int64, request *IntentClassificationRequest, skills []*skill.Skill) (*IntentClassificationResult, bool) {
+func (s *ContentGeneratorService) tryDecisionIntent(ctx context.Context, eid int64, request *IntentClassificationRequest, skills []*skill.Skill, agent *model.Agent) (*IntentClassificationResult, bool) {
 	if !eligibleForDecisionIntent(request, skills) {
 		return nil, false
 	}
@@ -154,16 +158,25 @@ func (s *ContentGeneratorService) tryDecisionIntent(ctx context.Context, eid int
 	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	criteria := map[string]string{
-		"CHITCHAT":      "Everyday greetings, thanks, smalltalk with no enterprise knowledge need",
-		"SIMPLE_RAG":    "One concrete question requiring enterprise records, single-fact knowledge retrieval",
+		"CHITCHAT":      "Everyday greetings, thanks, smalltalk with no enterprise knowledge need. Never choose CHITCHAT for questions about a named person, role, identity, personal attributes, enterprise facts, records or data; route those to SIMPLE_RAG.",
+		"SIMPLE_RAG":    "One concrete question requiring enterprise records, single-fact knowledge retrieval, or any question about a named person, role, identity or personal attributes",
 		"COMPLEX_AGENT": "Multi-document synthesis, planning, comparison, complex reasoning or analysis",
 		"STATS_COUNT":   "Counting or listing matching files or documents across a knowledge base",
 		"USE_SKILL":     "Request to explicitly run a named automation, skill or tool",
 	}
+	instructions := "Classify the user's request for enterprise knowledge routing. Select exactly one intent. Prefer SIMPLE_RAG if uncertain."
+	if agent != nil {
+		if role := strings.TrimSpace(agent.Description); role != "" {
+			instructions += "\nAgent role: " + role
+		}
+		if prompt := strings.TrimSpace(agent.Prompt); prompt != "" {
+			instructions += "\nAgent instructions: " + prompt
+		}
+	}
 	logger.Infof(ctx, "decision intent request: eid=%d channel_id=%d model=%s", eid, cfg.ChannelID, cfg.ModelName)
 	started := time.Now()
 	reply, callErr := (&decision.Client{}).Evaluate(callCtx, channel, cfg.ModelName, request.Query, map[string]decision.Question{
-		"intent": {Type: "choice", Instructions: "Classify the user's request for enterprise knowledge routing. Select exactly one intent. Prefer SIMPLE_RAG if uncertain.", Criteria: criteria},
+		"intent": {Type: "choice", Instructions: instructions, Criteria: criteria},
 	})
 	decision.RecordResult(cfg.ChannelID, callErr)
 	elapsedMs := time.Since(started).Milliseconds()
@@ -181,22 +194,28 @@ func (s *ContentGeneratorService) tryDecisionIntent(ctx context.Context, eid int
 		confidence = fmt.Sprintf("%.3f", *answer.Confidence)
 	}
 	outcome := "accepted"
+	threshold := cfg.ConfidenceThreshold
 	// Complex routes still need LLM-generated artifacts. For CHITCHAT the
 	// response model supplies the answer, instead of the intent classifier.
 	if answer.Choice != "SIMPLE_RAG" && answer.Choice != "CHITCHAT" {
 		outcome = "non_simple_intent"
 	} else if answer.Confidence == nil {
 		outcome = "missing_confidence"
-	} else if *answer.Confidence < cfg.ConfidenceThreshold {
-		outcome = "below_threshold"
+	} else {
+		if answer.Choice == "CHITCHAT" && threshold < chitchatConfidenceFloor {
+			threshold = chitchatConfidenceFloor
+		}
+		if *answer.Confidence < threshold {
+			outcome = "below_threshold"
+		}
 	}
-	logger.Infof(ctx, "decision intent result: channel_id=%d model=%s choice=%s confidence=%s threshold=%.3f elapsed_ms=%d outcome=%s", cfg.ChannelID, cfg.ModelName, answer.Choice, confidence, cfg.ConfidenceThreshold, elapsedMs, outcome)
+	logger.Infof(ctx, "decision intent result: channel_id=%d model=%s choice=%s confidence=%s threshold=%.3f elapsed_ms=%d outcome=%s", cfg.ChannelID, cfg.ModelName, answer.Choice, confidence, threshold, elapsedMs, outcome)
 	if outcome != "accepted" {
 		return nil, false
 	}
 	return &IntentClassificationResult{
 		Intent: answer.Choice, Confidence: *answer.Confidence, NormalizedQuery: strings.TrimSpace(request.Query),
-		Keywords: nil, DocumentType: "", Reasoning: "decision:jev",
+		Keywords: nil, DocumentType: "", FromDecisionModel: true,
 	}, true
 }
 

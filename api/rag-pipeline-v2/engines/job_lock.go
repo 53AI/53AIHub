@@ -27,7 +27,8 @@ local function contains_job(key, job_id)
 	end
 	return false
 end
-if contains_job(KEYS[1], ARGV[1]) or contains_job(KEYS[2], ARGV[1]) then return 0 end
+if contains_job(KEYS[1], ARGV[1]) then return 0 end
+if contains_job(KEYS[2], ARGV[1]) then return 2 end
 redis.call('LPUSH', KEYS[1], ARGV[2])
 return 1
 `)

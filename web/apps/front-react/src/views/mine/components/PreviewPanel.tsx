@@ -8,6 +8,7 @@ import { useInlineEditLite, getDisplayName, buildRenamePath } from '../useInline
 import { PERMISSION_TYPE } from '@/components/KMPermission/constant'
 import type { PreviewFile } from '../types'
 import FileEditBtn from './FileEditBtn'
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl'
 
 const AudioViewer = lazy(() => import('@/components/Audio/index'))
 const VideoViewer = lazy(() => import('../views/video-viewer'))
@@ -37,6 +38,8 @@ const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'avi', 'mkv', 'flv', 'wmv']
 export function PreviewPanel({ file, content, loading, onBack, onCommand, onEdit, onRename, libraryId, activeTab, enableFavorite = true }: PreviewPanelProps) {
   // Inline edit
   const { handleClick: handleInlineClick, handleBlur: handleInlineBlur, handleKeydown: handleInlineKeydown, handlePaste: handleInlinePaste } = useInlineEditLite();
+  // 预览地址需要带文件临时令牌（iframe/audio/video 无法带请求头）
+  const previewUrl = useFilePreviewUrl(file?.id, file?.file_url)
 
   if (!file) return null
 
@@ -167,7 +170,7 @@ export function PreviewPanel({ file, content, loading, onBack, onCommand, onEdit
                   <AudioViewer
                     currentFile={{
                       id: file.id,
-                      file_url: file.file_url,
+                      file_url: previewUrl,
                       name: file.name,
                       insight_summary: (file.rawData as any)?.insight_summary,
                     } as any}
@@ -181,7 +184,8 @@ export function PreviewPanel({ file, content, loading, onBack, onCommand, onEdit
                 <Suspense fallback={<Spin size="large" />}>
                   <VideoViewer
                     currentFile={{
-                      file_url: file.file_url,
+                      id: file.id,
+                      file_url: previewUrl,
                       name: file.name,
                     } as any}
                   />
@@ -191,7 +195,7 @@ export function PreviewPanel({ file, content, loading, onBack, onCommand, onEdit
             return (
               <FileViewer
                 key={file.updated_time || file.id}
-                url={file.file_url}
+                url={previewUrl}
                 content={content}
                 extension={file.file_ext || 'md'}
               />

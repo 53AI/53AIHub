@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/config"
 	db_model "github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/hub_adaptor/custom"
 	"github.com/53AI/53AIHub/service/hub_adaptor/openai"
@@ -48,10 +49,10 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 	}
 	request.User = a.meta.Config.UserID
 	botID := strings.TrimPrefix(a.meta.ActualModelName, "bot-")
-	return ConvertRequest(botID, a.meta, *request, a.CustomConfig), nil
+	return ConvertRequest(botID, a.meta, *request, a.CustomConfig, config.GetEID(c)), nil
 }
 
-func ConvertRequest(botID string, meta *meta.Meta, textRequest model.GeneralOpenAIRequest, customConfig *custom.CustomConfig) *YuanQiRequest {
+func ConvertRequest(botID string, meta *meta.Meta, textRequest model.GeneralOpenAIRequest, customConfig *custom.CustomConfig, eid int64) *YuanQiRequest {
 	modelName := "bot-" + strings.TrimPrefix(meta.ActualModelName, "bot-")
 	logger.SysLogf("yuanqi model name: %s", modelName)
 	// channelID := meta.ChannelId
@@ -78,7 +79,7 @@ func ConvertRequest(botID string, meta *meta.Meta, textRequest model.GeneralOpen
 						continue
 					}
 
-					uoloadFile := contentObj.GetUploadFile()
+					uoloadFile := contentObj.GetUploadFile(eid)
 					if uoloadFile == nil {
 						logger.SysErrorf("file not found, %+v", contentObj)
 						continue

@@ -2,6 +2,7 @@ import { Button } from 'antd'
 import { Dropdown } from '@km/shared-components-react'
 import { DownOutlined } from '@ant-design/icons'
 import { useCallback, useMemo } from 'react'
+import { useT } from '@/locales/useT'
 import { PERMISSION_TYPE, RESOURCE_TYPE, type PermissionType, type ResourceType } from './constant'
 
 export interface PermissionSelectorProps {
@@ -51,21 +52,25 @@ export function PermissionSelector({
   teleported = true,
   appendTo = 'body',
 }: PermissionSelectorProps) {
+  // useT 绑定当前 locale，语言切换时返回新的 t，保证 useMemo 内文案同步更新
+  const t = useT()
+
   // Role options
   const roleOptions = useMemo(() => {
+    const inheritLabel = resourceType === RESOURCE_TYPE.space ? t('permission.inherit_space') : t('permission.inherit_upper')
     let options: RoleItem[] = [
       {
-        title: resourceType === RESOURCE_TYPE.space ? '继承空间管理权限' : '继承上级权限',
-        desc: resourceType === RESOURCE_TYPE.space ? '继承空间管理权限' : '继承上级权限',
+        title: inheritLabel,
+        desc: inheritLabel,
         value: PERMISSION_TYPE.inherit,
       },
-      { title: '可管理', desc: '可编辑/下载/导出，添加成员', value: PERMISSION_TYPE.manage },
-      { title: '可编辑知识&语料', desc: '可编辑知识和语料', value: PERMISSION_TYPE.edit_all },
-      { title: '可编辑知识', desc: '编辑知识，不可编辑语料', value: PERMISSION_TYPE.edit_knowledge },
-      { title: '可查看/导出', desc: '可查看及下载导出', value: PERMISSION_TYPE.view_and_export },
-      { title: '仅查看', desc: '仅查看，不可下载导出', value: PERMISSION_TYPE.viewer },
-      { title: '无权限', desc: '无权限，不可见', value: PERMISSION_TYPE.none },
-      { title: '移除', value: PERMISSION_TYPE.remove },
+      { title: t('permission.manage'), desc: t('permission.manage_desc'), value: PERMISSION_TYPE.manage },
+      { title: t('permission.edit_all'), desc: t('permission.edit_all_desc'), value: PERMISSION_TYPE.edit_all },
+      { title: t('permission.edit_knowledge'), desc: t('permission.edit_knowledge_desc'), value: PERMISSION_TYPE.edit_knowledge },
+      { title: t('permission.view_export'), desc: t('permission.view_export_desc'), value: PERMISSION_TYPE.view_and_export },
+      { title: t('permission.viewer'), desc: t('permission.viewer_desc'), value: PERMISSION_TYPE.viewer },
+      { title: t('permission.none'), desc: t('permission.none_desc'), value: PERMISSION_TYPE.none },
+      { title: t('permission.remove'), value: PERMISSION_TYPE.remove },
     ]
 
     if (!inherit) {
@@ -93,7 +98,7 @@ export function PermissionSelector({
     }
 
     return options
-  }, [resourceType, inherit, none, remove])
+  }, [resourceType, inherit, none, remove, t])
 
   // Display label
   const displayLabel = useMemo(() => {
@@ -164,9 +169,9 @@ export function PermissionSelector({
               <div className="absolute top-1/2 left-0 -translate-y-1/2 w-1 h-4 rounded-full bg-[#2563EB]" />
             )}
             <div className="text-sm" >
-              {placeholder || '未选择'}
+              {placeholder || t('permission.unselected')}
             </div>
-            <div className="text-xs text-hint">沿用上层权限，不单独设置</div>
+            <div className="text-xs text-hint">{t('permission.inherit_note')}</div>
           </div>
         ),
         onClick: () => onUnselected?.(),
@@ -174,7 +179,7 @@ export function PermissionSelector({
     }
 
     return items
-  }, [roleOptions, value, unselected, onUnselected, placeholder, handleSelect])
+  }, [roleOptions, value, unselected, onUnselected, placeholder, handleSelect, t])
 
   // 获取 getPopupContainer 配置
   const getPopupContainer = useMemo(() => {

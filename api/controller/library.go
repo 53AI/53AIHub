@@ -34,6 +34,10 @@ type LibrarySortRequest struct {
 	} `json:"libraries" binding:"required"`
 }
 
+type LibraryPinRequest struct {
+	Pinned *bool `json:"pinned" binding:"required"`
+}
+
 // CreateLibrary godoc
 // @Summary 创建知识库
 // @Description 在指定空间中创建知识库
@@ -97,6 +101,7 @@ func CreateLibrary(c *gin.Context) {
 // @Produce json
 // @Security BearerAuth
 // @Param space_id query int false "空间ID"
+// @Param view query string false "视角：user(默认)/admin(管理员全量)"
 // @Param status query int false "知识库状态" Enums(0,1)
 // @Param offset query int false "偏移量" default(0)
 // @Param limit query int false "限制条数(最大999)" default(20)
@@ -146,9 +151,18 @@ func GetLibraries(c *gin.Context) {
 	// 解析分页参数（非法输入回退默认值）
 	offset, limit := parseLibraryPagination(c.DefaultQuery("offset", "0"), c.DefaultQuery("limit", "20"))
 
-	// 前台用户视角：通过权限服务获取用户有权限的知识库
+	// 视角区分：admin 返回企业全量活跃知识库（需管理员权限），默认按前台用户权限过滤
 	lps := service.NewLibraryPermissionService(eid)
-	_, libraries, err := lps.GetUserLibraries(userID, name, status, spaceID, offset, limit, withFileCount)
+	var libraries []model.Library
+	if c.Query("view") == "admin" {
+		if !common.IsAdmin(c) {
+			c.JSON(http.StatusForbidden, model.AuthFailed.ToResponse(nil))
+			return
+		}
+		_, libraries, err = lps.GetAdminLibraries(c.Request.Context(), name, status, spaceID, offset, limit, withFileCount)
+	} else {
+		_, libraries, err = lps.GetUserLibraries(userID, name, status, spaceID, offset, limit, withFileCount)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
 		return
@@ -406,6 +420,79 @@ func UpdateLibrary(c *gin.Context) {
 	model.LogEntityChange("知识库", model.SystemLogActionUpdate, eid, userID, config.GetUserNickname(c), model.SystemLogModuleLibrary, &oldLibrary, library, c.ClientIP(), fieldMap)
 
 	c.JSON(http.StatusOK, model.Success.ToResponse(library))
+}
+
+// UpdateLibraryPin godoc
+// @Summary 置顶/取消置顶知识库
+// @Description 仅空间管理员（知识库权限 >= 可管理）可操作；每个空间最多置顶 5 个知识库；置顶后该空间的知识库列表与 AI 搜问选择弹窗中置顶库整体排在最前
+// @Tags 知识库管理
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param library_id path int true "知识库ID"
+// @Param request body LibraryPinRequest true "置顶状态"
+// @Success 200 {object} model.CommonResponse{data=model.Library}
+// @Router /api/libraries/{library_id}/pin [put]
+func UpdateLibraryPin(c *gin.Context) {
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+
+	libraryID, err := strconv.ParseInt(c.Param("library_id"), 10, 64)
+	if err != nil || libraryID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.WithMessage("无效的知识库ID"))
+		return
+	}
+
+	params := map[string]interface{}{
+		"from": "library",
+	}
+	if _, featureErr := service.IsFeatureAvailable(c, "knowledge_base", params); featureErr != nil {
+		c.JSON(http.StatusForbidden, model.FeatureNotAvailableError.ToResponse(featureErr))
+		return
+	}
+
+	var req LibraryPinRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
+		return
+	}
+
+	// 置顶写的是空间级的全局顺序，授权口径对齐「可管理」（空间管理员继承该权限）
+	permission, err := service.GetUserPermission(eid, model.RESOURCE_TYPE_LIBRARY, libraryID, userID)
+	if err != nil || permission < model.PERMISSION_MANAGE {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.WithMessage("仅空间管理员可置顶知识库"))
+		return
+	}
+
+	library, err := model.GetLibraryByID(eid, libraryID)
+	if err != nil || library == nil {
+		c.JSON(http.StatusNotFound, model.NotFound.WithMessage("知识库不存在"))
+		return
+	}
+
+	switch err := model.SetLibraryPinned(eid, libraryID, userID, *req.Pinned); {
+	case err == nil:
+	case errors.Is(err, model.ErrLibraryPinLimitExceeded):
+		c.JSON(http.StatusBadRequest, model.ParamError.WithMessage("最多置顶 5 个知识库，请先取消一个置顶"))
+		return
+	case errors.Is(err, model.ErrLibraryNotPinnable):
+		c.JSON(http.StatusBadRequest, model.ParamError.WithMessage("仅启用中的常规知识库或 Wiki 库支持置顶"))
+		return
+	default:
+		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
+		return
+	}
+
+	logger.Infof(c.Request.Context(), "知识库置顶变更: eid=%d user_id=%d library_id=%d space_id=%d pinned=%v",
+		eid, userID, libraryID, library.SpaceID, *req.Pinned)
+
+	// 返回最新状态，前端直接替换列表项，避免额外一次列表请求
+	updated, err := model.GetLibraryByID(eid, libraryID)
+	if err != nil || updated == nil {
+		c.JSON(http.StatusOK, model.Success.ToResponse(nil))
+		return
+	}
+	c.JSON(http.StatusOK, model.Success.ToResponse(updated))
 }
 
 // DeleteLibrary godoc

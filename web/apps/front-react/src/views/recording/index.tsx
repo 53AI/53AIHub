@@ -95,7 +95,7 @@ export function RecordingView() {
   const [renameValue, setRenameValue] = useState('')
   const [renamingItem, setRenamingItem] = useState<RecordingFileItemUI | null>(null)
 
-  // 端侧实时转写模型预加载：进安心录即后台拉取（首次 ~280MB，IndexedDB 缓存后秒开），
+  // 端侧实时转写模型预加载：进安心录即后台拉取（首次 ~280MB，之后命中 IndexedDB 缓存秒开），
   // 用户点录音时模型已就绪、字幕立即可用（若录音开始才加载，下载期间的语音不被转写）。
   // 延迟 3s 避免与首屏 API 竞争带宽；失败静默（录音时 attach 会重试）。
   useEffect(() => {
@@ -211,10 +211,6 @@ export function RecordingView() {
       window.open(buildUrl(`/recording/preview/${item.id}`), '_blank')
     } else if (cmd === 'favorite') {
       await toggleFavorite(item.id, item.isFavorite)
-    } else if (cmd === 'rename') {
-      setRenamingItem(item)
-      setRenameValue(item.name)
-      setRenameModalVisible(true)
     } else if (cmd === 'rename') {
       setRenamingItem(item)
       setRenameValue(item.name)

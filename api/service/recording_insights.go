@@ -334,24 +334,15 @@ func generateInsights(ctx context.Context, eid, fileID, userID int64, mode insig
 	}
 	if recordingDecisionRuntimeContextEnabled() && decisionContext != nil {
 		if audit, auditErr := BuildRecordingDecisionContextAuditPackage(eid, userID, fileID, decisionContext); auditErr == nil {
-			query := recordingEnterpriseKnowledgeQuery(currentContext)
-			libraryIDs, scopeErr := recordingEnterpriseKnowledgeLibraryIDsFromEnv()
-			if reason := enterpriseKnowledgeDegradationReason(recordingEnterpriseKnowledgeEnabled(), libraryIDs, scopeErr, query); reason != "" {
-				audit.OmittedReasons = appendUniqueStrings(audit.OmittedReasons, reason)
-				if scopeErr != nil {
-					logger.Warnf(ctx, "【洞察-企业知识】scope配置无效，跳过检索 fileID=%d err=%v", fileID, scopeErr)
-				}
-			} else {
-				candidates, omitted, searchErr := SearchRecordingEnterpriseKnowledge(ctx, RecordingEnterpriseKnowledgeSearchRequest{EID: eid, UserID: userID, Query: query, LibraryIDs: libraryIDs, TopK: 5})
-				audit.OmittedReasons = appendUniqueStrings(audit.OmittedReasons, omitted...)
-				if searchErr == nil {
-					if appendErr := AppendEnterpriseKnowledgeCandidates(audit, candidates); appendErr != nil {
-						audit.OmittedReasons = appendUniqueStrings(audit.OmittedReasons, "enterprise_knowledge_adapt_failed")
-						logger.Warnf(ctx, "【洞察-企业知识】结果适配失败 fileID=%d err=%v", fileID, appendErr)
-					}
-				} else {
-					audit.OmittedReasons = appendUniqueStrings(audit.OmittedReasons, "enterprise_knowledge_search_failed")
-				}
+			_, enterpriseOmitted := appendRecordingEnterpriseKnowledgeToAudit(ctx, eid, userID, currentContext, audit)
+			if containsString(enterpriseOmitted, "enterprise_knowledge_scope_invalid") {
+				logger.Warnf(ctx, "【洞察-企业知识】scope配置无效，跳过检索 fileID=%d", fileID)
+			}
+			if containsString(enterpriseOmitted, "enterprise_knowledge_adapt_failed") {
+				logger.Warnf(ctx, "【洞察-企业知识】结果适配失败 fileID=%d", fileID)
+			}
+			if containsString(enterpriseOmitted, "enterprise_knowledge_search_failed") {
+				logger.Warnf(ctx, "【洞察-企业知识】检索失败 fileID=%d", fileID)
 			}
 			if runtime, runtimeErr := CompileRecordingDecisionRuntimeContext(audit); runtimeErr == nil {
 				enrichedPrompt += "\n\n" + FormatRecordingDecisionRuntimeContext(runtime)
@@ -372,7 +363,8 @@ func generateInsights(ctx context.Context, eid, fileID, userID int64, mode insig
 	if saved, ok := loadSavedInsightBackground(file.InsightContext); ok {
 		enrichedPrompt += "\n\n" + formatInsightBackgroundPrompt(saved, mustLoadMinutesText(eid, fileID))
 	}
-	if knownEntities := loadRecordingSpeakerProfiles(ctx, eid, fileID); knownEntities != "{}" {
+
+	if knownEntities := loadRecordingSpeakerProfiles(ctx, eid, fileID, userID); knownEntities != "{}" {
 		enrichedPrompt += "\n\n<known_entities>\n" + knownEntities + "\n</known_entities>\n人物档案仅作身份和历史背景参考，不得当作本次会议的发言、决策或承诺。"
 	}
 	if outputInstruction := insightGateOutputInstruction(gateResult.Mode); outputInstruction != "" {

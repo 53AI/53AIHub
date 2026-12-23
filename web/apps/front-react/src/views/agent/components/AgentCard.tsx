@@ -113,7 +113,7 @@ export function AgentCard({
             await agentsApi.my.delete(item.agent_id)
             message.success(t('agent.delete_success'))
             onRefresh?.()
-          } catch (error) {
+          } catch (_error) {
             // Delete failed or cancelled
           }
         }
@@ -130,7 +130,7 @@ export function AgentCard({
           setAdding(true)
           await agentStore.addShortcut(item.agent_id)
           message.success(t('action.add_success'))
-        } catch (error) {
+        } catch (_error) {
           message.error(t('action.operation_failed'))
         } finally {
           setAdding(false)

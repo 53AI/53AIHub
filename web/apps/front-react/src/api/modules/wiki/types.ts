@@ -194,7 +194,7 @@ export interface WikiCategory {
   /** 是否为虚拟分类（如「其他」——未归入任何分类的页面） */
   is_virtual: boolean
   /** 分类下页面数 */
-  page_count: number
+  page_count?: number
   slug: string
   /** 越小越靠前 */
   sort: number
@@ -204,6 +204,7 @@ export interface WikiCategory {
 export interface WikiCategoryListResponse {
   items: WikiCategory[]
   total: number
+  can_view_stats: boolean
 }
 
 /** 页面列表查询参数 */
@@ -380,7 +381,8 @@ export type WikiDocumentQueueItem = {
   retry_task_ids: string[]
 }
 export type WikiDocumentQueueParams = { space_id: string; library_id?: string; status?: WikiDocumentStatus; keyword?: string; page: number; size: number }
-export type WikiDocumentQueueResponse = { items: WikiDocumentQueueItem[]; total: number; status_counts: Record<WikiDocumentStatus, number>; page: number; size: number }
+export type WikiDocumentQueueResponse = { items: WikiDocumentQueueItem[]; total?: number; page: number; size: number }
+export type WikiDocumentQueueCountResponse = { total: number; status_counts: Record<WikiDocumentStatus, number> }
 export type WikiDocumentPageItem = {
   page_id: string
   page_slug: string

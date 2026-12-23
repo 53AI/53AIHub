@@ -5,7 +5,7 @@ import {
   Navigate,
   Outlet,
   type RouteObject,
-  useLocation, useBlocker
+  useLocation, useBlocker, useParams
 } from "react-router-dom";
 import {
   useEnterpriseStore,
@@ -20,12 +20,14 @@ import {
   NAVIGATION_TARGET,
 } from "@/constants/navigation";
 import { handleChunkLoadError } from "@km/shared-utils";
+import { ErrorFallback } from "@km/shared-components-react";
 import { InitGuard } from "@/components/InitGuard";
 import { RouterErrorBoundary } from "@/components/RouterErrorBoundary";
 import { checkVersion } from "@/utils/version";
 import { isOpLocalEnv, isPrivatePrem } from '@/utils/config';
 import { getEntryBase } from '@/constants/app-template';
 import { VERSION_MODULE } from "@/constants/enterprise";
+import { useRecordingStore } from "@/stores/modules/recording";
 
 // Loading fallback component
 function LoadingFallback() {
@@ -45,8 +47,13 @@ function lazyWithSuspense<T extends React.ComponentType<any>>(
       // 确保 error 是 Error 对象
       const err = error instanceof Error ? error : new Error(String(error))
       if (handleChunkLoadError(err)) {
-        // 返回一个永远 pending 的 Promise，阻止后续渲染
-        return new Promise(() => {}) as Promise<{ default: T }>
+        // 不能返回「永不 resolve 的 Promise」：自动刷新失败（真·旧 chunk 被清）
+        // 时它会一直挂在 Suspense 里转圈，用户看到的就是永久白屏 + spinner。
+        // 改成渲染错误兜底 UI（带一个 strong 刷新的「立即刷新」按钮），
+        // 用户随时能自己触发一次清 SW 的强制刷新。
+        return {
+          default: (() => <ErrorFallback kind="update" />) as unknown as T,
+        }
       }
       throw error
     })
@@ -106,6 +113,9 @@ const ToolkitView = lazyWithSuspense(() =>
 const SkillsView = lazyWithSuspense(() =>
   import('@/views/skills').then((m) => ({ default: m.default }))
 )
+const ResearchCenterView = lazyWithSuspense(() =>
+  import('@/views/research').then((m) => ({ default: m.ResearchCenterView }))
+)
 const SkillDetailView = lazyWithSuspense(() =>
   import('@/views/skills/detail').then((m) => ({ default: m.default }))
 )
@@ -116,9 +126,33 @@ const WikiView = lazyWithSuspense(() =>
   import('@/views/knowledge/wiki/WikiView').then((m) => ({ default: m.WikiView }))
 )
 const MineView = lazyWithSuspense(() =>
-  import("@/views/mine").then((m) => ({ default: m.MineView })),
-);
-
+  import('@/views/mine').then((m) => ({ default: m.MineView }))
+)
+const RecordingView = lazyWithSuspense(() =>
+  import('@/views/recording').then((m) => ({ default: m.RecordingView }))
+)
+const RecordingMemoryHomeView = lazyWithSuspense(() =>
+  import('@/views/recording/memory').then((m) => ({ default: m.RecordingMemoryHomeView }))
+)
+const RecordingCognitionModelView = lazyWithSuspense(() =>
+  import('@/views/recording/cognition').then((m) => ({ default: m.RecordingCognitionModelView }))
+)
+const RecordingPreviewRoute = lazyWithSuspense(() =>
+  import('@/views/recording/routes/RecordingPreviewRoute').then((m) => ({
+    default: m.RecordingPreviewRoute
+  }))
+)
+const RecordingSceneRoute = lazyWithSuspense(() =>
+  import('@/views/recording/routes/RecordingSceneRoute').then((m) => ({
+    default: m.RecordingSceneRoute
+  }))
+)
+const RecordingRelationsView = lazyWithSuspense(() =>
+  import('@/views/recording/relations').then((m) => ({ default: m.RecordingRelationsView }))
+)
+const RecordingActionView = lazyWithSuspense(() =>
+  import('@/views/recording/action').then((m) => ({ default: m.RecordingActionView }))
+)
 const ProfileView = lazyWithSuspense(() =>
   import('@/views/profile/userInfo').then((m) => ({ default: m.ProfileView }))
 )
@@ -131,6 +165,12 @@ const ShareChatView = lazyWithSuspense(() =>
 const ShareFileView = lazyWithSuspense(() =>
   import('@/views/share/file').then((m) => ({ default: m.ShareFileView }))
 )
+const ShareRecordingView = lazyWithSuspense(() =>
+  import('@/views/share/recording').then((m) => ({ default: m.ShareRecordingView }))
+)
+const ShareRecordingLiveView = lazyWithSuspense(() =>
+  import('@/views/share/recording-live').then((m) => ({ default: m.ShareRecordingLiveView }))
+)
 const GuideView = lazyWithSuspense(() =>
   import('@/views/guide').then((m) => ({ default: m.GuideView }))
 )
@@ -139,6 +179,9 @@ const SvgListView = lazyWithSuspense(() =>
 )
 const Error500View = lazyWithSuspense(() =>
   import('@/views/exception/500').then((m) => ({ default: m.Error500View }))
+)
+const RecordingDisabledView = lazyWithSuspense(() =>
+  import('@/views/exception/recording-disabled').then((m) => ({ default: m.RecordingDisabledView }))
 )
 const SsoLoginView = lazyWithSuspense(() =>
   import('@/views/index/apilogin').then((m) => ({ default: m.SsoLoginView }))
@@ -222,6 +265,11 @@ const LibrarySettingPermission = lazyWithSuspense(() =>
 const LibrarySettingRecycle = lazyWithSuspense(() =>
   import('@/views/library/setting/recycle').then((m) => ({
     default: m.LibraryRecycleSettingsView
+  }))
+)
+const LibrarySettingStorage = lazyWithSuspense(() =>
+  import('@/views/library/setting/storage').then((m) => ({
+    default: m.LibraryStorageSettingsView
   }))
 )
 
@@ -347,6 +395,24 @@ function PermissionGuard({ children, auth }: { children: React.ReactNode; auth?:
   return <>{children}</>
 }
 
+/** 录音路由守卫：recordingConfig.enabled 为 false 时重定向到首页 */
+function RecordingGuard({ children }: { children: React.ReactNode }) {
+  const recordingConfig = useRecordingStore((s) => s.recordingConfig)
+  const isRecordOnly = useIsRecordOnly()
+
+  // 配置尚未加载完成，先不渲染
+  if (recordingConfig === null) return null
+
+  if (recordingConfig.enabled === false) {
+    // 安心录模式下未开启：跳 / 会与 RootRedirect 死循环，
+    // 500 页文案（“服务器错误”）对功能开关场景有误导，改渲染专用空状态页
+    if (isRecordOnly) return <RecordingDisabledView />
+    return <Navigate to="/" replace />
+  }
+
+  return <>{children}</>
+}
+
 function useVisibleNavigations() {
   const isSoftStyle = useIsSoftStyle()
   const navigations = useNavigationStore((state) => state.navigations)
@@ -444,6 +510,18 @@ function AgentIndexRedirect() {
   )
 }
 
+// 兼容乐享/需求文档给出的 /spaces/:id/settings/storage 路由，重定向到实际存储页。
+function SpacesStorageRedirect() {
+  const { id } = useParams()
+  const location = useLocation()
+  return (
+    <Navigate
+      to={{ pathname: `/library/${id}/setting/storage`, search: location.search, hash: location.hash }}
+      replace
+    />
+  )
+}
+
 // Dynamic component for knowledge route
 function KnowledgeComponent() {
   const isSoftStyle = useIsSoftStyle()
@@ -535,6 +613,10 @@ const buildRoutes = () => {
               element: <ChatView />
             },
             {
+              path: 'spaces/:id/settings/storage',
+              element: <SpacesStorageRedirect />
+            },
+            {
               path: 'portal',
               element: <PortalView />
             },
@@ -547,6 +629,10 @@ const buildRoutes = () => {
               path: 'skills',
               element: <SkillsView />,
               handle: { banner: true }
+            },
+            {
+              path: 'research',
+              element: <ResearchCenterView />
             },
             {
               path: 'skills/:skill_id',
@@ -599,7 +685,29 @@ const buildRoutes = () => {
               )
             },
             {
-              path: "mine",
+              // RecordingView 是布局：左栏是录音文件列表，右栏由子路由决定。
+              // 路由与安心录菜单 1:1：index=经营（默认跳第一个文件预览）；memory=记忆；
+              // cognition=认知；relations=关系（占位）；preview/:fileId=经营的内容态。
+              // 点文件只换右栏，左栏不重挂载、不闪。
+              path: 'recording',
+              element: (
+                <PermissionGuard auth>
+                  <RecordingGuard>
+                    <RecordingView />
+                  </RecordingGuard>
+                </PermissionGuard>
+              ),
+              children: [
+                { index: true, element: <RecordingSceneRoute /> },
+                { path: 'memory', element: <RecordingMemoryHomeView /> },
+                { path: 'cognition', element: <RecordingCognitionModelView /> },
+                { path: 'relations', element: <RecordingRelationsView /> },
+                { path: 'action', element: <RecordingActionView /> },
+                { path: 'preview/:fileId', element: <RecordingPreviewRoute /> },
+              ]
+            },
+            {
+              path: 'mine',
               element: (
                 <PermissionGuard auth>
                   <MineView />
@@ -663,6 +771,7 @@ const buildRoutes = () => {
                           { path: "info", element: <LibrarySettingInfo /> },
                           { path: "permission", element: <LibrarySettingPermission /> },
                           { path: "api", element: <LibrarySettingApi /> },
+                          { path: "storage", element: <LibrarySettingStorage /> },
                           { path: "recycle", element: <LibrarySettingRecycle /> },
                         ],
                       },
@@ -722,6 +831,7 @@ const buildRoutes = () => {
                       { path: 'info', element: <LibrarySettingInfo /> },
                       { path: 'permission', element: <LibrarySettingPermission /> },
                       { path: 'api', element: <LibrarySettingApi /> },
+                      { path: 'storage', element: <LibrarySettingStorage /> },
                       { path: 'recycle', element: <LibrarySettingRecycle /> }
                     ]
                   }
@@ -740,6 +850,18 @@ const buildRoutes = () => {
               <ShareFileView />
             </PermissionGuard>
           )
+        },
+        {
+          path: '/share/recording/:shareId',
+          // 录音分享接口 GET /api/recordings/shared/:share_id 匿名可访问，
+          // 移除 PermissionGuard auth 让未登录用户也能打开落地页
+          element: <ShareRecordingView />
+        },
+        {
+          // 实时分支：URL 携带 fileId + ?access_token=…（移动端 Flutter WebView 嵌入用），
+          // 鉴权走 fileId + token，与登录态路由相互独立
+          path: '/share/recording/live/:fileId',
+          element: <ShareRecordingLiveView />
         },
         {
           path: '/guide',

@@ -118,6 +118,7 @@ func (s *ChunkerService) UpdateDocumentChunks(eid int64, fileID int64, newConten
 		return nil, fmt.Errorf("执行智能分块更新失败: %v", err)
 	}
 
+	NotifyRAGChunkChange(context.Background(), eid, fileID, "knowledge_smart_update")
 	return updateResult, nil
 }
 
