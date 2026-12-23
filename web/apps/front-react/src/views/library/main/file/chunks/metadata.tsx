@@ -223,14 +223,14 @@ export function MetadataView() {
   }, [getEntityTypes, getEntityList, currentFile?.cleaning_info?.status, currentFile?.cleaning_info?.step_key]);
 
   return (
-    <div className="p-10 h-full overflow-y-auto bg-[#F8FAFC] animate-fade-in">
+    <div className="metadata-container p-10 h-full overflow-y-auto bg-[#F8FAFC] animate-fade-in">
       <div className="max-w-4xl mx-auto space-y-10 pb-10">
         {/* Basic Info Section */}
         <section>
           <div className="flex items-center gap-2 mb-6 border-l-4 border-blue-600 pl-3 h-4 rounded-sm">
             <h3 className="font-semibold text-[#1D1E1F] text-base">基础信息</h3>
           </div>
-          <div className="grid grid-cols-4 gap-4">
+          <div className="metadata-basic-grid">
             {/* Document Format */}
             <div className="bg-white rounded-xl px-5 py-4 flex items-start gap-2.5 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 cursor-default group">
               <div className="w-7 h-7 text-blue-600 rounded-lg bg-blue-50 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
@@ -292,7 +292,7 @@ export function MetadataView() {
             </div>
 
             {/* Document Source */}
-            <div className="col-span-2 bg-white rounded-xl px-5 py-4 flex items-start gap-2.5 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 cursor-default group">
+            <div className="metadata-span-2 bg-white rounded-xl px-5 py-4 flex items-start gap-2.5 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 cursor-default group">
               <div className="w-7 h-7 text-orange-400 rounded-lg bg-orange-50 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
                 <SvgIcon name="folder-open" size={16} />
               </div>
@@ -309,7 +309,7 @@ export function MetadataView() {
             </div>
 
             {/* File ID */}
-            <div className="col-span-2 bg-white rounded-xl px-5 py-4 flex items-start gap-2.5 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 cursor-default group">
+            <div className="metadata-span-2 bg-white rounded-xl px-5 py-4 flex items-start gap-2.5 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 cursor-default group">
               <div className="w-7 h-7 text-red-400 rounded-lg bg-red-50 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
                 <SvgIcon name="id-card" size={16} />
               </div>

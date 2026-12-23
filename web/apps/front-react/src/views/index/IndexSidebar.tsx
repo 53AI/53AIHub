@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import { Modal, Skeleton, message } from "antd";
+import { Modal, Skeleton, message, Typography } from "antd";
 import { SvgIcon, Dropdown, SafeImage } from "@km/shared-components-react";
 import type { MenuProps } from "@km/shared-components-react";
 import { ExpandSidebarButton } from "@/components/Layout/ExpandSidebarButton";
@@ -98,7 +98,7 @@ export function IndexSidebar({
       let data: AgentShortcutItem[] = [];
       try {
         data = (await agentShortcutsApi.list()) || [];
-      } catch (err) {
+      } catch (_err) {
         // 未登录鉴权失败时静默处理，落到下面的默认 agent 逻辑
         data = [];
       }
@@ -222,18 +222,6 @@ export function IndexSidebar({
     }
   }, [loading]);
 
-  // 置顶/取消置顶（静默更新）
-  const handlePin = async (item: NavItem) => {
-    if (!item.agentId) return;
-    try {
-      await agentShortcutsApi.pin(item.agentId, !item.isPinned);
-      message.success(item.isPinned ? t('action.unpin_success') : t('action.pin_success'));
-      fetchShortcuts(false);
-    } catch (error) {
-      message.error(t('action.operation_failed'));
-    }
-  };
-
   // 删除快捷方式（二次确认）
   const handleDelete = (item: NavItem) => {
     if (!item.agentId) return;
@@ -259,7 +247,7 @@ export function IndexSidebar({
             const firstShortcut = remainingShortcuts[0];
             navigate(`/agent/agent?agent_id=${firstShortcut.agent_id}`);
           }
-        } catch (error) {
+        } catch (_error) {
           message.error(t('action.operation_failed'));
         }
       },
@@ -348,7 +336,7 @@ export function IndexSidebar({
                 </div>
                 <div className="flex-1 overflow-hidden">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="flex-1 text-sm text-[#1D1E1F] truncate">{item.label}</p>
+                    <Typography.Text ellipsis={{ tooltip: item.label }} className="!block flex-1 text-sm text-[#1D1E1F]">{item.label}</Typography.Text>
                     {/* 时间和三个点互斥显示 */}
                     {item.lastMessageTime > 0 && (
                       <span className={`text-xs text-[#9CA3AF] ${ menuItems.length > 0 ? 'group-hover:hidden' : '' }  `}>

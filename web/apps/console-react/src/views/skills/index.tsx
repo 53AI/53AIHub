@@ -139,7 +139,7 @@ export default function Skills() {
         admin_status: newStatus,
       });
       message.success(t("action_save_success"));
-    } catch (error) {
+    } catch (_error) {
       setTableData((prev) =>
         prev.map((item) =>
           item.id === row.id ? { ...item, status: oldStatus } : item,
@@ -354,7 +354,6 @@ export default function Skills() {
             current: filterForm.page,
             pageSize: filterForm.page_size,
             total: tableTotal,
-            showSizeChanger: true,
             showTotal: (total) => t("table_footer_text", { total }),
             onChange: (page, pageSize) => updateState({ page, page_size: pageSize }),
           }}

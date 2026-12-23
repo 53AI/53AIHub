@@ -53,10 +53,10 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 		return nil, errors.New("request is nil")
 	}
 	request.User = a.meta.Config.UserID
-	return ConvertRequest(*request, a.meta, a.CustomConfig), nil
+	return ConvertRequest(*request, a.meta, a.CustomConfig, config.GetEID(c)), nil
 }
 
-func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, customConfig *custom.CustomConfig) *Request {
+func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, customConfig *custom.CustomConfig, eid int64) *Request {
 	modelName := "bot-" + strings.TrimPrefix(meta.ActualModelName, "bot-")
 	channelID := meta.ChannelId
 	difyRequest := Request{
@@ -96,7 +96,7 @@ func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, cus
 					continue
 				}
 
-				uoloadFile := contentObj.GetUploadFile()
+				uoloadFile := contentObj.GetUploadFile(eid)
 				if uoloadFile == nil {
 					logger.SysError("file not found")
 					continue

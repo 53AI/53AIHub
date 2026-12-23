@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react'
-import { Button, Modal, message } from 'antd'
+import { Button, Modal, message, Typography } from 'antd'
 import { RightOutlined, CloseOutlined, WarningFilled } from '@ant-design/icons'
 import { SafeImage } from '@km/shared-components-react'
 import { useUserStore } from '@/stores/modules/user'
@@ -118,8 +118,6 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
     loadSMTP()
   }, [])
 
-  const getPublicPath = (path: string) => path
-
   return (
     <div className="userinfo-container">
       {/* Header */}
@@ -128,14 +126,14 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
         {!userStore.info.is_internal && (
           <div className="flex justify-end items-center gap-1">
             <div className="h-6 flex items-center gap-1 px-2 text-sm text-placeholder whitespace-nowrap" title={userStore.info.group_name}>
-              <img
+              <SafeImage
                 src={!/\.png$/.test(userStore.info.group_icon)
-                  ? getPublicPath(`/images/subscription/${userStore.info.group_icon}.png`)
+                  ? `/images/subscription/${userStore.info.group_icon}.png`
                   : userStore.info.group_icon}
                 className="w-4 h-4 object-cover"
                 alt=""
               />
-              <p className="max-w-[5em] truncate">{userStore.info.group_name}</p>
+              <Typography.Text ellipsis={{ tooltip: userStore.info.group_name }} className="!block max-w-[5em]">{userStore.info.group_name}</Typography.Text>
             </div>
             <div className="flex-none w-px h-3 bg-[#E6E8EB] mx-1" />
             <div className="text-sm text-secondary flex items-center gap-1">
@@ -173,7 +171,7 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
       <div className="flex flex-col mt-4 bg-[#F7F7F7] rounded-lg box-border overflow-hidden">
         {/* Mobile */}
         <div className="p-4 box-border flex items-center gap-2.5 account-item">
-          <img className="size-6" src={getPublicPath('/images/profile/mobile.png')} alt="" />
+          <SafeImage className="size-6" src={'/images/profile/mobile.png'} alt="" />
           <div className="flex-none text-base text-primary">{t('profile.bind_mobile')}</div>
           <div className="flex-1 w-0 text-sm text-placeholder invisible md:visible">
             {userStore.info.mobile || t('profile.unbind_account')}
@@ -187,7 +185,7 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
 
         {/* Password */}
         <div className="p-4 box-border flex items-center gap-2.5 account-item">
-          <img className="size-6" src={getPublicPath('/images/profile/password.png')} alt="" />
+          <SafeImage className="size-6" src={'/images/profile/password.png'} alt="" />
           <div className="flex-1 w-0 text-base text-primary">{t('profile.login_password')}</div>
           {(!isOpLocalEnv || (isOpLocalEnv && openSMTP)) && (
             <Button type="link" className="!text-[#586D9A]" onClick={() => setDialogs(prev => ({ ...prev, resetPassword: true }))}>
@@ -198,7 +196,7 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
 
         {/* Email */}
         <div className="p-4 box-border flex items-center gap-2.5 account-item">
-          <img className="size-6" src={getPublicPath('/images/profile/email.png')} alt="" />
+          <SafeImage className="size-6" src={'/images/profile/email.png'} alt="" />
           <div className="flex-none text-base text-primary">{t('profile.bind_email')}</div>
           <div className="flex-1 w-0 text-sm text-placeholder invisible md:visible">
             {userStore.info.email || t('profile.unbind_account')}
@@ -209,13 +207,38 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
             </Button>
           )}
         </div>
+
+        {/* WeChat - Only show if not private prem env */}
+        {!isPrivatePremEnv && (
+          <div className="p-4 box-border flex items-center gap-2.5 account-item">
+            <SafeImage className="size-6" src={'/images/profile/wechat.png'} alt="" />
+            <div className="flex-none text-base text-primary">{t('profile.bind_wechat')}</div>
+            <div className="flex-1 w-0 text-sm text-placeholder invisible md:visible">
+              {userStore.info.openid || t('profile.unbind_account')}
+            </div>
+            {userStore.info.openid ? (
+              <>
+                <Button type="link" className="!text-[#586D9A]" onClick={() => handleUnbindWechat(false)}>
+                  {t('profile.unbind')}
+                </Button>
+                <Button type="link" className="!text-[#586D9A] !ml-0" onClick={handleBindWechat}>
+                  {t('profile.change')}
+                </Button>
+              </>
+            ) : (
+              <Button type="link" className="!text-[#586D9A]" disabled={isOpLocalEnv} onClick={handleBindWechat}>
+                {t('profile.bind')}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Subscription */}
       <h2 className="text-primary font-semibold mt-6">{t('profile.subscription_info')}</h2>
       <Link to="/order" className="flex flex-col mt-4 bg-[#F7F7F7] rounded-lg box-border overflow-hidden">
         <div className="p-4 box-border flex items-center gap-2.5 account-item">
-          <img className="size-6" src={getPublicPath('/images/profile/order.png')} alt="" />
+          <SafeImage className="size-6" src={'/images/profile/order.png'} alt="" />
           <div className="flex-none text-base text-primary">{t('profile.order_info')}</div>
           <div className="flex-1 w-0 text-sm text-placeholder invisible md:visible" />
           <RightOutlined className="text-regular" />
@@ -307,7 +330,7 @@ const UserInfo = forwardRef<UserInfoRef>((_, ref) => {
         width={500}
       >
         <div className="flex items-center justify-center relative">
-          <img className="size-6" src={getPublicPath('/images/profile/wechat.png')} alt="" />
+          <SafeImage className="size-6" src={'/images/profile/wechat.png'} alt="" />
           <h2 className="text-primary font-semibold text-lg ml-2">{t('profile.bind_wechat_title')}</h2>
           <CloseOutlined
             className="text-[#909399] cursor-pointer absolute right-0 -top-2"

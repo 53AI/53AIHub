@@ -98,7 +98,7 @@ export function UsageChannel({ className }: UsageChannelProps) {
       setChannelList(newList)
       syncToStore(newList)
       setChannelVisible(false)
-    } catch (err) {
+    } catch (_err) {
       // Validation failed
     }
   }, [editingChannel, channelList, channelForm, syncToStore])

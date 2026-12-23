@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/storage"
 	"github.com/53AI/53AIHub/service/vectorstore"
 	"gorm.io/gorm"
@@ -24,7 +25,7 @@ type File struct {
 	Path      string `json:"path" gorm:"not null;type:varchar(512);default:''"`
 	Type      int    `json:"type" gorm:"not null;default:0;index:idx_files_eid_library_deleted_type,priority:3" example:"0"`
 	LibraryID int64  `json:"library_id" gorm:"not null;index:idx_files_library_id;index:idx_files_eid_library_deleted_type,priority:4"`
-	Eid       int64  `json:"eid" gorm:"not null;index;index:idx_files_eid_library_deleted_type,priority:1"`
+	Eid       int64  `json:"eid" gorm:"not null;index;index:idx_files_eid_library_deleted_type,priority:1;index:idx_files_wiki_queue,priority:1;index:idx_files_wiki_queue_time,priority:1"`
 	// 新增：文档级配置ID
 	ConfigID           *int64 `json:"config_id" gorm:"index" comment:"文档专用分块配置ID"`
 	UploadFileID       int64  `json:"upload_file_id" gorm:"not null"`
@@ -52,6 +53,12 @@ type File struct {
 	ParsingStatus         string `json:"parsing_status" gorm:"type:varchar(20);default:'inactive';comment:'解析状态:normal,pending,parsing,failed,disabled'"`
 	AIGenerateChunkStatus string `json:"ai_generate_chunk_status" gorm:"type:varchar(20);default:'inactive';comment:'AI 索引增强状态:inactive,pending,normal,parsing,failed'"`
 	AIGenerateSQStatus    string `json:"ai_generate_sq_status" gorm:"type:varchar(20);default:'inactive';comment:'AI 问题和简介生成状态:inactive,pending,normal,parsing,failed'"`
+
+	// Wiki 文档队列状态（由 model.RefreshWikiQueueState 在任务状态变更时重算）。
+	// 空字符串表示该文档不在 Wiki 队列；取值 failed/processing/pending/waiting/success。
+	// 队列接口直接按这两列过滤、排序、分页，避免每次请求重算全部文档状态。
+	WikiQueueStatus      string `json:"-" gorm:"size:16;not null;default:'';index:idx_files_wiki_queue,priority:2"`
+	WikiQueueUpdatedTime int64  `json:"-" gorm:"not null;default:0;index:idx_files_wiki_queue,priority:3;index:idx_files_wiki_queue_time,priority:2"`
 
 	// AI生成内容
 	Summary        string   `json:"summary" gorm:"type:text;comment:'AI生成的简介内容'"`
@@ -297,6 +304,7 @@ type FileCleaningRuleInfo struct {
 	// files without a format marker continue using their original renderer.
 	InsightPageFormat      string `json:"insight_page_format,omitempty"`
 	TranscriptionStatus    string `json:"transcription"`
+	TranscriptionSource    string `json:"transcription_source,omitempty"`
 	TranscriptionError     string `json:"transcription_error,omitempty"`
 	TranscriptionErrorType string `json:"transcription_error_type,omitempty"`
 
@@ -943,6 +951,159 @@ func GetAllFilesByLibrary(eid int64, libraryID int64, parentPath string, sort st
 	}
 
 	return files, nil
+}
+
+// fillUploadFiles 批量填充 UploadFile，避免逐条查询。
+func fillUploadFiles(files []File) {
+	if len(files) == 0 {
+		return
+	}
+	uploadFileIDs := make([]int64, 0, len(files))
+	for i := range files {
+		if files[i].UploadFileID > 0 {
+			uploadFileIDs = append(uploadFileIDs, files[i].UploadFileID)
+		}
+	}
+	if len(uploadFileIDs) == 0 {
+		return
+	}
+	var uploadFiles []UploadFile
+	if err := DB.Where("id IN ?", uploadFileIDs).Find(&uploadFiles).Error; err != nil {
+		return
+	}
+	uploadFileMap := make(map[int64]*UploadFile, len(uploadFiles))
+	for i := range uploadFiles {
+		uploadFileMap[uploadFiles[i].ID] = &uploadFiles[i]
+	}
+	for i := range files {
+		if files[i].UploadFileID > 0 {
+			if uf, ok := uploadFileMap[files[i].UploadFileID]; ok {
+				files[i].UploadFile = uf
+			}
+		}
+	}
+}
+
+// GetFilesByIDsPreserveOrder 按给定 id 顺序返回文件行（用于分页后的二次取数）。
+func GetFilesByIDsPreserveOrder(eid int64, ids []int64) ([]File, error) {
+	if len(ids) == 0 {
+		return []File{}, nil
+	}
+	var rows []File
+	if err := DB.Where("eid = ? AND id IN ?", eid, ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]File, len(rows))
+	for _, f := range rows {
+		byID[f.ID] = f
+	}
+	out := make([]File, 0, len(ids))
+	for _, id := range ids {
+		if f, ok := byID[id]; ok {
+			out = append(out, f)
+		}
+	}
+	fillUploadFiles(out)
+	return out, nil
+}
+
+// GetCorpusFilesPage 语料视图分页：按运行状态筛选文件（type=file），按 updated_time 倒序，
+// 权限过滤由上层（controller）用批量权限结果做，本函数只负责取候选行。
+func GetCorpusFilesPage(eid, libraryID int64, offset, limit int, runStatusValues []string) ([]File, int64, error) {
+	var total int64
+	query := DB.Model(&File{}).
+		Where("eid = ? AND library_id = ? AND is_deleted = ? AND type = ?", eid, libraryID, false, FILE_TYPE_FILE)
+	if normalized := NormalizeRunStatusValues(runStatusValues); len(normalized) > 0 {
+		query = query.Where("run_status IN ?", normalized)
+	}
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	files := make([]File, 0, limit)
+	if err := query.Order("updated_time desc, id desc").Offset(offset).Limit(limit).Find(&files).Error; err != nil {
+		return nil, 0, err
+	}
+	fillUploadFiles(files)
+	return files, total, nil
+}
+
+// GetCorpusFileIDs 语料视图候选 id 清单（按运行状态筛选，按 updated_time 倒序），供权限过滤与跨页全选。
+func GetCorpusFileIDs(eid, libraryID int64, runStatusValues []string) ([]int64, error) {
+	ids := make([]int64, 0)
+	query := DB.Model(&File{}).
+		Where("eid = ? AND library_id = ? AND is_deleted = ? AND type = ?", eid, libraryID, false, FILE_TYPE_FILE)
+	if normalized := NormalizeRunStatusValues(runStatusValues); len(normalized) > 0 {
+		query = query.Where("run_status IN ?", normalized)
+	}
+	if err := query.Order("updated_time desc, id desc").Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// GetFileIDsByLibrary 返回库内文件 id 清单（可按类型/运行状态过滤），供跨页全选与批量操作使用。
+func GetFileIDsByLibrary(eid, libraryID int64, fileType *int, runStatusValues []string) ([]int64, error) {
+	ids := make([]int64, 0)
+	query := DB.Model(&File{}).
+		Where("eid = ? AND library_id = ? AND is_deleted = ?", eid, libraryID, false)
+	if fileType != nil {
+		query = query.Where("type = ?", *fileType)
+	}
+	if normalized := NormalizeRunStatusValues(runStatusValues); len(normalized) > 0 {
+		query = query.Where("run_status IN ?", normalized)
+	}
+	if err := query.Order("sort asc, path asc").Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// GetFileLibraryIDs 批量取文件所属知识库（file_id → library_id），供权限批量解析使用。
+func GetFileLibraryIDs(eid int64, fileIDs []int64, ctxs ...context.Context) (map[int64]int64, error) {
+	result := make(map[int64]int64, len(fileIDs))
+	if eid <= 0 || len(fileIDs) == 0 {
+		return result, nil
+	}
+	type row struct {
+		ID        int64
+		LibraryID int64
+	}
+	rows := make([]row, 0, len(fileIDs))
+	if err := dbWithOptionalCtx(ctxs...).Model(&File{}).
+		Select("id, library_id").
+		Where("eid = ? AND id IN ?", eid, fileIDs).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		result[r.ID] = r.LibraryID
+	}
+	return result, nil
+}
+
+// FileStatusSnapshot 是 /api/files/status 的最小返回体：只带轮询需要的变化字段，
+// 用于替代「每 5 秒重拉整库 /api/files/all」的全量轮询。
+type FileStatusSnapshot struct {
+	ID               int64  `json:"id"`
+	UpdatedTime      int64  `json:"updated_time"`
+	RunStatus        string `json:"run_status"`
+	CleaningRuleInfo string `json:"cleaning_rule_info"`
+}
+
+// GetFileStatusSnapshots 返回库内文件的轻量状态快照。
+// updatedAfter > 0 时只返回 updated_time 大于该值的行（前端增量轮询）；传 0 返回全量轻量快照。
+func GetFileStatusSnapshots(eid, libraryID, updatedAfter int64) ([]FileStatusSnapshot, error) {
+	snapshots := make([]FileStatusSnapshot, 0)
+	query := DB.Model(&File{}).
+		Select("id, updated_time, run_status, cleaning_rule_info").
+		Where("eid = ? AND library_id = ? AND is_deleted = ?", eid, libraryID, false)
+	if updatedAfter > 0 {
+		query = query.Where("updated_time > ?", updatedAfter)
+	}
+	if err := query.Order("id asc").Find(&snapshots).Error; err != nil {
+		return nil, err
+	}
+	return snapshots, nil
 }
 
 // SearchFilesByLibraryKeyword 根据知识库、关键词和来源类型筛选文件。
@@ -1667,6 +1828,7 @@ func GetFilesByParentPathAndLibrary(eid int64, libraryID int64, parentPath strin
 	return files, nil
 }
 
+// withTotal=false 时跳过 COUNT(*)，用「多取一条」判断是否还有下一页（懒加载目录列表场景）。
 func GetFilesByParentPathAndLibraryWithFilter(
 	eid int64,
 	libraryID int64,
@@ -1676,7 +1838,8 @@ func GetFilesByParentPathAndLibraryWithFilter(
 	limit int,
 	fileType *int,
 	runStatusValues []string,
-) ([]File, int64, error) {
+	withTotal bool,
+) ([]File, int64, bool, error) {
 	var files []File
 	var count int64
 
@@ -1715,14 +1878,24 @@ func GetFilesByParentPathAndLibraryWithFilter(
 		query = query.Order("sort asc, path asc")
 	}
 
-	// 统计总数
-	if err := query.Count(&count).Error; err != nil {
-		return nil, 0, err
+	hasMore := false
+	fetchLimit := limit
+	if withTotal {
+		if err := query.Count(&count).Error; err != nil {
+			return nil, 0, false, err
+		}
+	} else if fetchLimit > 0 {
+		// 多取一条判断是否还有下一页，省掉一次 COUNT
+		fetchLimit = limit + 1
 	}
 
 	// 分页查询
-	if err := query.Offset(offset).Limit(limit).Find(&files).Error; err != nil {
-		return nil, 0, err
+	if err := query.Offset(offset).Limit(fetchLimit).Find(&files).Error; err != nil {
+		return nil, 0, false, err
+	}
+	if !withTotal && limit > 0 && len(files) > limit {
+		hasMore = true
+		files = files[:limit]
 	}
 
 	// 填充 UploadFile
@@ -1753,7 +1926,7 @@ func GetFilesByParentPathAndLibraryWithFilter(
 		}
 	}
 
-	return files, count, nil
+	return files, count, hasMore, nil
 }
 
 // GetFilesByParentPathAndLibrary 根据父路径和知识库ID获取需要连带删除的文件列表
@@ -1955,6 +2128,53 @@ func ParseFileSpeakerSnapshots(cleaningRuleInfo string) (snapshots []FileSpeaker
 		return nil, false
 	}
 	return info.Speakers, info.SpeakersHealed
+}
+func ParseFileTranscriptionSource(cleaningRuleInfo string) string {
+	if strings.TrimSpace(cleaningRuleInfo) == "" {
+		return ""
+	}
+	var info FileCleaningRuleInfo
+	if err := json.Unmarshal([]byte(cleaningRuleInfo), &info); err != nil {
+		return ""
+	}
+	return info.TranscriptionSource
+}
+
+func SetFileTranscriptionSource(ctx context.Context, eid, fileID int64, source string) error {
+	var file File
+	if err := DB.WithContext(ctx).Where("eid = ? AND id = ?", eid, fileID).Select("cleaning_rule_info").First(&file).Error; err != nil {
+		return err
+	}
+	var info FileCleaningRuleInfo
+	if file.CleaningRuleInfo != "" {
+		_ = json.Unmarshal([]byte(file.CleaningRuleInfo), &info)
+	}
+	info.TranscriptionSource = source
+	data, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	return DB.WithContext(ctx).Model(&File{}).Where("eid = ? AND id = ?", eid, fileID).Update("cleaning_rule_info", string(data)).Error
+}
+
+func SetFileTranscriptionResult(ctx context.Context, eid, fileID int64, status, source, errMsg, errorType string) error {
+	var file File
+	if err := DB.WithContext(ctx).Where("eid = ? AND id = ?", eid, fileID).Select("cleaning_rule_info").First(&file).Error; err != nil {
+		return err
+	}
+	var info FileCleaningRuleInfo
+	if file.CleaningRuleInfo != "" {
+		_ = json.Unmarshal([]byte(file.CleaningRuleInfo), &info)
+	}
+	info.TranscriptionStatus = status
+	info.TranscriptionSource = source
+	info.TranscriptionError = errMsg
+	info.TranscriptionErrorType = errorType
+	data, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	return DB.WithContext(ctx).Model(&File{}).Where("eid = ? AND id = ?", eid, fileID).Update("cleaning_rule_info", string(data)).Error
 }
 
 // SetFileTranscriptionError 更新 FileCleaningRuleInfo 中的转写错误状态和错误信息。
@@ -2277,8 +2497,61 @@ func softDeleteFileInternal(eid int64, fileID int64, userID int64) error {
 	invalidateLibraryFileCountCache(eid, file.LibraryID)
 	InvalidateCapabilityFiletree(eid, file.LibraryID)
 
+	// 录音删除后，从它切出来的声音基准必须一起失效：
+	// 列表 / 播放都依赖来源录音（file_id → 库权限 / 原音频），录音没了
+	// 这些基准会变成「听不了也删不掉」的僵尸条目，切片文件还会永久占存储。
+	if err := purgeSpeakerBaselinesOfFiles(eid, affectedFileIDs); err != nil {
+		// 不让后置清理失败把删除主流程标成失败：记录已软删，用户视角已完成。
+		// 漏下的由 PurgeDeletedSpeakerBaselineFiles 兜底。
+		logger.SysErrorf("【录音删除】清理声音基准失败: eid=%d files=%v err=%v", eid, affectedFileIDs, err)
+	}
+
 	// 使用独立的向量清理方法
 	return CleanupVectorDataForFile(eid, fileID)
+}
+
+// speakerBaselineFileDelete 删除基准切片的注入点（单测替换，生产直连存储）。
+var speakerBaselineFileDelete = func(key string) error {
+	return storage.StorageInstance.Delete(key)
+}
+
+// purgeSpeakerBaselinesOfFiles 软删这些录音下的声音基准，并删除对应切片文件。
+//
+// 事务边界：DB 标记走独立事务（调用时主删除已提交），文件删除在事务之后 ——
+// 存储 Delete 是网络 IO，不该混进业务事务。
+func purgeSpeakerBaselinesOfFiles(eid int64, fileIDs []int64) error {
+	if len(fileIDs) == 0 {
+		return nil
+	}
+	var rows []RecordingSpeakerBaseline
+	if err := DB.Model(&RecordingSpeakerBaseline{}).
+		Select("id, storage_key").
+		Where("eid = ? AND file_id IN ? AND is_deleted = ?", eid, fileIDs, false).
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(rows))
+	keys := make([]string, 0, len(rows))
+	for i := range rows {
+		ids = append(ids, rows[i].ID)
+		if IsSpeakerBaselineFinished(rows[i].StorageKey) {
+			keys = append(keys, rows[i].StorageKey)
+		}
+	}
+	if err := DB.Model(&RecordingSpeakerBaseline{}).
+		Where("id IN ? AND is_deleted = ?", ids, false).
+		Update("is_deleted", true).Error; err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := speakerBaselineFileDelete(key); err != nil {
+			logger.SysErrorf("【录音删除】删除基准切片失败（留待兜底任务）: %s err=%v", key, err)
+		}
+	}
+	return nil
 }
 
 // RestoreDeletedFile 恢复已删除的文件（夹），并恢复其被动删除的子级
@@ -2509,6 +2782,20 @@ func ExtractSimpleFileName(filePath string) string {
 	return fileName
 }
 
+// FileDisplayName 统一的展示名口径：path 最后一段，去掉扩展名（报告.md → 报告）。
+// 与 GetAccurateFileName 的区别：后者优先 upload_files.file_name（RAG 提示词需要原始名），
+// 这里只用 files.path，供列表类接口展示，避免为取名再查 upload_files。
+func FileDisplayName(filePath string) string {
+	base := ExtractSimpleFileName(filePath)
+	if base == "" {
+		return ""
+	}
+	if ext := filepath.Ext(base); ext != "" && ext != base {
+		return strings.TrimSuffix(base, ext)
+	}
+	return base
+}
+
 func ExtractSimpleBaseName(filePath string) string {
 	if filePath == "" {
 		return ""
@@ -2581,9 +2868,22 @@ func GetAIGeneratedFileBySandboxOutputFileID(eid, sandboxOutputFileID int64) (*F
 	return &file, nil
 }
 
+func normalizeDirectoryPathLikePrefix(directoryPath string) (string, bool) {
+	trimmed := strings.TrimSpace(directoryPath)
+	if trimmed == "" {
+		return "", false
+	}
+	cleaned := strings.TrimRight(trimmed, "/")
+	return cleaned + "/%", true
+}
+
 // GetFileIDsByDirectoryPath 获取文件夹路径下所有子文件的ID（递归，不包含文件夹）
 func GetFileIDsByDirectoryPath(eid, libraryID int64, directoryPath string) ([]int64, error) {
 	var fileIDs []int64
+	likePattern, ok := normalizeDirectoryPathLikePrefix(directoryPath)
+	if !ok {
+		return fileIDs, nil
+	}
 
 	// 构建查询：递归查找目录下所有子路径的文件
 	// 使用 LIKE pattern 匹配所有子路径
@@ -2591,7 +2891,7 @@ func GetFileIDsByDirectoryPath(eid, libraryID int64, directoryPath string) ([]in
 	query := DB.Model(&File{}).
 		Select("id").
 		Where("eid = ? AND library_id = ? AND path LIKE ? AND type = ? AND is_deleted = ?",
-			eid, libraryID, directoryPath+"/%", FILE_TYPE_FILE, false)
+			eid, libraryID, likePattern, FILE_TYPE_FILE, false)
 
 	if err := query.Find(&fileIDs).Error; err != nil {
 		return nil, err
@@ -2625,4 +2925,21 @@ func (file *File) GetAccurateFileName() string {
 	// 从 file.Path 中获取文件名
 	file.Path = strings.TrimPrefix(file.Path, "/")
 	return ExtractSimpleFileName(file.Path)
+}
+
+// PurgeSpeakerBaselinesOfFilesForTest 仅供跨包测试使用（service 侧验证
+// 「删录音 → 基准与其切片一起清理」这条链路）。生产代码请直接用
+// purgeSpeakerBaselinesOfFiles。
+func PurgeSpeakerBaselinesOfFilesForTest(eid int64, fileIDs []int64) error {
+	return purgeSpeakerBaselinesOfFiles(eid, fileIDs)
+}
+
+// SetSpeakerBaselineFileDeleteForTest 让跨包测试替换切片删除的实现
+// （service 的测试用内存 map 打桩，不碰真实存储）。返回还原函数。
+func SetSpeakerBaselineFileDeleteForTest(fn func(string) error) func() {
+	old := speakerBaselineFileDelete
+	if fn != nil {
+		speakerBaselineFileDelete = fn
+	}
+	return func() { speakerBaselineFileDelete = old }
 }

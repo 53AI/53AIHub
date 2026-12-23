@@ -128,13 +128,79 @@ func NormalizeActionResultAssetSortBy(sortBy string) string {
 	return ActionResultAssetSortCreatedTime
 }
 
+// ActionResultAssetFilter 成果列表查询条件。
+//
+// 用结构体而不是继续加位置参数：这里已经有 type/status/sort 三个字符串，
+// 再加会议过滤就变成 4 个相邻 string 参数，调用点全是 "" 占位，
+// 很容易传错位且编译期查不出来。
+type ActionResultAssetFilter struct {
+	Type     string
+	Status   string
+	SortBy   string
+	Page     int
+	PageSize int
+
+	// MeetingID 按来源会议过滤（录音详情用）。
+	//
+	// 为什么必须支持：录音详情悬浮菜单的「行动」角标 = 提议 + 行动 + 成果，
+	// 前两项走 ActionItemFilter（带会议/录音过滤），而成果项原来不带任何范围
+	// 过滤，导致角标把**全企业**的成果都算进来 —— 用户看到「角标 4、抽屉 2 条」。
+	MeetingID string
+
+	// MeetingIDs 会议 canonical id 集合（比 MeetingID 多值）。
+	//
+	// 前端实际传的是 **recording file id**（`listItemsBySource(recordingFileId:)`），
+	// 要经 CanonicalSourceIdentityRecord 才能映射到 meeting canonical id，
+	// 一个文件理论上可能对应多个 meeting id，所以用集合。
+	// 非空时与 [MeetingID] 取并集。
+	MeetingIDs []string
+
+	// InsightID 按来源洞察过滤（与 ActionItemFilter.InsightID 同义）。
+	// 非空时与会议范围取交集（两者同时存在时语义与事项列表一致）。
+	InsightID string
+}
+
 // ListActionResultAssetsForUserPage 分页读用户成果。
 //
 // statusFilter 为空时隐藏 archived（软删除）记录：客户端删除成果走
 // [ArchiveActionResultAssetForUser]，列表不再展示，但数据与执行历史保留。
 // sortBy 见 [NormalizeActionResultAssetSortBy]。
+//
+// 注意：参数列表是历史签名，新调用方请用 [QueryActionResultAssetsForUser]。
 func ListActionResultAssetsForUserPage(ctx context.Context, eid, ownerID int64, typeFilter, statusFilter, sortBy string, page, pageSize int) ([]*ActionResultAssetRecord, int64, error) {
+	return QueryActionResultAssetsForUser(ctx, eid, ownerID, ActionResultAssetFilter{
+		Type: typeFilter, Status: statusFilter, SortBy: sortBy, Page: page, PageSize: pageSize,
+	})
+}
+
+// QueryActionResultAssetsForUser 按结构体条件分页读用户成果（支持会议过滤）。
+func QueryActionResultAssetsForUser(ctx context.Context, eid, ownerID int64, filter ActionResultAssetFilter) ([]*ActionResultAssetRecord, int64, error) {
+	typeFilter, statusFilter, sortBy := filter.Type, filter.Status, filter.SortBy
+	page, pageSize := filter.Page, filter.PageSize
 	query := DB.WithContext(ctx).Model(&ActionResultAssetRecord{}).Where("eid = ? AND owner_id = ?", eid, ownerID)
+	// 会议过滤：成果从机会继承 source_meeting_id，所以这一列可靠。
+	// 但历史成果可能是「机会有 source_meeting_id、成果那一列没同步」的存量数据，
+	// 所以再用 opportunity 反查一次，避免修完角标后本会议成果反而查不出来。
+	//
+	// 同时支持单值 MeetingID 与多值 MeetingIDs（recording file 映射可能多值）。
+	meetingIDs := filter.MeetingIDs
+	if filter.MeetingID != "" {
+		meetingIDs = append(append([]string(nil), meetingIDs...), filter.MeetingID)
+	}
+	if len(meetingIDs) > 0 {
+		query = query.Where("source_meeting_id IN ? OR opportunity_id IN (?)",
+			meetingIDs,
+			DB.Model(&ActionOpportunityRecord{}).Select("opportunity_id").
+				Where("eid = ? AND owner_id = ? AND source_meeting_id IN ?", eid, ownerID, meetingIDs),
+		)
+	}
+	if insightID := filter.InsightID; insightID != "" {
+		query = query.Where("source_insight_id = ? OR opportunity_id IN (?)",
+			insightID,
+			DB.Model(&ActionOpportunityRecord{}).Select("opportunity_id").
+				Where("eid = ? AND owner_id = ? AND source_insight_id = ?", eid, ownerID, insightID),
+		)
+	}
 	if typeFilter != "" && typeFilter != "all" {
 		opportunityIDs := DB.Model(&ActionOpportunityRecord{}).Select("opportunity_id").
 			Where("eid = ? AND owner_id = ? AND opportunity_type = ?", eid, ownerID, typeFilter)
@@ -219,13 +285,24 @@ func ListActionResultAssetCategoriesForUser(ctx context.Context, eid, ownerID in
 
 // GetActionResultAssetsByActionIDs 批量读取每个 Action 的成果资产（已接受成果的直达入口），
 // 供 Plan 列表摘要输出 result_asset_id，避免按 Plan 逐条查询。
+//
+// **必须排除 archived**：这里的结果会经 listActionSummaries 挂到事项视图的
+// Result 字段上，而录音详情抽屉的「成果」tab 就是靠它渲染的。若不过滤，
+// 用户删掉成果（软删 status=archived）后会看到：
+//
+//	角标（读成果表 + 排除 archived）= 0
+//	抽屉（读事项列表 + 不过滤）    = 仍有 1 条
+//
+// 与成果列表、角标两处口径都不一致。成果列表同样只展示非 archived 记录。
 func GetActionResultAssetsByActionIDs(ctx context.Context, eid int64, actionIDs []string) (map[string]*ActionResultAssetRecord, error) {
 	result := make(map[string]*ActionResultAssetRecord, len(actionIDs))
 	if len(actionIDs) == 0 {
 		return result, nil
 	}
 	var records []*ActionResultAssetRecord
-	if err := DB.WithContext(ctx).Where("eid = ? AND action_id IN ?", eid, actionIDs).Order("id DESC").Find(&records).Error; err != nil {
+	if err := DB.WithContext(ctx).
+		Where("eid = ? AND action_id IN ? AND status <> ?", eid, actionIDs, ActionResultAssetStatusArchived).
+		Order("id DESC").Find(&records).Error; err != nil {
 		return nil, err
 	}
 	for _, record := range records {

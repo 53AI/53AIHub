@@ -609,6 +609,7 @@ func MergeFileChunks(c *gin.Context) {
 	// 	}
 	// }()
 
+	scheduleRAGChunkESReconcile(c, eid, fileID, "knowledge_merged")
 	c.JSON(http.StatusOK, model.Success.ToResponse(mergedChunk))
 }
 
@@ -785,5 +786,6 @@ func SplitFileChunk(c *gin.Context) {
 	// 	}
 	// }()
 
+	scheduleRAGChunkESReconcile(c, eid, fileID, "knowledge_split")
 	c.JSON(http.StatusOK, model.Success.ToResponse(splitChunks))
 }

@@ -10,6 +10,10 @@ export type LibraryItem = {
   created_time: number
   updated_time: number
   is_favorite: boolean
+  /** 置顶状态：仅空间管理员可操作，全员生效；置顶库在列表中整体排在最前 */
+  is_pinned?: boolean
+  /** 置顶时间（ISO 字符串），置顶内按此倒序 */
+  pinned_at?: string | null
   space_id: string
   permission: number
   recent: {
@@ -128,6 +132,11 @@ export const librariesApi = {
 
   update(library_id: string, data: LibraryUpdateRequest) {
     return request.put(`/api/libraries/${library_id}`, data).catch(handleError)
+  },
+
+  /** 置顶/取消置顶知识库（仅空间管理员），返回最新知识库 */
+  pin(library_id: string, pinned: boolean): Promise<LibraryItem> {
+    return request.put(`/api/libraries/${library_id}/pin`, { pinned }).then((res) => res.data).catch(handleError)
   },
 
   document_stats(library_id: string): Promise<DocumentStats> {

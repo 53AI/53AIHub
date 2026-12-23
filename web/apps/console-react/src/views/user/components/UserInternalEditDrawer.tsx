@@ -73,7 +73,7 @@ const UserInternalEditDrawer: React.FC<UserInternalEditDrawerProps> = ({
 
       if (failed && failed.length > 0) {
         const registerList = failed
-          .filter((item: any) => item.existing_type == 1)
+          .filter((item: any) => Number(item.existing_type) === 1)
           .map((item: any) => {
             return { ...item, did: 0 }; // Assuming did 0 for fallback, as in Vue
           });

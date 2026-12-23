@@ -13,6 +13,9 @@ type UserMemory struct {
 	ID     int64 `json:"id" gorm:"primaryKey;autoIncrement"`
 	Eid    int64 `json:"eid" gorm:"not null;uniqueIndex:uk_user_memories_user,priority:1"`
 	UserID int64 `json:"user_id" gorm:"not null;uniqueIndex:uk_user_memories_user,priority:2"`
+	// SelfPersonEntityID 是当前账号已确认的本人记忆实体 ID；0 表示未设置。
+	// 该字段永远不通过通用用户记忆响应暴露原始自增 ID。
+	SelfPersonEntityID int64 `json:"-" gorm:"not null;default:0"`
 
 	// SmartMemory 智能记忆信息（系统辅助生成的记忆）
 	SmartMemory LongText `json:"smart_memory"`

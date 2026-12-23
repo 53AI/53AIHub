@@ -2,7 +2,12 @@ package chatdebug
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -19,9 +24,16 @@ import (
 const (
 	ChatDebugIndexPrefix = "ChatDebug:Index:"
 	ChatDebugTracePrefix = "ChatDebug:Trace:"
+	ChatDebugSharePrefix = "ChatDebug:Share:"
 	MaxTracesPerEID      = 10
 	TraceTTL             = 1 * time.Hour
+	ChatDebugShareTTL    = TraceTTL
 	GinTraceKey          = "chat_debug_trace"
+)
+
+var (
+	ErrTraceNotFound      = errors.New("chat debug trace not found")
+	ErrTraceShareNotFound = errors.New("chat debug trace share not found")
 )
 
 type chatDebugContextKey struct{}
@@ -88,6 +100,16 @@ var localBuffer = &memoryTraceBuffer{
 	details: make(map[string]*ChatTrace),
 	expires: make(map[string]time.Time),
 }
+
+type localTraceShare struct {
+	payload   string
+	expiresAt time.Time
+}
+
+var localTraceShares = struct {
+	sync.Mutex
+	items map[string]localTraceShare
+}{items: make(map[string]localTraceShare)}
 
 func (mb *memoryTraceBuffer) Put(trace *ChatTrace) {
 	if trace == nil || trace.EID <= 0 || strings.TrimSpace(trace.RequestID) == "" {
@@ -382,7 +404,9 @@ func RecordIntent(ctx context.Context, intentReq *rag.IntentClassificationReques
 		stage.Data["intent"] = result.Intent
 		stage.Data["skill_name"] = result.SkillName
 		stage.Data["confidence"] = result.Confidence
-		stage.Data["reasoning"] = result.Reasoning
+		if !result.FromDecisionModel {
+			stage.Data["reasoning"] = result.Reasoning
+		}
 		stage.Data["normalized_query"] = result.NormalizedQuery
 		stage.Data["keywords"] = result.Keywords
 		stage.Data["expanded_queries"] = result.ExpandedQueries
@@ -429,6 +453,7 @@ func RecordRAG(ctx context.Context, query string, sources []rag.SourceReference,
 		stage.Error = err.Error()
 	}
 
+	var droppedEvidenceSources []rag.SourceReference
 	if len(retrievalObs) > 0 {
 		stage.Data["retrieval_observability"] = retrievalObs
 		if cfg, ok := retrievalObs["search_config"]; ok {
@@ -438,6 +463,7 @@ func RecordRAG(ctx context.Context, query string, sources []rag.SourceReference,
 			var droppedList []map[string]interface{}
 			switch d := droppedRaw.(type) {
 			case []rag.SourceReference:
+				droppedEvidenceSources = append(droppedEvidenceSources, d...)
 				for _, s := range d {
 					sourceType := s.SourceType
 					if sourceType == "" {
@@ -454,19 +480,25 @@ func RecordRAG(ctx context.Context, query string, sources []rag.SourceReference,
 						reason = "Rerank 排序靠后截断"
 					}
 					droppedList = append(droppedList, map[string]interface{}{
-						"reference_id":        s.ReferenceID,
-						"source_type":         sourceType,
-						"chunk_id":            s.ChunkID,
-						"file_id":             s.FileID,
-						"file_name":           s.FileName,
-						"file_path":           s.FilePath,
-						"title":               s.Title,
-						"knowledge_base_name": s.KnowledgeBaseName,
-						"score":               s.Score,
-						"raw_score":           s.RawScore,
-						"source_rank":         s.SourceRank,
-						"content":             s.Content,
-						"reason":              reason,
+						"reference_id":          s.ReferenceID,
+						"source_type":           sourceType,
+						"chunk_id":              s.ChunkID,
+						"file_id":               s.FileID,
+						"file_name":             s.FileName,
+						"file_path":             s.FilePath,
+						"title":                 s.Title,
+						"knowledge_base_name":   s.KnowledgeBaseName,
+						"score":                 s.Score,
+						"raw_score":             s.RawScore,
+						"source_rank":           s.SourceRank,
+						"evidence_score":        s.EvidenceScore,
+						"evidence_judged":       s.EvidenceJudged,
+						"evidence_initial_rank": s.EvidenceInitialRank,
+						"evidence_rank":         s.EvidenceRank,
+						"fusion_rank":           s.FusionRank,
+						"final_rank":            s.FinalRank,
+						"content":               s.Content,
+						"reason":                reason,
 					})
 				}
 			case []map[string]interface{}:
@@ -474,6 +506,13 @@ func RecordRAG(ctx context.Context, query string, sources []rag.SourceReference,
 			}
 			stage.Data["dropped_sources"] = droppedList
 			stage.Data["dropped_count"] = len(droppedList)
+		}
+	}
+	if evidenceRaw, ok := retrievalObs["evidence_judge"]; ok {
+		if evidenceTraces, ok := evidenceRaw.([]rag.EvidenceJudgeTrace); ok {
+			stage.Data["evidence_judge"] = enrichEvidenceJudgeTraces(evidenceTraces, sources, droppedEvidenceSources)
+		} else {
+			stage.Data["evidence_judge"] = evidenceRaw
 		}
 	}
 
@@ -494,33 +533,89 @@ func RecordRAG(ctx context.Context, query string, sources []rag.SourceReference,
 		}
 
 		item := map[string]interface{}{
-			"index":               i + 1,
-			"source_rank":         s.SourceRank,
-			"reference_id":        s.ReferenceID,
-			"source_type":         sourceType,
-			"chunk_type":          s.ChunkType,
-			"chunk_id":            s.ChunkID,
-			"file_id":             s.FileID,
-			"file_name":           s.FileName,
-			"file_path":           s.FilePath,
-			"url":                 s.URL,
-			"title":               s.Title,
-			"knowledge_base_id":   s.KnowledgeBaseID,
-			"knowledge_base_name": s.KnowledgeBaseName,
-			"library_id":          s.LibraryID,
-			"library_name":        s.LibraryName,
-			"space_id":            s.SpaceID,
-			"space_name":          s.SpaceName,
-			"score":               s.Score,
-			"raw_score":           s.RawScore,
-			"fusion_score":        s.FusionScore,
-			"content":             s.Content,
+			"index":                 i + 1,
+			"source_rank":           s.SourceRank,
+			"reference_id":          s.ReferenceID,
+			"source_type":           sourceType,
+			"chunk_type":            s.ChunkType,
+			"chunk_id":              s.ChunkID,
+			"file_id":               s.FileID,
+			"file_name":             s.FileName,
+			"file_path":             s.FilePath,
+			"url":                   s.URL,
+			"title":                 s.Title,
+			"knowledge_base_id":     s.KnowledgeBaseID,
+			"knowledge_base_name":   s.KnowledgeBaseName,
+			"library_id":            s.LibraryID,
+			"library_name":          s.LibraryName,
+			"space_id":              s.SpaceID,
+			"space_name":            s.SpaceName,
+			"score":                 s.Score,
+			"raw_score":             s.RawScore,
+			"fusion_score":          s.FusionScore,
+			"evidence_score":        s.EvidenceScore,
+			"evidence_judged":       s.EvidenceJudged,
+			"evidence_initial_rank": s.EvidenceInitialRank,
+			"evidence_rank":         s.EvidenceRank,
+			"fusion_rank":           s.FusionRank,
+			"final_rank":            s.FinalRank,
+			"content":               s.Content,
 		}
 		items = append(items, item)
 	}
 	stage.Data["sources"] = items
 
 	trace.AddStage(stage)
+}
+
+// evidenceTraceSourceKey 用于按文件与切片唯一定位检索证据。
+func evidenceTraceSourceKey(fileID, chunkID int64) string {
+	return fmt.Sprintf("%d:%d", fileID, chunkID)
+}
+
+// enrichEvidenceJudgeTraces 合并候选排序阶段与最终上下文入选状态。
+func enrichEvidenceJudgeTraces(traces []rag.EvidenceJudgeTrace, sources, droppedSources []rag.SourceReference) []rag.EvidenceJudgeTrace {
+	if len(traces) == 0 {
+		return nil
+	}
+	enriched := append([]rag.EvidenceJudgeTrace(nil), traces...)
+	sourceByKey := make(map[string]rag.SourceReference, len(sources)+len(droppedSources))
+	finalRankByKey := make(map[string]int, len(sources))
+	for _, source := range droppedSources {
+		if source.ChunkID > 0 {
+			sourceByKey[evidenceTraceSourceKey(source.FileID, source.ChunkID)] = source
+		}
+	}
+	for index, source := range sources {
+		if source.ChunkID <= 0 {
+			continue
+		}
+		key := evidenceTraceSourceKey(source.FileID, source.ChunkID)
+		sourceByKey[key] = source
+		finalRank := source.FinalRank
+		if finalRank <= 0 {
+			finalRank = index + 1
+		}
+		finalRankByKey[key] = finalRank
+	}
+	for i := range enriched {
+		enriched[i].Candidates = append([]rag.EvidenceJudgeCandidateTrace(nil), enriched[i].Candidates...)
+		for j := range enriched[i].Candidates {
+			candidate := &enriched[i].Candidates[j]
+			candidate.FusionRank = 0
+			candidate.FinalRank = 0
+			candidate.FinalSelected = false
+			key := evidenceTraceSourceKey(candidate.FileID, candidate.ChunkID)
+			if source, ok := sourceByKey[key]; ok {
+				candidate.FusionRank = source.FusionRank
+				if finalRank, selected := finalRankByKey[key]; selected {
+					candidate.FinalRank = finalRank
+					candidate.FinalSelected = true
+				}
+			}
+		}
+	}
+	return enriched
 }
 
 // RecordTool 记录工具调用
@@ -761,4 +856,77 @@ func GetTraceDetail(ctx context.Context, eid int64, requestID string) (*ChatTrac
 
 	// 2. 降级从本地内存缓冲区获取
 	return localBuffer.Get(eid, requestID), nil
+}
+
+// CreateTraceShare snapshots a trace behind a random, expiring bearer token.
+func CreateTraceShare(ctx context.Context, eid int64, requestID string) (string, int64, error) {
+	trace, err := GetTraceDetail(ctx, eid, requestID)
+	if err != nil {
+		return "", 0, err
+	}
+	if trace == nil {
+		return "", 0, ErrTraceNotFound
+	}
+
+	raw, err := json.Marshal(trace)
+	if err != nil {
+		return "", 0, err
+	}
+	var tokenBytes [32]byte
+	if _, err := rand.Read(tokenBytes[:]); err != nil {
+		return "", 0, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes[:])
+	tokenHash := sha256.Sum256([]byte(token))
+	key := ChatDebugSharePrefix + hex.EncodeToString(tokenHash[:])
+	payload := sanitizePayload(string(raw))
+	expiresAt := time.Now().Add(ChatDebugShareTTL)
+
+	if common.IsRedisEnabled() && common.RDB != nil {
+		if err := common.RedisSetWithCtx(ctx, key, payload, ChatDebugShareTTL); err != nil {
+			return "", 0, err
+		}
+	} else {
+		now := time.Now()
+		localTraceShares.Lock()
+		for shareKey, share := range localTraceShares.items {
+			if !now.Before(share.expiresAt) {
+				delete(localTraceShares.items, shareKey)
+			}
+		}
+		localTraceShares.items[key] = localTraceShare{payload: payload, expiresAt: expiresAt}
+		localTraceShares.Unlock()
+	}
+
+	return token, expiresAt.UnixMilli(), nil
+}
+
+// GetTraceShare returns the raw JSON snapshot for a valid share token.
+func GetTraceShare(ctx context.Context, token string) ([]byte, error) {
+	if len(token) != 43 {
+		return nil, ErrTraceShareNotFound
+	}
+	tokenHash := sha256.Sum256([]byte(token))
+	key := ChatDebugSharePrefix + hex.EncodeToString(tokenHash[:])
+
+	if common.IsRedisEnabled() && common.RDB != nil {
+		payload, err := common.RedisGetWithCtx(ctx, key)
+		if errors.Is(err, common.ErrRedisNil) {
+			return nil, ErrTraceShareNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []byte(payload), nil
+	}
+
+	now := time.Now()
+	localTraceShares.Lock()
+	defer localTraceShares.Unlock()
+	share, ok := localTraceShares.items[key]
+	if !ok || !now.Before(share.expiresAt) {
+		delete(localTraceShares.items, key)
+		return nil, ErrTraceShareNotFound
+	}
+	return []byte(share.payload), nil
 }

@@ -9,30 +9,29 @@ const loadMySkillList = vi.fn()
 const loadSkillList = vi.fn()
 
 vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual<typeof import('react-router-dom')>(
-    'react-router-dom',
-  )
+  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
   return {
     ...actual,
-    useNavigate: () => navigate,
+    useNavigate: () => navigate
   }
 })
 
 vi.mock('@km/shared-components-react', () => ({
   Dropdown: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SvgIcon: ({ name }: { name: string }) => <svg data-testid={name} />,
+  SafeImage: ({ alt }: { alt?: string }) => <div data-testid="safe-image">{alt}</div>
 }))
 
 vi.mock('@/components/StarRating', () => ({
-  StarRating: ({ value }: { value: number }) => <div data-testid="star-rating">{value}</div>,
+  StarRating: ({ value }: { value: number }) => <div data-testid="star-rating">{value}</div>
 }))
 
 vi.mock('@/stores/modules/skills', () => ({
   useSkillsStore: () => ({
     loadMySkillList,
     loadSkillList,
-    categorys: [],
-  }),
+    categorys: []
+  })
 }))
 
 beforeEach(() => {
@@ -69,7 +68,7 @@ const baseSkill = {
   updated_time: 0,
   binding_id: 'binding-1',
   added: true,
-  binding_status: 'enabled',
+  binding_status: 'enabled'
 } as const
 
 describe('SkillCard', () => {
@@ -77,8 +76,8 @@ describe('SkillCard', () => {
     render(
       createElement(SkillCard, {
         skill: baseSkill,
-        type: 'my',
-      }),
+        type: 'my'
+      })
     )
 
     expect(screen.getByLabelText('环境变量设置')).toBeInTheDocument()
@@ -88,8 +87,8 @@ describe('SkillCard', () => {
     render(
       createElement(SkillCard, {
         skill: baseSkill,
-        type: 'explore',
-      }),
+        type: 'explore'
+      })
     )
 
     expect(screen.queryByLabelText('环境变量设置')).not.toBeInTheDocument()

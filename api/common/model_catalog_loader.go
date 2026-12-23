@@ -415,6 +415,45 @@ func (l *ModelCatalogLoader) IsDeepThinkingModel(modelName string) (bool, error)
 	return false, nil
 }
 
+// IsVisionModel 检查目录中模型是否声明支持视觉输入。
+// 优先按 channelType + modelName 精确匹配；未指定或未命中时退化为按 modelName 全局匹配。
+// 返回值 (vision, found) 区分“目录明确标为不支持”与“目录未收录该模型”。
+func (l *ModelCatalogLoader) IsVisionModel(channelType int, modelName string) (bool, bool) {
+	if l.loadErr != nil || l.catalog == nil || modelName == "" {
+		return false, false
+	}
+	if channelType > 0 {
+		for _, platform := range l.catalog.Platforms {
+			if platform.ChannelType != channelType {
+				continue
+			}
+			for _, category := range platform.Categories {
+				if category.ModelType != 1 {
+					continue
+				}
+				for _, m := range category.Models {
+					if m.ModelID == modelName {
+						return m.Vision, true
+					}
+				}
+			}
+		}
+	}
+	for _, platform := range l.catalog.Platforms {
+		for _, category := range platform.Categories {
+			if category.ModelType != 1 {
+				continue
+			}
+			for _, m := range category.Models {
+				if m.ModelID == modelName {
+					return m.Vision, true
+				}
+			}
+		}
+	}
+	return false, false
+}
+
 // GetModelMeta 根据渠道类型和模型名称获取模型元数据
 func (l *ModelCatalogLoader) GetModelMeta(channelType int, modelName string) (interface{}, error) {
 	if l.loadErr != nil {

@@ -84,7 +84,7 @@ export function useChatFeedback() {
         submitBtnDisabled: true,
         feedbackSuccessful: false
       }
-    } catch (err) {
+    } catch (_err) {
       return initFeedbackParams()
     }
   }, [api, initFeedbackParams])

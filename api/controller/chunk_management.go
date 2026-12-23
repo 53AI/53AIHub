@@ -271,6 +271,7 @@ func UpdateChunk(c *gin.Context) {
 			return
 		}
 
+		scheduleRAGChunkESReconcile(c, eid, chunk.FileID, "knowledge_chunk_deleted")
 		// TODO: 添加删除日志记录（目前暂无CreateDeleteLog方法）
 		// err = model.CreateDeleteLog(eid, chunk.FileID, userID, id, chunk.Content)
 		// if err != nil {
@@ -394,7 +395,8 @@ func DeleteChunk(c *gin.Context) {
 	}
 
 	userID := config.GetUserId(c)
-	if _, _, ok := requireChunkPermission(c, eid, userID, id, model.PERMISSION_EDIT_ALL, "无权限管理此分块"); !ok {
+	chunk, _, ok := requireChunkPermission(c, eid, userID, id, model.PERMISSION_EDIT_ALL, "无权限管理此分块")
+	if !ok {
 		return
 	}
 
@@ -404,6 +406,7 @@ func DeleteChunk(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}
+	scheduleRAGChunkESReconcile(c, eid, chunk.FileID, "knowledge_chunk_deleted")
 
 	c.JSON(http.StatusOK, model.Success.ToResponse(nil))
 }

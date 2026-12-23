@@ -4,8 +4,13 @@ export type { SearchProps } from './Search/index'
 
 // PromptInput
 export { default as PromptInput } from './PromptInput/index'
-export type { PromptInputProps } from './PromptInput/index'
-// export type { PromptInputProps, PromptInputRef, VariableItem, VariableGroup, AgentInfo } from './PromptInput/index'
+export type {
+  PromptInputProps,
+  PromptInputRef,
+  VariableItem,
+  VariableGroup,
+  AgentInfo,
+} from './PromptInput/index'
 
 // AuthTagGroup
 export { default as AuthTagGroup } from './AuthTagGroup/index'
@@ -56,6 +61,14 @@ export type { OverflowTooltipProps } from './OverflowTooltip/index'
 export { default as CropperDialog } from './CropperDialog/index'
 export type { CropperDialogProps, CropperDialogRef } from './CropperDialog/index'
 
+// PresetIconPicker
+export { default as PresetIconPicker } from './PresetIconPicker/index'
+export type {
+  PresetIconPickerProps,
+  PresetIconPickerRef,
+  PresetIconParams,
+} from './PresetIconPicker/index'
+
 // FileIcon
 export { default as FileIcon } from './FileIcon/index'
 export type { FileIconProps } from './FileIcon/index'
@@ -81,3 +94,7 @@ export type { IconActionProps, IconActionVariant } from './IconAction/index'
 // ErrorBoundary（错误兜底页 + React 错误边界）
 export { ErrorFallback, AppErrorBoundary } from './ErrorBoundary/index'
 export type { ErrorFallbackProps } from './ErrorBoundary/index'
+
+// StorageTrendChart
+export { default as StorageTrendChart } from './StorageTrendChart/index'
+export type { StorageTrendChartProps, StorageTrendPoint } from './StorageTrendChart/index'

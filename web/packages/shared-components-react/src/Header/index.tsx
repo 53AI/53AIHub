@@ -1,34 +1,46 @@
-import React from 'react'
-import { Button } from 'antd'
-import { ArrowLeftOutlined } from '@ant-design/icons'
+import type { ReactNode } from 'react'
+import { LeftOutlined } from '@ant-design/icons'
 
-export interface HeaderProps {
+export type HeaderProps = {
+  /** 标题左侧附加内容 */
+  titlePrefix?: ReactNode
+  /** 标题右侧附加内容 */
+  titleSuffix?: ReactNode
+  /** 标题文案 */
   title?: string
-  sticky?: boolean
-  back?: boolean
+  /** 右侧操作区 */
+  right?: ReactNode
+  /** 传入时显示返回按钮，点击即调用（路由跳转由调用方决定） */
   onBack?: () => void
-  children?: React.ReactNode
+  /** 外层附加 class，用于控制页面级间距 */
+  className?: string
 }
 
-export const Header: React.FC<HeaderProps> = ({
-  title,
-  sticky = false,
-  back = false,
+export function Header({
+  className = '',
+  title = '',
+  titlePrefix,
+  titleSuffix,
+  right,
   onBack,
-  children
-}) => {
+}: HeaderProps) {
   return (
-    <header
-      className={`flex items-center justify-between p-4 bg-white border-b ${
-        sticky ? 'sticky top-0 z-10' : ''
-      }`}
-    >
-      <div className="flex items-center gap-2">
-        {back && <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack} />}
-        {title && <h1 className="text-lg font-semibold">{title}</h1>}
+    <div className={`flex-none flex items-center justify-between gap-3 ${className}`}>
+      <div className="flex-1 flex items-center gap-3">
+        {onBack && (
+          <div
+            className="w-7 h-7 flex items-center justify-center cursor-pointer hover:bg-gray-100 rounded"
+            onClick={onBack}
+          >
+            <LeftOutlined style={{ fontSize: 18 }} />
+          </div>
+        )}
+        {titlePrefix}
+        <h2 className="text-[26px] text-primary font-semibold">{title}</h2>
+        {titleSuffix}
       </div>
-      <div className="flex items-center gap-2">{children}</div>
-    </header>
+      {right}
+    </div>
   )
 }
 

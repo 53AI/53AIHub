@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   Table,
-  Button,
   Select,
   message,
   Modal
@@ -9,7 +8,7 @@ import {
 import { SvgIcon, Dropdown, Search, IconAction } from "@km/shared-components-react";
 import { t } from "@/locales";
 import { groupApi } from "@/api";
-import { useUserStore, useEnterpriseStore } from "@/stores";
+import { useUserStore } from "@/stores";
 import { useEnv } from "@/hooks/useEnv";
 import { GROUP_TYPE } from "@/constants/group";
 import UserAddDialog from "../components/UserAddDialog";
@@ -34,7 +33,6 @@ interface RegisterUser {
 
 export function UserRegisterList() {
   const userStore = useUserStore();
-  const enterpriseStore = useEnterpriseStore();
   const { isWorkEnv } = useEnv();
 
   const [loading, setLoading] = useState(false);
@@ -72,13 +70,6 @@ export function UserRegisterList() {
 
   // User info
   const userInfo = useMemo(() => userStore.info, [userStore.info]);
-
-  // Check if independent or industry
-  const showSubscriptionTabs = useMemo(
-    () =>
-      enterpriseStore.info?.is_independent || enterpriseStore.info?.is_industry,
-    [enterpriseStore.info],
-  );
 
   // Load subscription options
   const loadSubscriptionOptions = async () => {
@@ -262,10 +253,11 @@ export function UserRegisterList() {
       {
         title: t("operation"),
         key: "operation",
+        align: "right" as const,
         width: 120,
         fixed: "end",
         render: (_: any, record: RegisterUser) => (
-          <div className="flex items-center">
+          <div className="flex items-center justify-end">
             <IconAction
               variant="row"
               title={t("action.edit")}
@@ -274,21 +266,19 @@ export function UserRegisterList() {
               <SvgIcon name="edit" />
             </IconAction>
             {isWorkEnv ? (
-              <Button
-                type="link"
+              <IconAction
+                variant="row"
                 danger
-                className="opacity-0 group-hover:opacity-100"
-                icon={<SvgIcon name="delete" />}
                 disabled={record.user_id === userInfo.user_id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDelete(record);
-                }}
+                title={
+                  record.user_id === userInfo.user_id
+                    ? "--"
+                    : t("action_delete")
+                }
+                onClick={() => handleDelete(record)}
               >
-                {record.user_id === userInfo.user_id
-                  ? "--"
-                  : t("action_delete")}
-              </Button>
+                <SvgIcon name="delete" />
+              </IconAction>
             ) : (
               <Dropdown
                 menu={{
@@ -398,7 +388,6 @@ export function UserRegisterList() {
             current: page,
             pageSize,
             total: tableTotal,
-            showSizeChanger: true,
             showTotal: (total) => t("table_footer_text", { total }),
             onChange: (newPage, newPageSize) => {
               setPage(newPage);

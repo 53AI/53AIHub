@@ -91,50 +91,64 @@ type WikiVectorSearcher interface {
 	Search(ctx context.Context, req vectorstore.SearchRequest) (*vectorstore.SearchResponse, error)
 }
 
-// batchGetWikiPermissions WIKI_PAGE 批量权限走按库快照：先批量定位页面所属库，
-// 按库分组加载快照注入 resolver；跨库/快照失败降级 DB 路径（resolver 内同样有 Source 交集）。
-// lazy: 每库一次 loadCapabilityWiki（Redis 命中 0 DB）；测试可整变量替换（沿用旧模式）。
+// batchGetWikiPermissions 保留 ID-only 入口，已加载页面的调用方直接复用页面元数据。
+// lazy: variadic-ctx
 var batchGetWikiPermissions = func(eid int64, resourceType int, resourceIDs []int64, userID int64, ctxs ...context.Context) (map[int64]int, error) {
 	if resourceType != model.RESOURCE_TYPE_WIKI_PAGE {
 		return common.BatchGetUserPermissions(eid, resourceType, resourceIDs, userID, ctxs...)
-	}
-	ctx := context.Background()
-	if len(ctxs) > 0 && ctxs[0] != nil {
-		ctx = ctxs[0]
 	}
 	pages, err := model.GetWikiPagesByIDs(eid, resourceIDs)
 	if err != nil || len(pages) == 0 {
 		return common.BatchGetUserPermissions(eid, resourceType, resourceIDs, userID, ctxs...)
 	}
-	perLibrary := make(map[int64][]int64)
-	for _, p := range pages {
-		perLibrary[p.LibraryID] = append(perLibrary[p.LibraryID], p.ID)
+	result, err := batchGetWikiPermissionsWithPages(eid, resourceType, pages, userID, ctxs...)
+	if err != nil {
+		return nil, err
 	}
-	result := make(map[int64]int, len(resourceIDs))
-	for libraryID, pageIDs := range perLibrary {
-		wiki, perms, loadErr := loadCapabilityWiki(ctx, eid, libraryID)
-		if loadErr != nil {
-			m, batchErr := common.BatchGetUserPermissions(eid, resourceType, pageIDs, userID, ctxs...)
-			if batchErr != nil {
-				return nil, batchErr
-			}
-			for id, perm := range m {
-				result[id] = perm
-			}
-			continue
-		}
-		m, batchErr := common.BatchGetUserPermissionsWithWikiSnapshot(eid, resourceType, pageIDs, userID, wiki, perms, ctxs...)
-		if batchErr != nil {
-			return nil, batchErr
-		}
-		for id, perm := range m {
-			result[id] = perm
-		}
-	}
-	// 非 active 页面（不在 pages 内）保持原批量语义：NONE。
 	for _, id := range resourceIDs {
 		if _, ok := result[id]; !ok {
 			result[id] = model.PERMISSION_NONE
+		}
+	}
+	return result, nil
+}
+
+// batchGetWikiPermissionsWithPages 仅对 active 页面按库加载权限快照，失败时保留 DB 回退。
+// lazy: variadic-ctx
+var batchGetWikiPermissionsWithPages = func(eid int64, resourceType int, pages []model.WikiPage, userID int64, ctxs ...context.Context) (map[int64]int, error) {
+	if resourceType != model.RESOURCE_TYPE_WIKI_PAGE {
+		resourceIDs := make([]int64, 0, len(pages))
+		for _, page := range pages {
+			resourceIDs = append(resourceIDs, page.ID)
+		}
+		return common.BatchGetUserPermissions(eid, resourceType, resourceIDs, userID, ctxs...)
+	}
+	ctx := model.DB.Statement.Context
+	if len(ctxs) > 0 {
+		ctx = ctxs[0]
+	}
+	perLibrary := make(map[int64][]int64)
+	result := make(map[int64]int, len(pages))
+	for _, page := range pages {
+		result[page.ID] = model.PERMISSION_NONE
+		if page.Status == model.WikiPageStatusActive {
+			perLibrary[page.LibraryID] = append(perLibrary[page.LibraryID], page.ID)
+		}
+	}
+	for libraryID, pageIDs := range perLibrary {
+		wiki, perms, loadErr := loadCapabilityWiki(ctx, eid, libraryID)
+		var permissions map[int64]int
+		var err error
+		if loadErr != nil {
+			permissions, err = common.BatchGetUserPermissions(eid, resourceType, pageIDs, userID, ctxs...)
+		} else {
+			permissions, err = common.BatchGetUserPermissionsWithWikiSnapshot(eid, resourceType, pageIDs, userID, wiki, perms, ctxs...)
+		}
+		if err != nil {
+			return nil, err
+		}
+		for id, permission := range permissions {
+			result[id] = permission
 		}
 	}
 	return result, nil

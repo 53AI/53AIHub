@@ -67,13 +67,15 @@ export function KnowledgePanel({
   );
   const [, setSearchParams] = useSearchParams();
   const [keyword, setKeyword] = useState("");
-  const [spacePermission, setSpacePermission] = useState<PermissionType>(
+  const [, setSpacePermission] = useState<PermissionType>(
     PERMISSION_TYPE.viewer,
   );
   const [loading, setLoading] = useState(false);
   const [sortOrder, setSortOrder] = useState<SortOrder>("updated_time");
   const [wikiStats, setWikiStats] = useState<WikiStatsResponse | null>(null);
   const [wikiCategories, setWikiCategories] = useState<WikiCategory[]>([]);
+  const [wikiStatsPermission, setWikiStatsPermission] = useState({ spaceId: "", canViewStats: false });
+  const canViewWikiStats = wikiStatsPermission.spaceId === activeSpaceId && wikiStatsPermission.canViewStats;
   // 权限与所属空间绑定：spaceId 不匹配当前空间时视为无权限，
   // 避免切换空间瞬间沿用旧空间权限，导致 stats/categories 请求被误发
   const [wikiPermission, setWikiPermission] = useState<{
@@ -308,43 +310,41 @@ export function KnowledgePanel({
     };
   }, [activeSpaceId]);
 
-  // 加载 wiki 统计（仅在开启动态知识时）
-  useEffect(() => {
-    let mounted = true;
-    if (!activeSpaceId || !showDynamicEntry) {
-      setWikiStats(null);
-      return;
-    }
-    wikiApi
-      .stats(activeSpaceId)
-      .then((data) => {
-        if (mounted) setWikiStats(data);
-      })
-      .catch(() => {
-        if (mounted) setWikiStats(null);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [activeSpaceId, showDynamicEntry]);
-
-  // 加载 wiki 分类列表（仅在开启动态知识时）
+  // 先取分类权限；只有 can_view_stats 为 true 时才请求 Wiki 统计
   useEffect(() => {
     let mounted = true;
     if (!activeSpaceId || !showDynamicEntry) {
       setWikiCategories([]);
+      setWikiStats(null);
+      setWikiStatsPermission({ spaceId: activeSpaceId, canViewStats: false });
       return;
     }
-    wikiApi
-      .categories(activeSpaceId)
-      .then((data) => {
-        if (mounted) {
-          setWikiCategories(Array.isArray(data) ? data : data?.items ?? []);
+    setWikiCategories([]);
+    setWikiStats(null);
+    setWikiStatsPermission({ spaceId: activeSpaceId, canViewStats: false });
+    (async () => {
+      try {
+        const categories = await wikiApi.categories(activeSpaceId);
+        if (!mounted) return;
+        setWikiCategories(categories.items ?? []);
+        const canViewStats = categories.can_view_stats === true;
+        setWikiStatsPermission({ spaceId: activeSpaceId, canViewStats });
+        if (canViewStats) {
+          try {
+            const stats = await wikiApi.stats(activeSpaceId);
+            if (mounted) setWikiStats(stats);
+          } catch {
+            if (mounted) setWikiStats(null);
+          }
         }
-      })
-      .catch(() => {
-        if (mounted) setWikiCategories([]);
-      });
+      } catch {
+        if (mounted) {
+          setWikiCategories([]);
+          setWikiStats(null);
+          setWikiStatsPermission({ spaceId: activeSpaceId, canViewStats: false });
+        }
+      }
+    })();
     return () => {
       mounted = false;
     };
@@ -484,15 +484,15 @@ export function KnowledgePanel({
                           return (
                             <Link
                               key={cat.id}
-                              to={wikiCategoryUrl(cat.id)}
+                              to={wikiCategoryUrl(String(cat.id))}
                               className="bg-[#F8F9FA] rounded-xl p-4 flex items-center gap-2 overflow-hidden group hover:bg-[#F0F5FF] transition-colors"
                             >
                               <div className="size-12 bg-[#E6EEFF] rounded-xl flex-shrink-0 flex items-center justify-center">
                                 <SafeImage className="size-[22px]" src={`/images/wiki/${icon}.png`} alt={cat.name} />
                               </div>
                               <div className="flex-1 overflow-hidden">
-                                <h4 className="flex-1 text-base text-primary truncate">{cat.name}
-                                  <span className="ml-1.5 bg-[#F2F2F2] px-2 py-0.5 text-xs text-[#9CA3AF] rounded-full">{formatStatNumber(cat.page_count)}</span>
+                            <h4 className="flex-1 text-base text-primary truncate">{cat.name}
+                                  {canViewWikiStats && <span className="ml-1.5 bg-[#F2F2F2] px-2 py-0.5 text-xs text-[#9CA3AF] rounded-full">{formatStatNumber(cat.page_count)}</span>}
                                 </h4>
                                 {cat.description && (
                                   <p className="text-xs text-[#939499] line-clamp-1">{cat.description}</p>
@@ -501,7 +501,7 @@ export function KnowledgePanel({
                             </Link>
                           );
                         })}
-                        <Link
+                        {canViewWikiStats && <Link
                           to={wikiUrl}
                           className="bg-[#F8F9FA] rounded-xl p-4 flex items-center gap-2 overflow-hidden hover:bg-[#F0F5FF] transition-colors"
                         >
@@ -514,7 +514,7 @@ export function KnowledgePanel({
                             <h5 className="text-2xl text-primary">{formatStatNumber(wikiStats?.wiki_compiled_docs)}</h5>
                             <p className="text-xs text-[#373A3D]">{t('dynamic_knowledge.wiki_compiled_docs')}</p>
                           </div>
-                        </Link>
+                        </Link>}
                       </div>
                     </div>
                   )}

@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/model"
 )
 
@@ -15,6 +16,7 @@ var searchTimingKeys = []string{
 	"embedding_ms",
 	"qdrant_search_ms",
 	"vector_search_ms",
+	"lexical_ms",
 	"enrich_ms",
 	"permission_ms",
 	"save_query_ms",
@@ -100,6 +102,9 @@ func buildScopeSignals(query string, keywords []string, documentType string) sco
 	for _, phrase := range signals.Phrases {
 		signals.YearTerms = appendUniqueStrings(signals.YearTerms, extractScopeYearTerms(phrase))
 		signals.SubjectTerms = appendUniqueStrings(signals.SubjectTerms, extractScopeSubjectTerms(phrase, documentType))
+		for _, code := range common.ExtractStandardCodes(phrase) {
+			signals.SubjectTerms = appendUniqueStrings(signals.SubjectTerms, []string{code.Canonical(), code.NumberToken()})
+		}
 	}
 
 	if documentType != "" {
@@ -112,12 +117,73 @@ func buildScopeSignals(query string, keywords []string, documentType string) sco
 	return signals
 }
 
+func findStandaloneYearMatches(text string) [][2]int {
+	indices := scopeYearPattern.FindAllStringIndex(text, -1)
+	if len(indices) == 0 {
+		return nil
+	}
+	var out [][2]int
+	for _, idx := range indices {
+		start, end := idx[0], idx[1]
+		if start > 0 && text[start-1] >= '0' && text[start-1] <= '9' {
+			continue
+		}
+		if !strings.HasSuffix(text[start:end], "年") && end < len(text) && text[end] >= '0' && text[end] <= '9' {
+			continue
+		}
+		out = append(out, [2]int{start, end})
+	}
+	return out
+}
+
+func stripStandaloneYears(text string) string {
+	matches := findStandaloneYearMatches(text)
+	if len(matches) == 0 {
+		return text
+	}
+	var b strings.Builder
+	cursor := 0
+	for _, m := range matches {
+		b.WriteString(text[cursor:m[0]])
+		b.WriteByte(' ')
+		cursor = m[1]
+	}
+	b.WriteString(text[cursor:])
+	return b.String()
+}
+
+func buildStandardCodeLikeClause(column, query string) (string, []interface{}) {
+	codes := common.ExtractStandardCodes(query)
+	if len(codes) == 0 {
+		return column + " LIKE ?", []interface{}{"%" + query + "%"}
+	}
+	clauses := make([]string, 0, 1+len(codes))
+	args := make([]interface{}, 0, 1+len(codes))
+	clauses = append(clauses, column+" LIKE ?")
+	args = append(args, "%"+query+"%")
+	seen := make(map[string]struct{}, len(codes))
+	for _, code := range codes {
+		pattern := code.SQLLikePattern()
+		if _, ok := seen[pattern]; ok {
+			continue
+		}
+		seen[pattern] = struct{}{}
+		clauses = append(clauses, "LOWER("+column+") LIKE ?")
+		args = append(args, pattern)
+	}
+	return "(" + strings.Join(clauses, " OR ") + ")", args
+}
+
 func extractScopeYearTerms(text string) []string {
-	matches := scopeYearPattern.FindAllString(text, -1)
+	matches := findStandaloneYearMatches(text)
 	if len(matches) == 0 {
 		return nil
 	}
-	return normalizeEntityKeywords(matches)
+	terms := make([]string, 0, len(matches))
+	for _, m := range matches {
+		terms = append(terms, text[m[0]:m[1]])
+	}
+	return normalizeEntityKeywords(terms)
 }
 
 func extractScopeSubjectTerms(text string, documentType string) []string {
@@ -126,7 +192,7 @@ func extractScopeSubjectTerms(text string, documentType string) []string {
 		return nil
 	}
 
-	stripped := scopeYearPattern.ReplaceAllString(trimmed, " ")
+	stripped := stripStandaloneYears(trimmed)
 	if documentType != "" {
 		stripped = strings.ReplaceAll(stripped, documentType, " ")
 	}
@@ -148,7 +214,7 @@ func extractScopeSubjectTerms(text string, documentType string) []string {
 		if part == "" {
 			continue
 		}
-		if scopeYearPattern.MatchString(part) {
+		if len(findStandaloneYearMatches(part)) == 1 && findStandaloneYearMatches(part)[0] == [2]int{0, len(part)} {
 			continue
 		}
 		if len([]rune(part)) < 2 {

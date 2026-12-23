@@ -1,4 +1,4 @@
-import { useState, useMemo, type Key } from "react";
+import { useState, useMemo, useEffect, type Key } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Table,
@@ -16,6 +16,8 @@ import type { MenuProps, TableColumnsType } from "antd";
 import { SvgIcon } from "@km/shared-components-react";
 import { useLibraryStore } from "@/stores/modules/library";
 import type { FileItem } from "@/api/modules/files/types";
+import filesApi from "@/api/modules/files";
+import { formatFile } from "@/api/modules/files/transform";
 import { PERMISSION_TYPE } from "@/components/KMPermission/constant";
 import { checkHasKMPermission } from "@/utils/km-permission";
 import { RUN_STATUS, RAG_JOB_STATUS } from "@/constants/chunk";
@@ -40,8 +42,6 @@ export function ChunkHomeView() {
   const params = useParams<{ id: string }>();
   const navigate = useNavigate();
   const libraryStore = useLibraryStore();
-  // Subscribe to files state for reactive updates
-  const files = useLibraryStore((state) => state.files);
   const { isMobile } = useResponsive();
 
   const [activeTab, setActiveTab] = useState("all");
@@ -61,77 +61,102 @@ export function ChunkHomeView() {
     { key: RUN_STATUS.WAITING, label: "待人工处理" },
   ];
 
-  // 语料视图仅展示/统计当前用户可编辑语料（>= PERMISSION_EDIT_ALL）的文件
-  const manageableFiles = useMemo(
+  // 数据统计入口仅知识库管理员可见（含空间管理员继承的权限，统一按库权限 >= 500）
+  const canViewStats = useMemo(
     () =>
-      files.filter(
-        (item) =>
-          item.isfile &&
-          checkHasKMPermission(item.permission, PERMISSION_TYPE.edit_all),
+      checkHasKMPermission(
+        (libraryStore.library?.permission ?? 0) as any,
+        PERMISSION_TYPE.manage,
       ),
-    [files],
+    [libraryStore.library?.permission],
   );
 
-  // 数据统计：与知识列表同源（/api/files/all），口径与 manageableFiles 保持一致
-  const stats: FileStats = useMemo(() => {
-    const result: FileStats = {
-      completed_count: 0,
-      queued_count: 0,
-      waiting_count: 0,
-      failed_interrupted_count: 0,
-      processing_count: 0,
-    };
-    for (const file of manageableFiles) {
-      switch (file.cleaning_info?.status) {
-        case RUN_STATUS.SUCCESS:
-          result.completed_count++;
-          break;
-        case RUN_STATUS.PENDING:
-          result.queued_count++;
-          break;
-        case RUN_STATUS.PROCESSING:
-          result.processing_count++;
-          break;
-        case RUN_STATUS.FAILED:
-          result.failed_interrupted_count++;
-          break;
-        case RUN_STATUS.WAITING:
-          result.waiting_count++;
-          break;
-      }
-    }
-    return result;
-  }, [manageableFiles]);
+  const [rows, setRows] = useState<FileItem[]>([]);
+  // 批量/单条清洗等写操作后用它触发一次服务端分页刷新（不再整库拉取）
+  const [reloadKey, setReloadKey] = useState(0);
+  const [totalFiles, setTotalFiles] = useState(0);
+  const [loadingRows, setLoadingRows] = useState(false);
+  const [stats, setStats] = useState<FileStats>({
+    completed_count: 0,
+    queued_count: 0,
+    waiting_count: 0,
+    failed_interrupted_count: 0,
+    processing_count: 0,
+  });
 
-  // Filter files by tab, sorted by updated_at descending
-  const filteredFiles = useMemo(() => {
-    const scoped =
-      activeTab === "all"
-        ? manageableFiles
-        : manageableFiles.filter((file) => file.cleaning_info?.status === activeTab);
-    // 按 updated_at 倒序排列
-    return [...scoped]
-      .sort((a, b) => {
-        if (!a.updated_at && !b.updated_at) return 0;
-        if (!a.updated_at) return 1;
-        if (!b.updated_at) return -1;
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+  // Tab → 后端 run_status 取值（后端含同义状态，统一在这里映射）
+  const runStatusQuery = useMemo(() => {
+    if (activeTab === "all") return undefined;
+    if (activeTab === RUN_STATUS.FAILED) return "failed,interrupted";
+    if (activeTab === RUN_STATUS.PROCESSING) return "processing,running";
+    if (activeTab === RUN_STATUS.PENDING) return "pending,not_started";
+    return String(activeTab);
+  }, [activeTab]);
+
+  // 语料列表：服务端分页 + 服务端状态筛选（口径：仅当前用户可编辑语料 >= EDIT_ALL）
+  useEffect(() => {
+    if (!libraryId) return;
+    let cancelled = false;
+    setLoadingRows(true);
+    filesApi
+      .corpus({
+        library_id: libraryId,
+        run_status: runStatusQuery,
+        offset: (currentPage - 1) * pageSize,
+        limit: pageSize,
+        fields: "light",
       })
-      .slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  }, [manageableFiles, activeTab, currentPage, pageSize]);
+      .then((res) => {
+        if (cancelled) return;
+        setRows((res.entries || []).map(formatFile));
+        setTotalFiles(res.total || 0);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRows([]);
+          setTotalFiles(0);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRows(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryId, runStatusQuery, currentPage, pageSize, reloadKey]);
 
-  // Total files count
-  const totalFiles = useMemo(() => {
-    // 与 filteredFiles 保持同一过滤口径，否则分页总数与列表条数不一致
-    if (activeTab === "all") return manageableFiles.length;
-    return manageableFiles.filter(
-      (file) => file.cleaning_info?.status === activeTab,
-    ).length;
-  }, [manageableFiles, activeTab]);
+  // 数据统计：改为后端聚合（仅管理员拉取）
+  useEffect(() => {
+    if (!libraryId || !canViewStats) return;
+    let cancelled = false;
+    filesApi
+      .allStats({ library_id: libraryId })
+      .then((data) => {
+        if (cancelled || !data) return;
+        setStats({
+          completed_count: data.completed_count || 0,
+          queued_count: data.queued_count || 0,
+          waiting_count: data.waiting_count || 0,
+          failed_interrupted_count: data.failed_interrupted_count || 0,
+          processing_count: data.processing_count || 0,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryId, canViewStats, reloadKey]);
+
+  // 服务端分页后，翻页或切 tab 时清空选择，避免批量操作命中不在当前页的行
+  useEffect(() => {
+    setSelectedRowKeys([]);
+  }, [currentPage, activeTab, pageSize]);
+
+  const filteredFiles = rows;
 
   // 选中文件的清洗状态分布，决定批量操作按钮的展示与文案
   const selectedStatuses = useMemo(() => {
-    const selected = files.filter(
+    const selected = rows.filter(
       (f) => selectedRowKeys.includes(f.id) && f.isfile,
     );
     return {
@@ -152,7 +177,7 @@ export function ChunkHomeView() {
           f.cleaning_info?.status === RUN_STATUS.WAITING,
       ).length,
     };
-  }, [files, selectedRowKeys]);
+  }, [rows, selectedRowKeys]);
 
   // Get duration
   const getDuration = (file: FileItem) => {
@@ -207,7 +232,7 @@ export function ChunkHomeView() {
   // Handle batch delete
   const handleBatchDelete = (keys: Key[]) => {
     if (keys.length === 0) return;
-    const targets = files.filter((f) => keys.includes(f.id) && f.isfile);
+    const targets = rows.filter((f) => keys.includes(f.id) && f.isfile);
     Modal.confirm({
       title: "提示",
       content: `确定删除已选中的 ${targets.length} 个文件吗？`,
@@ -232,7 +257,7 @@ export function ChunkHomeView() {
           runMode = step.run_mode;
           config = step.config || {};
         }
-      } catch (e) {
+      } catch (_e) {
         // 忽略解析错误，保持默认值
       }
     }
@@ -372,13 +397,13 @@ export function ChunkHomeView() {
       return;
     }
     await runReClean(file, ctx);
-    libraryStore.loadFilesAll();
+    setReloadKey((k) => k + 1);
   };
 
   // 批量重新清洗：拉取一次策略上下文，循环调用单文件接口，结束时统一刷新一次
   const handleBatchReClean = async (keys: Key[]) => {
     if (keys.length === 0) return;
-    const targets = files.filter(
+    const targets = rows.filter(
       (f) =>
         keys.includes(f.id) &&
         f.isfile &&
@@ -395,7 +420,7 @@ export function ChunkHomeView() {
     }
     await Promise.all(targets.map((file) => runReClean(file, ctx)));
     setSelectedRowKeys([]);
-    libraryStore.loadFilesAll();
+    setReloadKey((k) => k + 1);
   };
 
   // 单文件「继续清洗」：定位失败节点，复用流水线详情页「执行」的 retry 语义，
@@ -450,7 +475,7 @@ export function ChunkHomeView() {
   // 单文件入口：调一次刷新
   const handleContinueClean = async (file: FileItem) => {
     await runContinueClean(file);
-    libraryStore.loadFilesAll();
+    setReloadKey((k) => k + 1);
   };
 
   // 批量继续清洗：一次请求提交选中集合（成功/失败/待人工处理），
@@ -458,14 +483,14 @@ export function ChunkHomeView() {
   const handleBatchContinueClean = async (keys: Key[]) => {
     if (keys.length === 0) return;
     try {
-      const submitted = await submitBatchContinue(files, keys, ragJobApi);
+      const submitted = await submitBatchContinue(rows, keys, ragJobApi);
       if (submitted.length === 0) {
         message.warning("已选文件中没有可继续清洗的文档");
         return;
       }
       message.success("已提交");
       setSelectedRowKeys([]);
-      libraryStore.loadFilesAll();
+      setReloadKey((k) => k + 1);
     } catch (error) {
       console.error("继续清洗失败:", error);
       message.error("继续清洗失败");
@@ -670,7 +695,7 @@ export function ChunkHomeView() {
         cleaning_info?.strategy_name ? (
           <div className="bg-[#F3F4F6] py-2 h-6 rounded text-[#4F5052] text-sm inline-flex items-center justify-center gap-1 max-w-[130px] px-2">
             <SvgIcon name="strategy" size={14} />
-            <p className="flex-1 truncate">{cleaning_info.strategy_name}</p>
+            <Typography.Text ellipsis={{ tooltip: cleaning_info.strategy_name }} className="!block flex-1">{cleaning_info.strategy_name}</Typography.Text>
           </div>
         ) : (
           <span className="text-sm text-[#999999]">--</span>
@@ -714,6 +739,8 @@ export function ChunkHomeView() {
 
   return (
     <div className="pb-6">
+      {canViewStats && (
+        <>
       {/* Stats Header */}
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-base font-medium text-[#1D1E1F]">数据统计</h2>
@@ -803,6 +830,8 @@ export function ChunkHomeView() {
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {/* Knowledge List Section Title */}
       <h3 className="text-base font-medium text-[#1D1E1F] mb-6">知识列表</h3>
@@ -937,7 +966,8 @@ export function ChunkHomeView() {
             )}
           </div>
         ) : (
-          <Table
+    <Table
+          loading={loadingRows}
             dataSource={filteredFiles}
             columns={columns}
             rowKey="id"

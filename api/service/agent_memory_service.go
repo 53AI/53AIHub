@@ -14,7 +14,19 @@ import (
 )
 
 // AgentMemoryService Agent 记忆业务服务
-type AgentMemoryService struct{}
+type AgentMemoryService struct {
+	knowledgeQA bool
+}
+
+// NewKnowledgeQAMemoryService 保留用户主动录入的内容和偏好，隔离自动推断的事实和工具经验。
+func NewKnowledgeQAMemoryService() *AgentMemoryService {
+	return &AgentMemoryService{knowledgeQA: true}
+}
+
+func omitKnowledgeQAMemory(item model.MemoryItem) bool {
+	return item.Source != "user_input" && item.Source != "user_edit" &&
+		item.Category != model.CategoryPreference && item.MemoryType != model.MemoryTypePreference
+}
 
 // NewAgentMemoryService 创建 Agent 记忆服务
 func NewAgentMemoryService() *AgentMemoryService {
@@ -96,7 +108,7 @@ func (s *AgentMemoryService) AppendToolLesson(eid, agentID, userID int64, item m
 // FormatUserMemoryForPrompt 格式化用户全局记忆为 Prompt 片段（包含动态系统信息）
 func (s *AgentMemoryService) FormatUserMemoryForPrompt(ctx context.Context, eid, userID int64) string {
 	userMemSvc := NewUserMemoryService()
-	return userMemSvc.FormatUserMemoryForPrompt(ctx, eid, userID)
+	return userMemSvc.formatUserMemoryForPrompt(ctx, eid, userID, s.knowledgeQA)
 }
 
 // FormatAgentMemoryForPrompt 格式化 Agent 记忆为 Prompt 片段（支持按 Query 筛选）
@@ -156,6 +168,9 @@ func (s *AgentMemoryService) FormatAgentMemoryForPrompt(eid, agentID, userID int
 // FormatToolLessonsForPrompt 格式化工具教训为 Prompt 片段（支持按工具名筛选）
 // toolNames 为空时返回全部（兼容旧调用方）
 func (s *AgentMemoryService) FormatToolLessonsForPrompt(eid, agentID, userID int64, toolNames []string) string {
+	if s.knowledgeQA {
+		return ""
+	}
 	lessons, err := model.GetAgentToolLessons(eid, agentID, userID)
 	if err != nil || lessons == nil {
 		return ""
@@ -267,6 +282,9 @@ func (s *AgentMemoryService) FilterRelevantItemsWithIndices(items []model.Memory
 	activeIndices := make([]int, 0, len(items))
 	now := time.Now().UnixMilli()
 	for i, item := range items {
+		if s.knowledgeQA && omitKnowledgeQAMemory(item) {
+			continue
+		}
 		if item.ExpireAt > 0 && item.ExpireAt <= now {
 			continue
 		}

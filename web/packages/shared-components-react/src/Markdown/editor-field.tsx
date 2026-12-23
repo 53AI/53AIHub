@@ -16,6 +16,7 @@ export const MarkdownEditorField = forwardRef<MarkdownEditorFieldRef, MarkdownEd
       getValue: () => editorRef.current?.getValue() || "",
       setValue: (val) => editorRef.current?.setValue(val),
       focus: () => editorRef.current?.focus(),
+      destroy: () => editorRef.current?.destroy(),
     }));
 
     return (

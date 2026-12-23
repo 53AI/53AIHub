@@ -13,6 +13,7 @@ import (
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
+	"github.com/53AI/53AIHub/service/elasticsearch"
 	"github.com/53AI/53AIHub/service/vectorstore"
 	"gorm.io/gorm"
 )
@@ -22,9 +23,13 @@ const maxGraphScopeLibraries = 12
 
 // SearchService 检索服务
 type SearchService struct {
-	db        *gorm.DB
-	vectorDB  vectorstore.VectorStore
-	embedding *EmbeddingService
+	db            *gorm.DB
+	vectorDB      vectorstore.VectorStore
+	embedding     *EmbeddingService
+	evidenceJudge EvidenceJudge
+	// Optional test injection; nil uses the shared ES client in production.
+	lexicalFileSearch  func(context.Context, elasticsearch.RAGLexicalRequest) ([]elasticsearch.RAGLexicalFileHit, error)
+	lexicalChunkSearch func(context.Context, elasticsearch.RAGChunkSearchRequest) ([]elasticsearch.RAGChunkHit, error)
 }
 
 // SearchRequest 搜索请求
@@ -39,6 +44,9 @@ type SearchRequest struct {
 	EntityKeywords           []string                `json:"entity_keywords,omitempty"`
 	DocumentType             string                  `json:"document_type,omitempty"`
 	KnowledgeChunkIDs        []int64                 `json:"knowledge_chunk_ids,omitempty"`
+	HardLibraryIDs           []int64                 `json:"-"`
+	HardFileIDs              []int64                 `json:"-"`
+	SkipUserPermission       bool                    `json:"-"` // 仅用于企业智能体主动公开绑定的硬范围检索
 	SkipEntityScopeNarrowing bool                    `json:"skip_entity_scope_narrowing,omitempty"`
 	// Scope 是统一搜索范围模型，替代松散传递 library_ids / file_ids / chunk_types
 	// 当 Scope 不为 nil 时，buildVectorFilter 优先使用 Scope 构建 payload filter
@@ -47,19 +55,25 @@ type SearchRequest struct {
 	// 预计算的向量（用于多库并发搜索时避免重复调用 embedding）
 	precomputedQueryVector []float32
 	// 预计算的配置（用于多库并发搜索时避免重复获取配置）
-	precomputedChunkConfig *ChunkConfig
-	searchConcurrency      int
-	searchContext          context.Context
+	precomputedChunkConfig    *ChunkConfig
+	searchConcurrency         int
+	searchContext             context.Context
+	searchUserID              *int64
+	deferEvidence             bool // 同一问题的多条改写由问答入口合并后统一选证
+	lexicalOriginalLibraryIDs []int64
+	lexicalOriginalFileIDs    []int64
+	lexicalOriginalScopeSet   bool
 }
 
 // SearchResponse 搜索响应
 type SearchResponse struct {
-	Results      []SearchResultItem `json:"results"`
-	Total        int                `json:"total"`
-	Time         int64              `json:"time_ms"`
-	Type         string             `json:"search_type"`
-	QueryID      *int64             `json:"query_id,omitempty"` // 查询记录ID（仅在save_query=true时返回）
-	StageTimings map[string]int64   `json:"-"`
+	Results            []SearchResultItem  `json:"results"`
+	Total              int                 `json:"total"`
+	Time               int64               `json:"time_ms"`
+	Type               string              `json:"search_type"`
+	QueryID            *int64              `json:"query_id,omitempty"` // 查询记录ID（仅在save_query=true时返回）
+	StageTimings       map[string]int64    `json:"-"`
+	EvidenceJudgeTrace *EvidenceJudgeTrace `json:"-"`
 }
 
 func multiLibrarySearchConcurrencyLimit() int {
@@ -117,10 +131,11 @@ var (
 
 // BatchSearchResult 批量搜索结果
 type BatchSearchResult struct {
-	Query        string
-	Results      []SearchResultItem
-	Error        error
-	StageTimings map[string]int64
+	Query              string
+	Results            []SearchResultItem
+	Error              error
+	StageTimings       map[string]int64
+	EvidenceJudgeTrace *EvidenceJudgeTrace
 }
 
 // SearchResultItem 搜索结果项
@@ -134,24 +149,30 @@ type SearchResultItem struct {
 	// 主内容：来自 document_chunks.content
 	Content string `json:"content"`
 	// 检索块原始内容（来自 retrieval_chunks.content）
-	RetrievalContent string  `json:"retrieval_content,omitempty"`
-	Summary          string  `json:"summary"`
-	Score            float64 `json:"score"`
-	VectorScore      float64 `json:"vector_score,omitempty"`
-	TextScore        float64 `json:"text_score,omitempty"`
-	Highlight        string  `json:"highlight,omitempty"`
-	ChunkType        string  `json:"chunk_type"`
-	FileName         string  `json:"file_name,omitempty"`
-	FilePath         string  `json:"file_path,omitempty"`
-	LibraryName      string  `json:"library_name,omitempty"`
-	LibraryIcon      string  `json:"library_icon,omitempty"`
-	FileCreatedAt    int64   `json:"file_created_at,omitempty"`
-	SpaceID          int64   `json:"space_id,omitempty"`
-	SpaceName        string  `json:"space_name,omitempty"`
+	RetrievalContent    string  `json:"retrieval_content,omitempty"`
+	Summary             string  `json:"summary"`
+	Score               float64 `json:"score"`
+	EvidenceScore       float64 `json:"-"`
+	EvidenceJudged      bool    `json:"-"`
+	EvidenceInitialRank int     `json:"-"`
+	EvidenceRank        int     `json:"-"`
+	VectorScore         float64 `json:"vector_score,omitempty"`
+	TextScore           float64 `json:"text_score,omitempty"`
+	Highlight           string  `json:"highlight,omitempty"`
+	ChunkType           string  `json:"chunk_type"`
+	FileName            string  `json:"file_name,omitempty"`
+	FilePath            string  `json:"file_path,omitempty"`
+	LibraryName         string  `json:"library_name,omitempty"`
+	LibraryIcon         string  `json:"library_icon,omitempty"`
+	FileCreatedAt       int64   `json:"file_created_at,omitempty"`
+	SpaceID             int64   `json:"space_id,omitempty"`
+	SpaceName           string  `json:"space_name,omitempty"`
 }
 
 // FileInfo 文件信息辅助结构体
 type FileInfo struct {
+	LibraryID     int64
+	IsFile        bool
 	FileName      string
 	FilePath      string
 	FileCreatedAt int64
@@ -160,6 +181,7 @@ type FileInfo struct {
 
 // LibraryInfo 知识库信息辅助结构体
 type LibraryInfo struct {
+	Shared      bool
 	LibraryName string
 	LibraryIcon string
 	SpaceID     int64
@@ -189,9 +211,10 @@ func NewSearchService(db *gorm.DB) *SearchService {
 	}
 
 	service := &SearchService{
-		db:        db,
-		vectorDB:  store,
-		embedding: NewEmbeddingService(db),
+		db:            db,
+		vectorDB:      store,
+		embedding:     NewEmbeddingService(db),
+		evidenceJudge: NewFastReasoningEvidenceJudge(db),
 	}
 	return service
 }
@@ -212,9 +235,10 @@ func NewSearchServiceWithResolver(db *gorm.DB, resolver VectorCollectionResolver
 		}
 	}
 	return &SearchService{
-		db:        db,
-		vectorDB:  store,
-		embedding: NewEmbeddingService(db),
+		db:            db,
+		vectorDB:      store,
+		embedding:     NewEmbeddingService(db),
+		evidenceJudge: NewFastReasoningEvidenceJudge(db),
 	}
 }
 
@@ -230,14 +254,13 @@ func (s *SearchService) SearchContext(ctx context.Context, eid int64, req *Searc
 		return nil, fmt.Errorf("搜索请求不能为空")
 	}
 	req.searchContext = ctx
+	req.searchUserID = userID
 
 	// 设置默认值
 	if req.TopK <= 0 {
 		req.TopK = 10
 	}
-	if req.SearchType == "" {
-		req.SearchType = "vector"
-	}
+	req.SearchType = ragEffectiveSearchType(eid, req.SearchType)
 
 	originalReq := cloneSearchRequest(req)
 	if originalReq == nil {
@@ -276,6 +299,9 @@ func (s *SearchService) SearchContext(ctx context.Context, eid int64, req *Searc
 	if effectiveReq == nil {
 		effectiveReq = &SearchRequest{}
 	}
+	effectiveReq.lexicalOriginalLibraryIDs = append([]int64(nil), originalReq.LibraryIDs...)
+	effectiveReq.lexicalOriginalFileIDs = append([]int64(nil), originalReq.FileIDs...)
+	effectiveReq.lexicalOriginalScopeSet = true
 
 	logger.SysDebugf(
 		"【实体范围】摘要: eid=%d, 种子实体数=%d, 分片候选数=%d, 请求内容=%q, 检索类型=%s, 取回数量=%d, 文件数=%d, 分片数=%d",
@@ -326,9 +352,9 @@ func (s *SearchService) SearchContext(ctx context.Context, eid int64, req *Searc
 		previewSearchResultsForDebug(results, 5),
 	)
 
-	// 权限过滤：根据用户权限过滤搜索结果
+	// 权限过滤：根据用户权限过滤搜索结果（智能体主动公开绑定范围时跳过单用户过滤，仍由调用方硬锁空间/库范围）
 	permissionStart := time.Now()
-	if userID != nil && *userID != 0 {
+	if !effectiveReq.SkipUserPermission && userID != nil && *userID != 0 {
 		// 过滤文件权限
 		results, err = s.filterResultsByFilePermission(eid, results, *userID)
 		if err != nil {
@@ -338,9 +364,13 @@ func (s *SearchService) SearchContext(ctx context.Context, eid int64, req *Searc
 	}
 	searchTrace.add("permission_ms", time.Since(permissionStart))
 
-	// 限制结果数量
-	if len(results) > effectiveReq.TopK {
-		results = results[:effectiveReq.TopK]
+	var evidenceJudgeTrace *EvidenceJudgeTrace
+	if !effectiveReq.deferEvidence {
+		evidenceJudgeStart := time.Now()
+		ranked, trace := s.applyEvidenceJudge(ctx, eid, effectiveReq, results)
+		evidenceJudgeTrace = &trace
+		results = ranked[:min(len(ranked), effectiveReq.TopK)]
+		searchTrace.add("evidence_judge_ms", time.Since(evidenceJudgeStart))
 	}
 	if results == nil {
 		results = []SearchResultItem{}
@@ -348,21 +378,23 @@ func (s *SearchService) SearchContext(ctx context.Context, eid int64, req *Searc
 
 	searchTimeMs := time.Since(startTime).Milliseconds()
 	response := &SearchResponse{
-		Results: results,
-		Total:   len(results),
-		Time:    searchTimeMs,
-		Type:    effectiveReq.SearchType,
+		Results:            results,
+		Total:              len(results),
+		Time:               searchTimeMs,
+		Type:               effectiveReq.SearchType,
+		EvidenceJudgeTrace: evidenceJudgeTrace,
 	}
 
 	// 更新召回次数统计
-	if err := s.updateChunkRecallCounts(eid, results); err != nil {
+	counted := results[:min(len(results), effectiveReq.TopK)]
+	if err := s.updateChunkRecallCounts(eid, counted); err != nil {
 		// 记录错误但不影响搜索结果
 		logger.SysLogf("更新召回次数失败: %v", err)
 	}
 
 	// 始终保存查询记录
 	saveQueryStart := time.Now()
-	queryID, err := s.saveQueryRecord(eid, userID, effectiveReq, len(results), searchTimeMs)
+	queryID, err := s.saveQueryRecord(eid, userID, effectiveReq, len(counted), searchTimeMs)
 	searchTrace.add("save_query_ms", time.Since(saveQueryStart))
 	if err != nil {
 		// 记录错误但不影响搜索结果
@@ -388,6 +420,20 @@ func (s *SearchService) SearchContext(ctx context.Context, eid int64, req *Searc
 	return response, nil
 }
 
+func batchCandidateTopK(eid int64, req *SearchRequest) int {
+	if req == nil {
+		return 10
+	}
+	if !RAGChunkESReadEnabled(eid) || req.SearchType != "hybrid" {
+		return req.TopK
+	}
+	topK := max(req.TopK*3, 20)
+	if topK > 60 {
+		topK = 60
+	}
+	return topK
+}
+
 // SearchBatch 批量搜索多个问题
 // 会先对每个问题做实体范围收敛，再在收敛后的相同库范围内批量召回，并按问题分别富化结果
 func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*SearchRequest, userID *int64) ([]BatchSearchResult, error) {
@@ -396,6 +442,11 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 	}
 
 	normalized, scopeNarrowingElapsed := s.prepareBatchSearchRequests(eid, reqs)
+	for _, req := range normalized {
+		req.searchContext = ctx
+		req.searchUserID = userID
+		req.SearchType = ragEffectiveSearchType(eid, req.SearchType)
+	}
 	if concurrency := collectionSearchConcurrencyLimit(ctx); concurrency > 0 {
 		for _, req := range normalized {
 			req.searchConcurrency = concurrency
@@ -420,10 +471,12 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 	configService := NewChunkConfigService(s.db)
 	config, err := s.getSearchConfig(eid, normalized[0], configService)
 	if err != nil {
-		return nil, err
+		logger.SysDebugf("【批量向量检索】获取搜索配置失败，回退单条混合检索：eid=%d，error=%v", eid, err)
+		return s.searchBatchFallback(ctx, eid, normalized, userID)
 	}
 	if config == nil || config.EmbeddingChannelID == nil {
-		return nil, fmt.Errorf("未配置向量化渠道")
+		logger.SysDebugf("【批量向量检索】未配置向量化渠道，回退单条混合检索：eid=%d", eid)
+		return s.searchBatchFallback(ctx, eid, normalized, userID)
 	}
 
 	collections, err := s.resolveBatchCollections(eid, normalized)
@@ -434,7 +487,8 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 
 	channel, err := model.GetChannelByID(*config.EmbeddingChannelID)
 	if err != nil {
-		return nil, fmt.Errorf("获取渠道配置失败: %v", err)
+		logger.SysDebugf("【批量向量检索】获取向量渠道失败，回退单条混合检索：eid=%d，error=%v", eid, err)
+		return s.searchBatchFallback(ctx, eid, normalized, userID)
 	}
 
 	queryTexts := make([]string, len(normalized))
@@ -494,6 +548,40 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 	semaphore := make(chan struct{}, maxWorkers)
 	resultChan := make(chan collectionBatchResult, len(collections))
 	var wg sync.WaitGroup
+	type lexicalBatchSearchResult struct {
+		results []BatchSearchResult
+		elapsed time.Duration
+	}
+	var lexicalResultChan chan lexicalBatchSearchResult
+	var cancelLexical context.CancelFunc
+	lexicalEnabled := ragESLexicalEnabled(eid)
+	for _, req := range normalized {
+		if lexicalEnabled && req.SearchType == "hybrid" {
+			lexicalCtx, cancel := context.WithCancel(ctx)
+			cancelLexical = cancel
+			lexicalReqs := make([]*SearchRequest, len(normalized))
+			for i, searchReq := range normalized {
+				lexicalReqs[i] = cloneSearchRequest(searchReq)
+				lexicalReqs[i].searchContext = lexicalCtx
+				lexicalReqs[i].searchUserID = userID
+			}
+			resultChan := make(chan lexicalBatchSearchResult, 1)
+			lexicalResultChan = resultChan
+			go func() {
+				started := time.Now()
+				results := s.batchESFulltextSearch(lexicalCtx, eid, lexicalReqs, 4)
+				resultChan <- lexicalBatchSearchResult{results: results, elapsed: time.Since(started)}
+			}()
+			break
+		}
+	}
+	stopLexicalSearch := func() {
+		if cancelLexical != nil {
+			cancelLexical()
+			<-lexicalResultChan
+			cancelLexical = nil
+		}
+	}
 
 	qdrantSearchStart := time.Now()
 	for _, target := range collections {
@@ -519,7 +607,7 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 					Collection:     target.Collection,
 					Query:          req.Query,
 					Vector:         queryVectors32[i],
-					TopK:           req.TopK,
+					TopK:           batchCandidateTopK(eid, req),
 					Filters:        filter,
 					SearchParams:   map[string]interface{}{},
 					ScoreThreshold: 0,
@@ -545,13 +633,16 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 	totalRawVectorResults := 0
 	for result := range resultChan {
 		if result.err != nil {
+			stopLexicalSearch()
 			logger.SysDebugf("【批量向量检索】Qdrant 批量搜索失败，回退单条搜索: eid=%d, collection=%s, err=%v",
 				eid, result.target.Collection, result.err)
 			return s.searchBatchFallback(ctx, eid, normalized, userID)
 		}
 		if len(result.responses) != len(normalized) {
-			return nil, fmt.Errorf("批量搜索返回数量不匹配: collection=%s, expected=%d, got=%d",
-				result.target.Collection, len(normalized), len(result.responses))
+			stopLexicalSearch()
+			logger.SysDebugf("【批量向量检索】批量响应数量不匹配，回退单条混合检索：eid=%d，collection=%s，expected=%d，got=%d",
+				eid, result.target.Collection, len(normalized), len(result.responses))
+			return s.searchBatchFallback(ctx, eid, normalized, userID)
 		}
 		for i, searchResp := range result.responses {
 			totalRawVectorResults += len(searchResp.Results)
@@ -568,35 +659,69 @@ func (s *SearchService) SearchBatch(ctx context.Context, eid int64, reqs []*Sear
 	enrichedByQuery, enrichErr := s.enrichVectorResultBatchGroups(eid, queryBatches, queryTexts, configService)
 	batchTrace.add("enrich_ms", time.Since(enrichStart))
 	if enrichErr != nil {
-		results := make([]BatchSearchResult, 0, len(normalized))
-		for _, req := range normalized {
-			results = append(results, BatchSearchResult{Query: req.Query, Error: enrichErr, StageTimings: batchTrace.snapshot()})
-		}
-		return results, nil
+		stopLexicalSearch()
+		logger.SysLogf("【批量向量检索】向量结果富化失败，回退到逐条混合检索：eid=%d，error=%v", eid, enrichErr)
+		return s.searchBatchFallback(ctx, eid, normalized, userID)
 	}
-
+	var lexicalBatch []BatchSearchResult
+	if lexicalResultChan != nil {
+		lexicalResult := <-lexicalResultChan
+		cancelLexical()
+		lexicalBatch = lexicalResult.results
+		batchTrace.add("lexical_ms", lexicalResult.elapsed)
+		cancelLexical = nil
+	}
 	results := make([]BatchSearchResult, 0, len(normalized))
 	for i, enriched := range enrichedByQuery {
 		enriched = s.applyBatchScoreThreshold(enriched, normalized[i])
 		enriched = s.filterDeletedFiles(enriched)
 		if normalized[i].SearchType == "hybrid" {
-			textResults, textErr := s.fulltextSearch(eid, normalized[i])
-			if textErr != nil {
-				logger.SysDebugf("【批量向量检索】全文搜索失败，保留向量结果: query=%q, err=%v", normalized[i].Query, textErr)
+			var textResults []SearchResultItem
+			var textErr error
+			if lexicalBatch != nil {
+				textResults, textErr = lexicalBatch[i].Results, lexicalBatch[i].Error
 			} else {
-				enriched = s.mergeSearchResults(enriched, textResults, normalized[i].TopK)
+				textResults, textErr = s.fulltextSearch(eid, normalized[i])
+			}
+			if textErr != nil {
+				logger.SysLogf("【RAG批量混合召回】ES/全文通道失败，已保留向量结果：企业%d（%v）", eid, textErr)
+			} else {
+				fusionTopK := normalized[i].TopK
+				if RAGChunkESReadEnabled(eid) {
+					fusionTopK = max(fusionTopK*5, 50)
+				}
+				if RAGChunkESReadEnabled(eid) {
+					merged, mergeErr := s.authorizedRAGChunkCandidates(eid, normalized[i], enriched, textResults, fusionTopK)
+					if mergeErr != nil {
+						logger.SysLogf("【RAG批量混合召回】权限验证失败：eid=%d，error=%v", eid, mergeErr)
+						results = append(results, BatchSearchResult{Query: normalized[i].Query, Error: mergeErr, StageTimings: batchTrace.snapshot()})
+						continue
+					}
+					enriched = merged
+				} else {
+					enriched = s.mergeSearchResults(enriched, textResults, fusionTopK)
+				}
 			}
 		}
 		results = append(results, BatchSearchResult{Query: normalized[i].Query, Results: enriched, StageTimings: batchTrace.snapshot()})
 	}
-	if userID != nil && *userID != 0 {
+	if !normalized[0].SkipUserPermission && userID != nil && *userID != 0 {
 		permissionStart := time.Now()
 		results = s.filterBatchResultsByFilePermission(eid, results, *userID)
 		batchTrace.add("permission_ms", time.Since(permissionStart))
 	}
+	if !normalized[0].deferEvidence {
+		if elapsed := s.applyBatchEvidenceJudge(ctx, eid, normalized, results); elapsed > 0 {
+			batchTrace.add("evidence_judge_ms", elapsed)
+		}
+	}
 	for i := range results {
 		if results[i].Error == nil {
-			results[i].Results = sortAndLimitSearchResults(results[i].Results, normalized[i].TopK)
+			limit := normalized[i].TopK
+			if normalized[i].deferEvidence {
+				limit = 0
+			}
+			results[i].Results = sortAndLimitSearchResults(results[i].Results, limit)
 		}
 		results[i].StageTimings = batchTrace.snapshot()
 	}
@@ -651,9 +776,12 @@ func (s *SearchService) prepareBatchSearchRequests(eid int64, reqs []*SearchRequ
 			cloned.TopK = 10
 		}
 		if cloned.SearchType == "" {
-			cloned.SearchType = "vector"
+			cloned.SearchType = "auto"
 		}
 		cloned.SearchConfig = normalizeSearchConfigForExecution(cloned.SearchConfig)
+		cloned.lexicalOriginalLibraryIDs = append([]int64(nil), cloned.LibraryIDs...)
+		cloned.lexicalOriginalFileIDs = append([]int64(nil), cloned.FileIDs...)
+		cloned.lexicalOriginalScopeSet = true
 		if !cloned.SkipEntityScopeNarrowing {
 			if narrowResult, narrowErr := s.PreprocessEntityScope(eid, cloned); narrowErr != nil {
 				logger.SysDebugf("【批量向量检索】实体收敛失败，保留原始请求: eid=%d, query=%q, err=%v",
@@ -823,7 +951,7 @@ func (s *SearchService) searchBatchFallback(ctx context.Context, eid int64, reqs
 				results[index] = BatchSearchResult{Query: searchReq.Query, Error: err}
 				return
 			}
-			results[index] = BatchSearchResult{Query: searchReq.Query, Results: searchResp.Results, StageTimings: searchResp.StageTimings}
+			results[index] = BatchSearchResult{Query: searchReq.Query, Results: searchResp.Results, StageTimings: searchResp.StageTimings, EvidenceJudgeTrace: searchResp.EvidenceJudgeTrace}
 		}(i, req)
 	}
 
@@ -953,7 +1081,13 @@ func (s *SearchService) applyBatchScoreThreshold(results []SearchResultItem, req
 }
 
 func sortAndLimitSearchResults(results []SearchResultItem, topK int) []SearchResultItem {
-	sort.Slice(results, func(i, j int) bool {
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].EvidenceJudged != results[j].EvidenceJudged {
+			return results[i].EvidenceJudged
+		}
+		if results[i].EvidenceJudged && results[i].EvidenceScore != results[j].EvidenceScore {
+			return results[i].EvidenceScore > results[j].EvidenceScore
+		}
 		return results[i].Score > results[j].Score
 	})
 	if topK > 0 && len(results) > topK {
@@ -2036,11 +2170,12 @@ func (s *SearchService) likeMatchEntities(eid int64, keyword string, limit int) 
 		limit = 10
 	}
 
+	likeClause, likeArgs := buildStandardCodeLikeClause("name", keyword)
 	var entities []model.Entity
 	err := s.db.Model(&model.Entity{}).
 		Select("id", "name", "type", "status").
 		Where("eid = ? AND status = ?", eid, model.EntityRelationStatusActive).
-		Where("name LIKE ?", "%"+keyword+"%").
+		Where(likeClause, likeArgs...).
 		Limit(limit).
 		Find(&entities).Error
 	if err != nil {
@@ -2060,12 +2195,13 @@ func (s *SearchService) likeMatchEntitiesScoped(eid int64, keyword string, limit
 		return []model.Entity{}, nil
 	}
 
+	likeClause, likeArgs := buildStandardCodeLikeClause("entities.name", keyword)
 	query := s.db.Model(&model.Entity{}).
 		Select("DISTINCT entities.id, entities.name, entities.type, entities.status").
 		Joins("JOIN entity_chunk_relations ecr ON ecr.entity_id = entities.id").
 		Where("entities.eid = ? AND entities.status = ? AND ecr.eid = ? AND ecr.status = ?",
 			eid, model.EntityRelationStatusActive, eid, model.EntityRelationStatusActive).
-		Where("entities.name LIKE ?", "%"+keyword+"%")
+		Where(likeClause, likeArgs...)
 
 	if len(libraryIDs) > 0 {
 		query = query.Where("ecr.library_id IN ?", libraryIDs)
@@ -2379,7 +2515,11 @@ func (s *SearchService) resolveVectorSearchLibraryIDs(eid int64, req *SearchRequ
 
 // fulltextSearch 全文搜索
 func (s *SearchService) fulltextSearch(eid int64, req *SearchRequest) ([]SearchResultItem, error) {
-	query := s.db.Where("eid = ? AND content LIKE ?", eid, "%"+req.Query+"%")
+	if ragESLexicalEnabled(eid) {
+		return s.esFulltextSearch(eid, req)
+	}
+	likeClause, likeArgs := buildStandardCodeLikeClause("content", req.Query)
+	query := s.db.Where("eid = ?", eid).Where(likeClause, likeArgs...)
 
 	// 应用过滤条件
 	query = s.applyFilters(query, req)
@@ -2395,6 +2535,9 @@ func (s *SearchService) fulltextSearch(eid int64, req *SearchRequest) ([]SearchR
 
 // hybridSearch 混合搜索
 func (s *SearchService) hybridSearch(eid int64, req *SearchRequest, configService *ChunkConfigService) ([]SearchResultItem, error) {
+	if ragESLexicalEnabled(eid) {
+		return s.esHybridSearch(eid, req, configService)
+	}
 	// 并发执行向量搜索和全文搜索
 	vectorChan := make(chan []SearchResultItem, 1)
 	textChan := make(chan []SearchResultItem, 1)
@@ -2482,6 +2625,9 @@ func (s *SearchService) mergeSearchResults(vectorResults, textResults []SearchRe
 	}
 
 	sort.Slice(mergedResults, func(i, j int) bool {
+		if mergedResults[i].Score == mergedResults[j].Score {
+			return mergedResults[i].ChunkID < mergedResults[j].ChunkID
+		}
 		return mergedResults[i].Score > mergedResults[j].Score
 	})
 
@@ -3171,6 +3317,11 @@ func (s *SearchService) calculateTextScore(content, query string) float64 {
 	// 计算查询词在内容中的出现次数
 	count := strings.Count(contentLower, queryLower)
 	if count == 0 {
+		for _, code := range common.ExtractStandardCodes(query) {
+			count += code.CountMatchesInText(content)
+		}
+	}
+	if count == 0 {
 		return 0.0
 	}
 
@@ -3196,8 +3347,18 @@ func (s *SearchService) generateHighlight(content, query string) string {
 	contentLower := strings.ToLower(content)
 
 	index := strings.Index(contentLower, queryLower)
+	matchLen := len(query)
 	if index == -1 {
-		return ""
+		for _, code := range common.ExtractStandardCodes(query) {
+			if start, end, ok := code.FindFirstMatchRange(content); ok {
+				index = start
+				matchLen = end - start
+				break
+			}
+		}
+		if index == -1 {
+			return ""
+		}
 	}
 
 	// 提取高亮片段（前后各50个字符）
@@ -3206,7 +3367,7 @@ func (s *SearchService) generateHighlight(content, query string) string {
 		start = 0
 	}
 
-	end := index + len(query) + 50
+	end := index + matchLen + 50
 	if end > len(content) {
 		end = len(content)
 	}
@@ -3256,6 +3417,8 @@ func (s *SearchService) batchGetFileInfo(eid int64, fileIDs []int64) (map[int64]
 			}
 		}
 		result[file.ID] = &FileInfo{
+			LibraryID:     file.LibraryID,
+			IsFile:        file.Type == model.FILE_TYPE_FILE,
 			FileName:      fileName,
 			FilePath:      file.Path,
 			FileCreatedAt: file.CreatedTime,
@@ -3311,6 +3474,7 @@ func (s *SearchService) batchGetLibraryInfo(eid int64, libraryIDs []int64) (map[
 	result := make(map[int64]*LibraryInfo)
 	for _, library := range libraries {
 		result[library.ID] = &LibraryInfo{
+			Shared:      !library.IsPersonalLibrary(),
 			LibraryName: library.Name,
 			LibraryIcon: library.Icon,
 			SpaceID:     library.SpaceID,
@@ -3795,12 +3959,15 @@ func (s *SearchService) filterLibraryIDsByPermission(eid int64, libraryIDs []int
 }
 
 // filterFileIDsByPermission 根据用户权限过滤fileID
-func (s *SearchService) filterFileIDsByPermission(eid int64, fileIDs []int64, userID int64) ([]int64, error) {
+func (s *SearchService) filterFileIDsByPermission(eid int64, fileIDs []int64, userID int64, ctxs ...context.Context) ([]int64, error) {
 	if len(fileIDs) == 0 {
 		return fileIDs, nil
 	}
 
-	permissions, err := common.BatchGetUserPermissions(eid, model.RESOURCE_TYPE_FILE, fileIDs, userID)
+	permissions, err := common.BatchGetUserPermissions(eid, model.RESOURCE_TYPE_FILE, fileIDs, userID, ctxs...)
+	if err != nil && len(ctxs) > 0 && ctxs[0].Err() != nil {
+		return nil, ctxs[0].Err()
+	}
 	if err != nil {
 		logger.SysLogf("批量获取文件权限失败，回退单条查询: userID=%d, err=%v", userID, err)
 		return s.filterFileIDsByPermissionFallback(eid, fileIDs, userID)

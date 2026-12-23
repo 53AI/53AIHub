@@ -36,6 +36,7 @@ func (s *CleanupService) CleanupFileRelatedData(eid int64, fileID int64) error {
 	}
 
 	err = s.cleanupDatabaseData(eid, fileID)
+	rag.NotifyRAGChunkChange(context.Background(), eid, fileID, "file_related_data_cleanup")
 	if err != nil {
 		return fmt.Errorf("清理数据库数据失败: %v", err)
 	}
@@ -456,6 +457,10 @@ func (s *CleanupService) deleteRetrievalChunks(eid int64, chunkIDs []int64) erro
 	if err != nil {
 		return fmt.Errorf("获取向量ID失败: %v", err)
 	}
+	var fileIDs []int64
+	if err := s.db.Model(&model.RetrievalChunk{}).Where("eid = ? AND id IN ?", eid, chunkIDs).Distinct().Pluck("file_id", &fileIDs).Error; err != nil {
+		return fmt.Errorf("获取孤儿检索块文件 ID 失败: %v", err)
+	}
 
 	// 从向量数据库删除
 	if len(vectorIDs) > 0 {
@@ -466,8 +471,15 @@ func (s *CleanupService) deleteRetrievalChunks(eid int64, chunkIDs []int64) erro
 		}
 	}
 
-	// 从数据库删除检索分块记录
-	return s.db.Where("eid = ? AND id IN ?", eid, chunkIDs).Delete(&model.RetrievalChunk{}).Error
+	if err := s.db.Where("eid = ? AND id IN ?", eid, chunkIDs).Delete(&model.RetrievalChunk{}).Error; err != nil {
+		return err
+	}
+	for _, fileID := range fileIDs {
+		if fileID > 0 {
+			rag.NotifyRAGChunkChange(context.Background(), eid, fileID, "orphaned_retrieval_chunk_cleanup")
+		}
+	}
+	return nil
 }
 
 // cleanupEnterpriseVectors enterprise/dual 模式下清理企业级集合中的向量

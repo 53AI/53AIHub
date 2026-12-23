@@ -108,7 +108,117 @@ func buildRelayDiagnosticSummary(c *gin.Context, duration time.Duration) relayDi
 	return summary
 }
 
+func extractResponsesAPIContent(body []byte) (content string, reasoning string, toolCallCount int, finishReason string, matched bool) {
+	var response struct {
+		ID                string          `json:"id"`
+		Object            string          `json:"object"`
+		Status            string          `json:"status"`
+		Instructions      json.RawMessage `json:"instructions"`
+		OutputText        string          `json:"output_text"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+		Output []struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				Refusal     string `json:"refusal"`
+				Annotations []struct {
+					Type  string `json:"type"`
+					URL   string `json:"url"`
+					Title string `json:"title"`
+				} `json:"annotations"`
+			} `json:"content"`
+			Summary []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"summary"`
+		} `json:"output"`
+	}
+	if json.Unmarshal(body, &response) != nil {
+		return "", "", 0, "", false
+	}
+
+	isResponses := strings.EqualFold(response.Object, "response") ||
+		response.Output != nil ||
+		(strings.HasPrefix(response.ID, "resp_") && (response.Status != "" || len(response.Instructions) > 0))
+	if !isResponses {
+		return "", "", 0, "", false
+	}
+
+	var textBuilder strings.Builder
+	var reasoningBuilder strings.Builder
+	var citations []string
+	seenCitations := make(map[string]struct{})
+	for _, item := range response.Output {
+		switch item.Type {
+		case "reasoning":
+			for _, part := range item.Content {
+				if part.Text != "" && (part.Type == "" || part.Type == "reasoning_text" || part.Type == "summary_text" || part.Type == "text") {
+					reasoningBuilder.WriteString(part.Text)
+				}
+			}
+			for _, part := range item.Summary {
+				if part.Text != "" {
+					reasoningBuilder.WriteString(part.Text)
+				}
+			}
+		case "message":
+			for _, part := range item.Content {
+				switch part.Type {
+				case "output_text", "text":
+					textBuilder.WriteString(part.Text)
+					for _, ann := range part.Annotations {
+						if ann.Type == "url_citation" && ann.URL != "" {
+							title := ann.Title
+							if title == "" {
+								title = ann.URL
+							}
+							citation := fmt.Sprintf("[%s](%s)", title, ann.URL)
+							if _, exists := seenCitations[citation]; !exists {
+								seenCitations[citation] = struct{}{}
+								citations = append(citations, citation)
+							}
+						}
+					}
+				case "refusal":
+					textBuilder.WriteString(part.Refusal)
+				}
+			}
+		case "function_call":
+			toolCallCount++
+		}
+	}
+
+	content = textBuilder.String()
+	if content == "" && response.OutputText != "" {
+		content = response.OutputText
+	}
+	if len(citations) > 0 {
+		content += "\n\nSources:\n" + strings.Join(citations, "\n")
+	}
+
+	finishReason = "stop"
+	if toolCallCount > 0 {
+		finishReason = "tool_calls"
+	} else if response.Status == "incomplete" {
+		if response.IncompleteDetails != nil && response.IncompleteDetails.Reason == "content_filter" {
+			finishReason = "content_filter"
+		} else {
+			finishReason = "length"
+		}
+	}
+	return content, reasoningBuilder.String(), toolCallCount, finishReason, true
+}
+
 func recordNonStreamRelayDiagnostic(c *gin.Context, body []byte) {
+	if respContent, _, respToolCalls, respFinishReason, ok := extractResponsesAPIContent(body); ok {
+		c.Set("relay_visible_answer_chars", utf8.RuneCountInString(respContent))
+		c.Set("relay_unique_tool_call_count", respToolCalls)
+		c.Set("relay_finish_reason", respFinishReason)
+		return
+	}
 	var response struct {
 		Choices []struct {
 			Index   *int `json:"index"`
@@ -222,11 +332,19 @@ func GetResponseContent(c *gin.Context, isStream bool, resp *http.Response) (str
 		// 重置响应体，以便后续处理
 		resp.Body = io.NopCloser(bytes.NewBuffer(respBody))
 
+		// 优先识别 OpenAI Responses API 非流式响应体，避免其不匹配 choices 后
+		// 回退为 string(respBody) 导致整段含 instructions 系统提示词的 JSON 落库。
+		if respContent, respReasoning, _, _, ok := extractResponsesAPIContent(respBody); ok {
+			return respContent, respReasoning
+		}
+
 		// 尝试解析不同格式的响应内容
 		var openaiResp struct {
 			Choices []struct {
 				Message struct {
-					Content string `json:"content"`
+					Content          string            `json:"content"`
+					ReasoningContent string            `json:"reasoning_content"`
+					ToolCalls        []json.RawMessage `json:"tool_calls"`
 				} `json:"message"`
 				Text             string `json:"text"`
 				ReasoningContent string `json:"reasoning_content"`
@@ -242,14 +360,22 @@ func GetResponseContent(c *gin.Context, isStream bool, resp *http.Response) (str
 
 		// 优先检查 message.content (chat completions)
 		if len(openaiResp.Choices) > 0 {
-			if openaiResp.Choices[0].Message.Content != "" {
-				return openaiResp.Choices[0].Message.Content, openaiResp.Choices[0].ReasoningContent
+			choice := openaiResp.Choices[0]
+			reasoning := choice.Message.ReasoningContent
+			if reasoning == "" {
+				reasoning = choice.ReasoningContent
 			}
-			if openaiResp.Choices[0].Text != "" {
-				return openaiResp.Choices[0].Text, openaiResp.Choices[0].ReasoningContent
+			if choice.Message.Content != "" {
+				return choice.Message.Content, reasoning
 			}
-			if openaiResp.Choices[0].ReasoningContent != "" {
-				return "", openaiResp.Choices[0].ReasoningContent
+			if choice.Text != "" {
+				return choice.Text, reasoning
+			}
+			if reasoning != "" {
+				return "", reasoning
+			}
+			if len(choice.Message.ToolCalls) > 0 {
+				return "", ""
 			}
 		}
 		if openaiResp.Text != "" {

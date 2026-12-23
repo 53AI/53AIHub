@@ -22,9 +22,8 @@ import ModelSelectPopover from "@/components/Model/select-popover";
 import ModelSelect from "@/components/Model/select";
 import { SelectPlus } from "@/components/SelectPlus";
 import { MarkdownEditor } from "@/components/Markdown/editor";
-import { PromptInput } from "@/components/Prompt/input";
-import { Sortable } from "@km/shared-components-react";
-import Fullscreen from "@/components/Fullscreen";
+import { PromptInput } from "@km/shared-components-react";
+import { Fullscreen, Sortable } from "@km/shared-components-react";
 import { generateRandomId, deepCopy, assign } from "@/utils";
 import platformSettingsApi from "@/api/modules/platform-settings";
 import { transformPlatformSetting } from "@/api/modules/platform-settings/transform";
@@ -683,7 +682,7 @@ export const SearchSettingPage = forwardRef<SearchSettingRef, SearchSettingPageP
                               "module.answer_preference_placeholder",
                             )}
                             rows={isFullscreen ? 25 : 4}
-                            maxLength={1500}
+                            maxLength={6000}
                             showCount
                             style={{ resize: "none" }}
                             className="w-full h-full"
@@ -919,6 +918,7 @@ export const SearchSettingPage = forwardRef<SearchSettingRef, SearchSettingPageP
                               })
                             }
                             showLine
+                            t={t}
                             wordWrap
                             style={{
                               flex: "none",

@@ -1,8 +1,8 @@
-import { useCallback, useRef } from 'react'
-import { Input, Form, Button } from 'antd'
+import { useCallback } from 'react'
+import { Input, Form } from 'antd'
 import { GroupSelect } from '@/components/GroupSelect'
 import { GROUP_TYPE } from '@/constants/group'
-import { ImageUpload, type ImageUploadRef } from '@/components/Upload/image'
+import PresetIconPicker from '@/components/PresetIconPicker'
 
 export interface SkillBasicInfoValue {
   name: string
@@ -21,6 +21,7 @@ export interface SkillBasicInfoProps {
   t?: (key: string) => string
   /** 自定义类名 */
   className?: string
+  defaultIconUrl: string
 }
 
 export function SkillBasicInfo({
@@ -28,8 +29,8 @@ export function SkillBasicInfo({
   onChange,
   t: translate = (key) => key,
   className,
+  defaultIconUrl,
 }: SkillBasicInfoProps) {
-  const imageUploadRef = useRef<ImageUploadRef>(null)
   const handleLogoChange = useCallback((logo: string) => {
     onChange({ ...value, logo })
   }, [value, onChange])
@@ -48,23 +49,14 @@ export function SkillBasicInfo({
 
   return (
     <div className={`flex gap-4 ${className || ''}`}>
-      {/* 头像 */}
-      <div className="flex flex-col items-center gap-2">
-        <ImageUpload
-          ref={imageUploadRef}
-          value={value.logo}
-          onChange={handleLogoChange}
-          className="!w-[72px] !h-[72px] rounded-lg"
-        />
-        <Button
-          className="w-[72px] text-xs"
-          onClick={() => imageUploadRef.current?.trigger()}
-        >
-          {translate('agent.change_avatar')}
-        </Button>
-      </div>
+      {/* 图标 */}
+      <PresetIconPicker
+        value={value.logo}
+        defaultIconUrl={defaultIconUrl}
+        onChange={handleLogoChange}
+        className="!size-[72px] rounded-lg"
+      />
 
-      {/* 名称和描述 */}
       <div className="flex-1 space-y-2">
         <div className="flex gap-3">
           <Form.Item

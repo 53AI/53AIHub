@@ -66,7 +66,7 @@ export const useDomainStore = create<DomainState>((set, get) => ({
     const formattedDomain = formatDomain(data.domain)
     const domainData: ExclusiveDomainData = { domain: formattedDomain }
 
-    let result
+    let result: Awaited<ReturnType<typeof domainApi.updateExclusive>>
     if (data.domain_id) {
       result = await domainApi.updateExclusive(data.domain_id, domainData)
     } else {
@@ -89,7 +89,7 @@ export const useDomainStore = create<DomainState>((set, get) => ({
       config: data.config,
     }
 
-    let result
+    let result: Awaited<ReturnType<typeof domainApi.updateIndependent>>
     if (data.domain_id) {
       result = await domainApi.updateIndependent(data.domain_id, formattedData)
     } else {

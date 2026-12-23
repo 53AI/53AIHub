@@ -1,4 +1,4 @@
-import { Spin, Button } from 'antd'
+import { Typography,  Spin, Button } from 'antd'
 import { SvgIcon, SafeImage } from '@km/shared-components-react';
 import { MoreDropdown } from '@/components/MoreDropdown'
 import { t } from '@/locales'
@@ -79,7 +79,7 @@ export function FolderBrowser({
       })
       message.success(isFavorite ? t('mine.unfavorite_success') : t('mine.favorited'))
       onRefreshFiles()
-    } catch (error) {
+    } catch (_error) {
       message.error(t('action.operation_failed'))
     }
   }
@@ -138,7 +138,7 @@ export function FolderBrowser({
           >
             <div className="flex-1 min-w-0 flex items-center gap-2">
               <SafeImage className="flex-none w-6 h-6" src={item.icon} alt="" />
-              <span className="text-sm text-primary truncate">{item.name}</span>
+              <Typography.Text ellipsis={{ tooltip: item.name }} className="text-sm text-primary">{item.name}</Typography.Text>
               {item.isFavorite && (
                 <SvgIcon name="star-filled" color="#FFB300" className="text-[#FFB300] flex-shrink-0" size="14" />
               )}

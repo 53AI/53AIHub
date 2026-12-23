@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"os"
 	"strings"
@@ -14,18 +15,37 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 var DB *gorm.DB
 
 type LongText string
 
-func (LongText) DataType(db *gorm.DB) string {
+func (LongText) GormDataType() string { return "string" }
+
+func (LongText) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
 	if db != nil && db.Dialector != nil && db.Dialector.Name() == "mysql" {
 		return "longtext"
 	}
 	return "text"
 }
+
+func (text *LongText) Scan(value any) error {
+	switch value := value.(type) {
+	case nil:
+		*text = ""
+	case string:
+		*text = LongText(value)
+	case []byte:
+		*text = LongText(value)
+	default:
+		return fmt.Errorf("cannot scan %T into LongText", value)
+	}
+	return nil
+}
+
+func (text LongText) Value() (driver.Value, error) { return string(text), nil }
 
 func InitDB() {
 	logger.SysLog("database init started")
@@ -50,8 +70,6 @@ func InitDB() {
 		logger.SysLog("database migration skipped (MIGRATE_DB_ENABLED=false)")
 	}
 
-	// 注册 GORM 慢查询回调，输出到独立的 slow.log
-	dbgormlogger.RegisterSlowQueryCallback(DB)
 }
 
 func GetDbConn() (*gorm.DB, error) {
@@ -228,6 +246,10 @@ func migrateDB() error {
 		&FileBody{},
 		&FileBodyVersion{},
 		&Permission{},
+		&StorageRule{},
+		&StorageRuleLibrary{},
+		&StorageUsageDaily{},
+		&StorageLibraryUsageDaily{},
 	); err != nil {
 		return err
 	}
@@ -360,6 +382,27 @@ func migrateDB() error {
 	if err := DB.AutoMigrate(&ActionResultAssetRecord{}); err != nil {
 		return err
 	}
+	// Continuous research tasks, execution history, reports and evidence.
+	if err := DB.AutoMigrate(
+		&ResearchTaskRecord{},
+		&ResearchRunRecord{},
+		&ResearchReportRecord{},
+		&ResearchEventRecord{},
+		&ResearchEvidenceRecord{},
+		&ResearchPendingActionRecord{},
+		&ResearchInboundMessage{},
+		&ResearchEmailDelivery{},
+	); err != nil {
+		return err
+	}
+	// Personal email accounts (user-scoped, credentials encrypted at rest).
+	if err := DB.AutoMigrate(&UserEmailAccount{}, &PendingEmailSend{}, &UserEmailContact{}, &ResearchEmailDelivery{}); err != nil {
+		return err
+	}
+	// Webhook 双向闭环：1:1 入向 Hook 与出向 AI 工具。
+	if err := DB.AutoMigrate(&ResearchInboundWebhook{}, &ResearchOutboundTool{}); err != nil {
+		return err
+	}
 	if err := DB.AutoMigrate(&RecordingJobAssembly{}); err != nil {
 		return err
 	}
@@ -406,6 +449,20 @@ func migrateDB() error {
 	// 慢日志记录表
 	if err := DB.AutoMigrate(&SlowLogRecord{}); err != nil {
 		return err
+	}
+
+	// 异步导出任务表（问答数据 / 反馈数据）
+	if err := DB.AutoMigrate(&ExportTask{}); err != nil {
+		return err
+	}
+	// 复合索引 (status, updated_time)：孤儿回收 / 过期清理都按 status + updated_time 范围扫描。
+	// UpdatedTime 定义在共享 BaseModel 上，无法用 gorm index 标签建复合索引（会给所有嵌
+	// BaseModel 的表都加上同名索引造成污染），故用标准 CREATE INDEX + HasIndex 幂等创建。
+	// 该表随服务启动 AutoMigrate 新建，无需版本化 migration。
+	if !DB.Migrator().HasIndex(&ExportTask{}, "idx_export_tasks_status_updated") {
+		if err := DB.Exec("CREATE INDEX idx_export_tasks_status_updated ON export_tasks (status, updated_time)").Error; err != nil {
+			return err
+		}
 	}
 
 	// 安心录 V2 语音模型

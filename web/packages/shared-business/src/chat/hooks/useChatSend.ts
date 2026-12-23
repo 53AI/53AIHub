@@ -410,6 +410,9 @@ export function useChatSend(legacyConversationApi?: IConversationApi) {
             icon: item.icon,
             type: 'wiki' as const,
             space_id: item.space_id,
+            // 持久化 wikiType 本身：解析端优先读它，保证 page/space 往返一致
+            // （iswiki 全仓无写入方，不能只靠它区分）。
+            wikiType: item.wikiType,
             ...(item.wikiType === 'space' && { isspace: true }),
             ...(item.wikiType === 'page' && { ispage: true }),
             ...(item.title && { title: item.title }),

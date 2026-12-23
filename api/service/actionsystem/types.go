@@ -143,8 +143,10 @@ type DetectionInput struct {
 	InsightGeneration int64
 	InsightSummary    string
 	MaterialContext   string
-	EvidenceRefs      []EvidenceRef
-	SourceRefs        []SourceRef
+	// ContextOnly 是用户画像、企业背景和历史线索，不能当成本次来源的事实证据。
+	ContextOnly  string
+	EvidenceRefs []EvidenceRef
+	SourceRefs   []SourceRef
 }
 
 type RequiredInput struct {

@@ -1,0 +1,301 @@
+/* 研究报告正文：按原型克制灰阶语汇覆盖 markdown 渲染。
+ * 作用域限定在研究对话面板，避免污染其它会话的 markdown。 */
+.research-report-body .markdown-body {
+  color: #374151;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.research-report-body .markdown-body h1,
+.research-report-body .markdown-body h2 {
+  color: #111827;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+  margin: 18px 0 10px;
+}
+
+.research-report-body .markdown-body h1 {
+  font-size: 20px;
+}
+
+.research-report-body .markdown-body h2 {
+  font-size: 18px;
+}
+
+.research-report-body .markdown-body h3,
+.research-report-body .markdown-body h4 {
+  color: #27272a;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 14px 0 8px;
+}
+
+.research-report-body .markdown-body p {
+  margin: 6px 0;
+}
+
+.research-report-body .markdown-body strong {
+  color: #111827;
+  font-weight: 600;
+}
+
+/* 圆点列表：用 5px 灰点替代默认 disc，贴近原型 reading rhythm */
+.research-report-body .markdown-body ul {
+  list-style: none;
+  padding-left: 0;
+  margin: 6px 0;
+}
+
+.research-report-body .markdown-body ul li {
+  position: relative;
+  padding: 4px 0 4px 1.25rem;
+  margin: 6px 0;
+}
+
+.research-report-body .markdown-body ul li::before {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  top: 0.85rem;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: #a1a1aa;
+}
+
+.research-report-body .markdown-body ol {
+  padding-left: 22px;
+  margin: 6px 0;
+}
+
+/* 行内 code：灰底 + 细边框，原型 .inline-code 语汇 */
+.research-report-body .markdown-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background-color: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #374151;
+}
+
+.research-report-body .markdown-body pre {
+  background-color: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.research-report-body .markdown-body pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.research-report-body .markdown-body blockquote {
+  border-left: 3px solid #52525b;
+  background-color: #f4f4f5;
+  border-radius: 0 8px 8px 0;
+  padding: 10px 14px;
+  color: #3f3f46;
+  margin: 10px 0;
+}
+
+/* 报告正文里的「核心结论」段落：blockquote 走原型浅灰底 + 左侧 3px 强调线 */
+.research-report-body .markdown-body blockquote p {
+  margin: 0;
+  color: #18181b;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+/* 报告正文：链接用克制的中性色，不加刺眼蓝色 */
+.research-report-body .markdown-body a {
+  color: #374151;
+  text-decoration: underline;
+  text-decoration-color: #d4d4d8;
+  text-underline-offset: 2px;
+}
+
+.research-report-body .markdown-body a:hover {
+  color: #111827;
+}
+
+/* 报告正文：表格与分割线保持同一灰阶体系 */
+.research-report-body .markdown-body hr {
+  border: none;
+  border-top: 1px solid #f3f4f6;
+  margin: 16px 0;
+}
+
+.research-report-body .markdown-body table {
+  font-size: 13.5px;
+  border-color: #e5e7eb;
+}
+
+.research-report-body .markdown-body th {
+  color: #4b5563;
+  font-weight: 600;
+  background: #f9fafb;
+}
+
+/* 轻量执行过程条：无边框纯文字条 + 绿点 + 折叠步骤（原型） */
+.research-report-body .x-task-process-flow {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  margin-bottom: 12px;
+}
+
+.research-report-body .x-task-process-header {
+  display: inline-flex;
+  align-items: center;
+  height: auto;
+  padding: 4px 0;
+}
+
+.research-report-body .x-task-process-title {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #6b7280;
+  gap: 8px;
+}
+
+.research-report-body .x-task-process-title:hover {
+  color: #374151;
+}
+
+.research-report-body .x-task-process-title::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #10b981;
+  flex: none;
+}
+
+.research-report-body .x-task-process-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 0;
+  color: #6b7280;
+}
+
+.research-report-body .x-task-process-content {
+  margin-top: 10px;
+  margin-left: 20px;
+  padding-left: 14px;
+  border-left: 1px solid #e5e7eb;
+}
+
+.research-report-body .x-task-step-header,
+.research-report-body .x-skill-step-header {
+  min-height: 28px;
+  height: auto;
+  padding: 2px 0;
+  font-size: 12.5px;
+  color: #6b7280;
+}
+
+.research-report-body .x-task-step-header:hover,
+.research-report-body .x-skill-step-header:hover {
+  background: transparent;
+  color: #374151;
+}
+
+.research-report-body .x-task-step-title,
+.research-report-body .x-skill-step-title {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: inherit;
+}
+
+.research-report-body .x-task-step-body,
+.research-report-body .x-skill-step-body {
+  padding: 4px 0 8px 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #6b7280;
+}
+
+.research-report-body .x-task-step-connector,
+.research-report-body .x-skill-step-connector {
+  display: none;
+}
+
+.research-report-body .x-task-code-block,
+.research-report-body .x-skill-code-block {
+  border-color: #e5e7eb;
+  background: #f9fafb;
+}
+
+/* 追问用户气泡：原型 #F3F6FA 浅灰蓝 + 细边框 */
+.research-report-body .x-bubble__message {
+  background-color: #f3f6fa;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 10px 16px;
+}
+
+.research-report-body .x-bubble__message-content {
+  font-size: 14px;
+  color: #111827;
+}
+
+/* 报告底部操作条：原型常显的复制/反馈排 */
+.research-report-body .x-assistant-bubble__menu {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #f3f4f6;
+  color: #6b7280;
+}
+
+.research-report-body .x-assistant-bubble__menu--hidden {
+  visibility: visible;
+}
+
+.research-report-body .x-assistant-bubble__menu .anticon {
+  color: #6b7280;
+}
+
+/* 触发卡片铺满内容列，不因 shrink-to-fit 气泡容器被压窄 */
+.research-report-body {
+  min-width: 0;
+}
+
+.research-report-body .x-bubble {
+  min-width: 0;
+}
+
+.research-report-body
+  .x-bubble__container:has(> .x-bubble__message-container > [data-testid="research-trigger-card"]) {
+  min-width: 0;
+  width: 100%;
+}
+
+.research-report-body .x-bubble__message-container {
+  min-width: 0;
+}
+
+.research-report-body .x-bubble__message-container > [data-testid="research-trigger-card"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+/* JSON 原始数据：严格左对齐、等宽字体、不折行、横向滚动 */
+.research-report-body [data-testid="research-trigger-raw"] {
+  text-align: left;
+  font-family: "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+  tab-size: 2;
+  white-space: pre;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.research-report-body .x-assistant-bubble__content {
+  min-width: 0;
+}

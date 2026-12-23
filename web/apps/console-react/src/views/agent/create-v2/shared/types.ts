@@ -57,12 +57,20 @@ export interface ImageParseConfig {
   enable: boolean
 }
 
+export type KnowledgeScopeSetting = {
+  enable: boolean
+  space_ids: string[]
+  library_ids: string[]
+  public_access?: boolean
+}
+
 export interface Settings {
   opening_statement: string
   suggested_questions: SuggestedQuestion[]
   file_parse: FileParseConfig
   image_parse: ImageParseConfig
   relate_agents: RelateAgent[]
+  knowledge_scope_setting?: KnowledgeScopeSetting
   input_fields: FieldItem[]
   output_fields: FieldItem[]
 }
@@ -269,7 +277,7 @@ export const DEFAULT_COMPLETION_PARAMS = {
   temperature: 0.2,
   top_p: 0.75,
   presence_penalty: 0.5,
-  frequency_penalty: 0.5,
+  frequency_penalty: 0.5
 }
 
 export const getInitialFormData = (): FormData => ({
@@ -297,22 +305,22 @@ export const getInitialFormData = (): FormData => ({
     tencent_bot_id: '',
     app_builder_bot_id: '',
     chat53ai_agent_id: '',
-    channel_config: {},
+    channel_config: {}
   },
   settings: {
     opening_statement: '',
     suggested_questions: [],
     file_parse: {
-      enable: false,
+      enable: false
     },
     image_parse: {
       vision: false,
-      enable: false,
+      enable: false
     },
     relate_agents: [],
     input_fields: [],
-    output_fields: [],
-  },
+    output_fields: []
+  }
 })
 
 export const getDefaultFieldItem = (): FieldItem => ({
@@ -331,5 +339,5 @@ export const getDefaultFieldItem = (): FieldItem => ({
   file_accept: [],
   file_limit: 1,
   file_size: 30,
-  is_system: false,
+  is_system: false
 })

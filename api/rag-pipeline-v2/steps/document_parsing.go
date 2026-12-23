@@ -147,6 +147,10 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 		var fileExt string
 		var needsConversion = false
 		parseType := ""
+		clientFallbackOnly := false
+		if requestedParseType, ok := params["parse_type"].(string); ok && requestedParseType == model.RecordingParseTypeClientFallback {
+			clientFallbackOnly = true
+		}
 		engineFound := false
 		var smartMatchResult *SmartMatchResult
 
@@ -188,14 +192,16 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 					forceReparse = true
 				}
 			}
-
+			if clientFallbackOnly {
+				forceReparse = true
+			}
 			// 转写复用（仅录音文件）：同内容源文件（同 upload_files.hash 或同 upload_file_id）已有
 			// completed 转写 → 拷贝到目标 FileBody 并跳过 ASR。复用成功后 parseType 继承源 voice 引擎值，
 			// 保证下方纪要生成门控（voice:*）通过。普通文档（非录音来源）不参与。
 			// 与 force_reparse 互斥：强制重转写时跳过复用，走正常 ASR。
 			transcriptReused := false
 			reuseParseType := ""
-			if !forceReparse && file.IsRecordingOriginType() && ReuseTranscriptFn != nil {
+			if !forceReparse && !clientFallbackOnly && file.IsRecordingOriginType() && ReuseTranscriptFn != nil {
 				var rerr error
 				transcriptReused, reuseParseType, rerr = ReuseTranscriptFn(ctx, eid, fileID, userID, uploadFile.Hash, uploadFile.ID)
 				if rerr != nil {
@@ -232,10 +238,16 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 				converterService := document.NewConverterService()
 				strategyFactory := document.NewDocumentStrategyFactory(converterService, storage.StorageInstance)
 				strategy := strategyFactory.GetStrategy(uploadFile.FileName, file.LibraryID)
+				transcriptionSource := model.RecordingTranscriptionSourceServerASR
+				var serverASRConfigErr error
+				if clientFallbackOnly {
+					parseType = model.RecordingParseTypeClientFallback
+					engineFound = true
+				}
 
 				// 获取 parse_type
 				// V2 优先从 stepConfig 获取 (支持单步重试时修改配置)
-				if stepConfig != nil {
+				if stepConfig != nil && !clientFallbackOnly {
 					var cfg struct {
 						Engine                *string `json:"engine"`
 						EnableSmartMatch      bool    `json:"enable_smart_match"`
@@ -314,22 +326,24 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 				if parseType == model.PLATFORM_KEY_RECORDING_VOICE {
 					rv, rerr := model.GetPlatformSettingRecordingVoice(eid)
 					if rerr != nil {
-						// 配置失败必须落库转写错误状态，供前端 parse-status 查询（不静默吞掉）
-						model.SetFileTranscriptionError(fileID, "failed", rerr.Error(), model.ErrorTypeModelUnavailable)
-						return fmt.Errorf("录音解析配置无效: %w", rerr)
-					}
-					if rv.IsOpenAI {
+						// 配置不可用也属于服务端 ASR 失败，继续尝试客户端候选；只有回退也不可用时才落失败状态。
+						serverASRConfigErr = fmt.Errorf("录音解析配置无效: %w", rerr)
+						logger.Warnf(ctx, "【录音】服务端语音解析配置不可用，尝试客户端回退: fileID=%d err=%v", fileID, rerr)
+					} else if rv.IsOpenAI {
 						strategy = document.NewOpenAIAudioDocumentStrategy()
 					} else {
 						strategy = document.NewVoiceModelDocumentStrategy(file.LibraryID)
 					}
-					logger.Infof(ctx, "DocumentParsingStepHandler: 使用录音解析策略, fileID=%d isOpenAI=%v", fileID, rv.IsOpenAI)
+					if rerr == nil {
+						logger.Infof(ctx, "DocumentParsingStepHandler: 使用录音解析策略, fileID=%d isOpenAI=%v", fileID, rv.IsOpenAI)
+					}
 
 				}
 
 				// 仅语音类解析需要"成功后替换旧数据"（与原三个语音分支行为一致，避免扩大到其它文档类型）
 				clearOldVoiceData := strings.HasPrefix(parseType, model.PLATFORM_KEY_VOICE_MODEL_PREFIX) || parseType == "voice_model" ||
-					strings.HasPrefix(parseType, model.PLATFORM_KEY_OPENAI_AUDIO_PREFIX) || parseType == model.PLATFORM_KEY_RECORDING_VOICE
+					strings.HasPrefix(parseType, model.PLATFORM_KEY_OPENAI_AUDIO_PREFIX) || parseType == model.PLATFORM_KEY_RECORDING_VOICE ||
+					parseType == model.RecordingParseTypeClientFallback
 
 				// 秒解析缓存检查：同企业相同 hash 文件的已有解析结果复用
 				var cachedBody *model.FileBody
@@ -347,6 +361,10 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 						legacyCompatibleParseTypeQuery(db.Where("upload_file_id = ? AND eid = ?", uploadFile.ID, eid), parseType).
 							Order("id DESC").Find(&candidateFiles)
 						for _, cf := range candidateFiles {
+							source := model.ParseFileTranscriptionSource(cf.CleaningRuleInfo)
+							if source == model.RecordingTranscriptionSourceClientFallback || source == model.RecordingTranscriptionSourceClientProvisional {
+								continue
+							}
 							if content, ok := loadCachedTranscriptionContent(db, eid, cf.ID, parseType, file.UserID); ok {
 								cachedBody = &model.FileBody{Content: content}
 								logger.Infof(ctx, "秒解析命中：upload_file_id=%d, parse_type=%s, file_id=%d", uploadFile.ID, parseType, cf.ID)
@@ -362,6 +380,10 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 								legacyCompatibleParseTypeQuery(db.Where("upload_file_id IN ? AND eid = ?", relatedUploadIDs, eid), parseType).
 									Order("id DESC").Find(&crossFiles)
 								for _, crossFile := range crossFiles {
+									source := model.ParseFileTranscriptionSource(crossFile.CleaningRuleInfo)
+									if source == model.RecordingTranscriptionSourceClientFallback || source == model.RecordingTranscriptionSourceClientProvisional {
+										continue
+									}
 									if content, ok := loadCachedTranscriptionContent(db, eid, crossFile.ID, parseType, file.UserID); ok {
 										cachedBody = &model.FileBody{Content: content}
 										logger.Infof(ctx, "秒解析跨用户命中：current_upload_file_id=%d matched_upload_file_id=%d parse_type=%s file_id=%d",
@@ -379,34 +401,76 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 					}
 				}
 
-				if cachedBody == nil {
-					// 重引擎（OCR/语音）并发限流：真正外部解析前占信号量，防止多个重任务占满 worker
-					if isHeavyParsingEngine(parseType) {
-						select {
-						case ocrParsingSem <- struct{}{}:
-							defer func() { <-ocrParsingSem }()
-						case <-ctx.Done():
-							return ctx.Err()
+				if clientFallbackOnly {
+					candidate, candidateErr := model.GetRecordingClientTranscriptCandidate(ctx, eid, fileID)
+					if candidateErr != nil || !hasUsableTranscriptContent(candidate) {
+						if candidateErr == nil {
+							candidateErr = fmt.Errorf("客户端转写候选为空或格式无效")
 						}
+						model.SetFileTranscriptionError(fileID, "failed", candidateErr.Error(), model.ErrorTypeModelUnavailable)
+						return fmt.Errorf("加载客户端转写回退失败: %w", candidateErr)
 					}
-					var content []byte
-					if strategy.GetStrategyName() != "docconv" && strategy.GetStrategyName() != model.PLATFORM_KEY_TINGWU && strategy.GetStrategyName() != "voice_model" && strategy.GetStrategyName() != "openai_audio" {
-						content, err = storage.StorageInstance.Load(uploadFile.Key)
-						if err != nil {
-							return fmt.Errorf("加载文件失败: %v", err)
+					result = &document.DocumentProcessResult{ProcessedContent: candidate, FileType: "json"}
+					transcriptionSource = model.RecordingTranscriptionSourceClientFallback
+				} else if cachedBody == nil {
+					if serverASRConfigErr != nil {
+						err = serverASRConfigErr
+					} else {
+						// 重引擎（OCR/语音）并发限流：真正外部解析前占信号量，防止多个重任务占满 worker
+						if !clientFallbackOnly && isHeavyParsingEngine(parseType) {
+							select {
+							case ocrParsingSem <- struct{}{}:
+								defer func() { <-ocrParsingSem }()
+							case <-ctx.Done():
+								return ctx.Err()
+							}
+						}
+						var content []byte
+						if strategy.GetStrategyName() != "docconv" && strategy.GetStrategyName() != model.PLATFORM_KEY_TINGWU && strategy.GetStrategyName() != "voice_model" && strategy.GetStrategyName() != "openai_audio" {
+							content, err = storage.StorageInstance.Load(uploadFile.Key)
+							if err != nil {
+								return fmt.Errorf("加载文件失败: %v", err)
+							}
+						}
+
+						if strategy.GetStrategyName() == "docconv" || strategy.GetStrategyName() == model.PLATFORM_KEY_TINGWU || strategy.GetStrategyName() == "voice_model" || strategy.GetStrategyName() == "openai_audio" {
+							result, err = strategy.ProcessWithUploadFile(fileID, content, uploadFile.FileName, uploadFile.Size, eid, userID, &uploadFile, parseType)
+						} else {
+							result, err = strategy.Process(content, uploadFile.FileName, uploadFile.Size, eid, userID)
 						}
 					}
 
-					if strategy.GetStrategyName() == "docconv" || strategy.GetStrategyName() == model.PLATFORM_KEY_TINGWU || strategy.GetStrategyName() == "voice_model" || strategy.GetStrategyName() == "openai_audio" {
-						result, err = strategy.ProcessWithUploadFile(fileID, content, uploadFile.FileName, uploadFile.Size, eid, userID, &uploadFile, parseType)
-					} else {
-						result, err = strategy.Process(content, uploadFile.FileName, uploadFile.Size, eid, userID)
+					if shouldTryClientTranscriptFallback(parseType) && (err != nil || !hasUsableServerTranscript(parseType, result)) {
+						originalErr := err
+						candidate, fallbackErr := model.GetRecordingClientTranscriptCandidate(ctx, eid, fileID)
+						if fallbackErr == nil && hasUsableTranscriptContent(candidate) {
+							result = &document.DocumentProcessResult{ProcessedContent: candidate, FileType: "json"}
+							if parseType == model.PLATFORM_KEY_TINGWU && RenderTranscriptMarkdownFn != nil {
+								title := strings.TrimSpace(file.GetAccurateFileName())
+								if title == "" {
+									title = strings.TrimSpace(uploadFile.FileName)
+								}
+								if md, mdErr := RenderTranscriptMarkdownFn(candidate, title); mdErr == nil && strings.TrimSpace(md) != "" {
+									// Tingwu 继续使用通用 FileBody 管线，不写 Summary(-1) 或触发安心录纪要。
+									result = &document.DocumentProcessResult{ProcessedContent: md, FileType: "md"}
+								} else if mdErr != nil {
+									logger.Warnf(ctx, "【录音】Tingwu 客户端候选渲染 Markdown 失败，暂存原始 JSON: fileID=%d err=%v", fileID, mdErr)
+								}
+							}
+							err = nil
+							transcriptionSource = model.RecordingTranscriptionSourceClientFallback
+							logger.Warnf(ctx, "【录音】服务端 ASR 未产出可用转写，切换客户端回退: fileID=%d serverErr=%v", fileID, originalErr)
+						} else if err == nil {
+							// client_transcript 是可选参数：服务端 ASR 未产出可用转写、也未提供有效客户端转写时，
+							// 不因缺失兜底而阻断入库，仅记日志留痕（内容为空，后续可重转补齐）。
+							logger.Warnf(ctx, "【录音】服务端 ASR 未返回可用转写且客户端回退不可用，按空转写继续: fileID=%d fallbackErr=%v", fileID, fallbackErr)
+						}
 					}
 
 					if err != nil {
 						model.UpdateFileConversionStatus(fileID, model.FileConversionStatusFail)
-						// 语音模型转写失败时，记录错误状态
-						if isVoiceParseType(parseType) {
+						// 所有音频转写引擎（包括 Tingwu）失败时都记录独立转写错误状态。
+						if shouldMarkTranscriptionCompleted(parseType) {
 							errorType := model.ErrorTypeModelUnavailable
 							var llmErr *model.LLMError
 							if errors.As(err, &llmErr) {
@@ -415,6 +479,9 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 							model.SetFileTranscriptionError(fileID, "failed", err.Error(), errorType)
 						}
 						return fmt.Errorf("文档转换失败: %w", err)
+					}
+					if result == nil {
+						return fmt.Errorf("文档转换未返回结果")
 					}
 
 					if result.DurationMs == 0 && common.IsMediaFile(uploadFile.FileName) {
@@ -539,12 +606,24 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 						if err := tx.Create(summary).Error; err != nil {
 							return fmt.Errorf("保存转写原文失败: %v", err)
 						}
-						// Store an immutable source snapshot for the current ASR generation.
-						if err := tx.Where("file_id = ? AND template_id = ?", fileID, -3).Delete(&model.RecordingFileSummary{}).Error; err != nil {
-							return err
+						// -3 是本次服务端 ASR 的原始快照（供后续重解析复用）。
+						// client_fallback 未跑服务端 ASR，候选不是 ASR 原始输出；若写入 -3，
+						// loadCachedTranscriptionContent 会把它当不可变服务端快照复用，
+						// 违反「回退候选不作为正式服务端缓存」。此时只写 -1（正式可读结果）。
+						if transcriptionSource == model.RecordingTranscriptionSourceServerASR {
+							if err := tx.Where("file_id = ? AND template_id = ?", fileID, -3).Delete(&model.RecordingFileSummary{}).Error; err != nil {
+								return err
+							}
+							if err := tx.Create(&model.RecordingFileSummary{FileID: fileID, TemplateID: -3, TemplateName: "ASR原始快照", SummaryContent: model.LongText(voiceTranscriptSource)}).Error; err != nil {
+								return err
+							}
 						}
-						if err := tx.Create(&model.RecordingFileSummary{FileID: fileID, TemplateID: -3, TemplateName: "ASR原始快照", SummaryContent: model.LongText(voiceTranscriptSource)}).Error; err != nil {
-							return err
+					}
+
+					// 任一服务端 ASR（包括 Tingwu）成功入库后，客户端候选都已被正式结果替代。
+					if shouldMarkTranscriptionCompleted(parseType) && transcriptionSource == model.RecordingTranscriptionSourceServerASR {
+						if err := tx.Where("file_id = ? AND template_id = ?", fileID, model.RecordingFileSummaryTemplateClientTranscript).Delete(&model.RecordingFileSummary{}).Error; err != nil {
+							return fmt.Errorf("清理客户端转写候选失败: %v", err)
 						}
 					}
 
@@ -592,7 +671,7 @@ func NewDocumentParsingHandler(db *gorm.DB) func(ctx context.Context, job *model
 				// 状态由本步骤统一落库：ASR 策略不再提前写 completed，防止管线中途停止/文件删除时
 				// 残留"已转写"标记而 FileBody 并不存在。
 				if shouldMarkTranscriptionCompleted(parseType) {
-					_ = model.SetFileTranscriptionStatus(fileID, "completed")
+					_ = model.SetFileTranscriptionResult(ctx, eid, fileID, "completed", transcriptionSource, "", "")
 				}
 			}
 
@@ -696,7 +775,25 @@ func isVoiceParseType(parseType string) bool {
 	return strings.HasPrefix(parseType, model.PLATFORM_KEY_VOICE_MODEL_PREFIX) ||
 		parseType == "voice_model" ||
 		strings.HasPrefix(parseType, model.PLATFORM_KEY_OPENAI_AUDIO_PREFIX) ||
-		parseType == model.PLATFORM_KEY_RECORDING_VOICE
+		parseType == model.PLATFORM_KEY_RECORDING_VOICE ||
+		parseType == model.RecordingParseTypeClientFallback
+}
+
+// shouldTryClientTranscriptFallback 覆盖所有服务端音频转写引擎。
+// Tingwu 保持通用文档管线语义（不触发安心录纪要），但 ASR 失败/空结果时同样允许客户端候选兜底。
+func shouldTryClientTranscriptFallback(parseType string) bool {
+	return isVoiceParseType(parseType) || parseType == model.PLATFORM_KEY_TINGWU
+}
+
+func hasUsableServerTranscript(parseType string, result *document.DocumentProcessResult) bool {
+	if result == nil {
+		return false
+	}
+	if parseType == model.PLATFORM_KEY_TINGWU {
+		// Tingwu 返回通用转写文本，不使用 voice 模型的 transcripts JSON 校验。
+		return strings.TrimSpace(result.ProcessedContent) != ""
+	}
+	return hasUsableTranscriptContent(result.ProcessedContent)
 }
 
 // shouldMarkTranscriptionCompleted 判断本次解析是否产出了"可读的音频转写内容"，用于入库后写转写状态。
@@ -713,25 +810,64 @@ func legacyCompatibleParseTypeQuery(query *gorm.DB, parseType string) *gorm.DB {
 	return query.Where("parse_type = ?", parseType)
 }
 
-// isTranscriptJSONContent 判断内容是否为"转写原始 JSON"（秒解析缓存校验用）：
-//   - DashScope 对象：{"file_url":...,"transcripts":[...]}（含 "transcripts" 键）
-//   - SonicNote 数组：[{"speaker":...}]（以 [ 开头且可解析为 JSON 数组）
-//
-// 纪要 JSON（{"minutes_version":...}）与转写 Markdown（[00:00:00] A说话人: ...）均不命中，
-// 避免把纪要/转写 MD 误当转写原文复用。
-// 与 service 层 classifyRecordingContent 的转写 JSON 语义保持一致（本包无法引用 service，内联实现）。
+// isTranscriptJSONContent 判断内容是否为原始转写 JSON。
+// 通过 JSON 结构判断，不用字符串包含判断，避免合法 JSON 被转义差异误判。
 func isTranscriptJSONContent(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
 		return false
 	}
-	if strings.HasPrefix(trimmed, "{") {
-		return strings.Contains(trimmed, `"transcripts"`)
+
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &object); err == nil && object != nil {
+		rawTranscripts, ok := object["transcripts"]
+		if !ok {
+			return false
+		}
+		var transcripts []json.RawMessage
+		return json.Unmarshal(rawTranscripts, &transcripts) == nil
 	}
-	if strings.HasPrefix(trimmed, "[") {
-		var arr []map[string]interface{}
-		// 空数组 "[]" 表示无转写内容，不命中缓存
-		if err := json.Unmarshal([]byte(trimmed), &arr); err == nil && len(arr) > 0 {
+
+	var legacy []struct {
+		Text string `json:"text"`
+	}
+	return json.Unmarshal([]byte(trimmed), &legacy) == nil && len(legacy) > 0
+}
+
+func hasUsableTranscriptContent(content string) bool {
+	if !isTranscriptJSONContent(content) {
+		return false
+	}
+	trimmed := strings.TrimSpace(content)
+	if strings.HasPrefix(trimmed, "{") {
+		var payload struct {
+			Transcripts []struct {
+				Sentences []struct {
+					Text string `json:"text"`
+				} `json:"sentences"`
+			} `json:"transcripts"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+			return false
+		}
+		for _, transcript := range payload.Transcripts {
+			for _, sentence := range transcript.Sentences {
+				if strings.TrimSpace(sentence.Text) != "" {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	var legacy []struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &legacy); err != nil {
+		return false
+	}
+	for _, sentence := range legacy {
+		if strings.TrimSpace(sentence.Text) != "" {
 			return true
 		}
 	}

@@ -67,17 +67,17 @@ export const DeptMemberPicker = forwardRef<
     const [selectedValue, setSelectedValue] = useState<SelectItem[]>([]);
     const [treeData, setTreeData] = useState<TreeDataNode[]>([]);
     const [groupData, setGroupData] = useState<TreeDataNode[]>([]);
-    const [allUserData, setAllUserData] = useState<SelectItem[]>([]);
+    const [, setAllUserData] = useState<SelectItem[]>([]);
     const [keyword, setKeyword] = useState("");
     const [selectionMode, setSelectionMode] = useState<"member" | "group">(
       "member",
     );
-    const [rootData, setRootData] = useState<SelectItem>({
+    const [, setRootData] = useState<SelectItem>({
       value: 0,
       label: "",
       name: "",
     });
-    const [loading, setLoading] = useState(false);
+    const [, setLoading] = useState(false);
     const { isMobile } = useResponsive();
 
     const treeRef = useRef<any>(null);
@@ -209,21 +209,6 @@ export const DeptMemberPicker = forwardRef<
       setKeyword(val);
     };
 
-    const filterNode = (node: TreeDataNode, searchValue: string): boolean => {
-      if (!searchValue) return true;
-      const data = node as any;
-      if (selectionMode === "group") {
-        return (
-          (data.label || "").includes(searchValue) ||
-          (data.group_name || "").includes(searchValue)
-        );
-      }
-      return (
-        (data.name || "").includes(searchValue) ||
-        (data.label || "").includes(searchValue)
-      );
-    };
-
     const handleRemove = (item: SelectItem) => {
       setSelectedValue(selectedValue.filter((i) => i.value !== item.value));
     };
@@ -260,10 +245,6 @@ export const DeptMemberPicker = forwardRef<
       setModelValue(selectedValue);
       onConfirm?.(selectedValue);
       close();
-    };
-
-    const handleClear = () => {
-      setModelValue([]);
     };
 
     // 过滤树数据

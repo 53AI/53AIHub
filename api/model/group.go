@@ -1,5 +1,12 @@
 package model
 
+import (
+	"context"
+	"errors"
+
+	"gorm.io/gorm"
+)
+
 // Group represents a group entity with optional agent associations
 type Group struct {
 	GroupId   int64  `json:"group_id" gorm:"primaryKey;autoIncrement"`
@@ -32,8 +39,8 @@ func GetGroupWithAgents(groupId int64, enable bool) (*Group, error) {
 	err := DB.Model(&Agent{}).
 		Distinct("agents.*").
 		Joins("JOIN resource_permissions ON resource_permissions.resource_id = agents.agent_id").
-		Where("resource_permissions.group_id = ? AND resource_permissions.resource_type = ? AND agents.enable = ? AND agents.owner_id = ?",
-			groupId, ResourceTypeAgent, enable, AgentOwnerEnterprise).
+		Where("resource_permissions.group_id = ? AND resource_permissions.resource_type = ? AND agents.enable = ? AND agents.owner_id = ? AND agents.eid = ?",
+			groupId, ResourceTypeAgent, enable, AgentOwnerEnterprise, group.Eid).
 		Order("sort DESC").
 		Order("agent_id DESC").
 		Find(&agents).Error
@@ -76,8 +83,8 @@ func GetGroupsWithAgents(eid int64, groupType int64, offset, limit int) ([]Group
 		err := DB.Model(&Agent{}).
 			Distinct("agents.*").
 			Joins("JOIN resource_permissions ON resource_permissions.resource_id = agents.agent_id").
-			Where("resource_permissions.group_id = ? AND resource_permissions.resource_type = ? AND agents.enable = ?",
-				groups[i].GroupId, ResourceTypeAgent, true).
+			Where("resource_permissions.group_id = ? AND resource_permissions.resource_type = ? AND agents.enable = ? AND agents.eid = ?",
+				groups[i].GroupId, ResourceTypeAgent, true, groups[i].Eid).
 			Order("sort DESC").
 			Order("agent_id DESC").
 			Find(&agents).Error
@@ -116,6 +123,7 @@ func DeleteGroupByID(groupID int64) error {
 
 func UpdateGroup(group *Group) error {
 	return DB.Model(group).
+		Where("eid = ?", group.Eid).
 		Select("group_name", "group_type", "sort", "updated_at").
 		Updates(group).Error
 }
@@ -130,16 +138,70 @@ func GetGroupByID(groupID int64) (*Group, error) {
 	return &group, nil
 }
 
+// FilterOwnedGroupIDs returns the subset of groupIDs that exist, belong to eid and
+// (when allowedTypes is non-empty) have one of the given group types.
+// A group owned by another eid is rejected with ErrRecordNotFound;
+// an ID that no longer exists or has a disallowed type is skipped.
+func FilterOwnedGroupIDs(ctx context.Context, tx *gorm.DB, groupIDs []int64, eid int64, allowedTypes ...int64) (map[int64]bool, error) {
+	owned := make(map[int64]bool, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return owned, nil
+	}
+
+	var groups []Group
+	if err := tx.WithContext(ctx).Select("group_id, eid, group_type").Where("group_id IN ?", groupIDs).Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	typeSet := make(map[int64]bool, len(allowedTypes))
+	for _, groupType := range allowedTypes {
+		typeSet[groupType] = true
+	}
+	for _, group := range groups {
+		if group.Eid != eid {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if len(typeSet) > 0 && !typeSet[group.GroupType] {
+			continue // 类型不符保持原有静默丢弃语义
+		}
+		owned[group.GroupId] = true
+	}
+	return owned, nil
+}
+
 // BatchSubmitGroups batch submits group information of a specified type, and decides to create, update, or delete based on the ID.
+// A group ID owned by another eid or group type is rejected with gorm.ErrRecordNotFound;
+// an ID that no longer exists (deleted by another session) is skipped silently.
 func BatchSubmitGroups(groupType int64, eid int64, groups []Group) error {
 	// Query only existing groups of the specified type and eid
 	var existingGroups []Group
 	if err := DB.Where("group_type = ? AND eid = ?", groupType, eid).Find(&existingGroups).Error; err != nil {
 		return err
 	}
-	existingGroupIDs := make(map[int64]bool)
+	ownGroupIDs := make(map[int64]bool)
+	pendingDelete := make(map[int64]bool)
 	for _, group := range existingGroups {
-		existingGroupIDs[group.GroupId] = true
+		ownGroupIDs[group.GroupId] = true
+		pendingDelete[group.GroupId] = true
+	}
+
+	// Validate every incoming ID before writing anything, so a rejected batch leaves no partial update.
+	for _, group := range groups {
+		if group.GroupType != groupType || group.Eid != eid || group.GroupId == 0 || ownGroupIDs[group.GroupId] {
+			continue
+		}
+		// An ID outside this tenant/type snapshot may be a stale ID deleted by another session,
+		// or a group owned by someone else. Only the latter must be rejected.
+		var existing Group
+		err := DB.Where("group_id = ?", group.GroupId).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if existing.Eid != eid || existing.GroupType != groupType {
+			return gorm.ErrRecordNotFound
+		}
 	}
 
 	// Process only incoming groups of the specified type and valid eid
@@ -151,20 +213,18 @@ func BatchSubmitGroups(groupType int64, eid int64, groups []Group) error {
 			if err := CreateGroup(&group); err != nil {
 				return err
 			}
-		} else {
-			if err := UpdateGroup(&group); err != nil {
-				return err
-			}
-			existingGroupIDs[group.GroupId] = false
+			continue
 		}
+		if err := UpdateGroup(&group); err != nil {
+			return err
+		}
+		delete(pendingDelete, group.GroupId)
 	}
 
 	// Delete groups of the specified type and eid that exist in the database but not in the incoming data
-	for groupID, shouldDelete := range existingGroupIDs {
-		if shouldDelete {
-			if err := DeleteGroupByID(groupID); err != nil {
-				return err
-			}
+	for groupID := range pendingDelete {
+		if err := DeleteGroupByID(groupID); err != nil {
+			return err
 		}
 	}
 

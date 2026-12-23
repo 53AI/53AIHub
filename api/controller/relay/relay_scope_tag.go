@@ -52,6 +52,21 @@ func ComputeKnowledgeScopeTag(s KnowledgeScopeSignals) int {
 	}
 }
 
+// resolveKnowledgeType 按本次实际命中的检索来源判定知识类型。
+// 命中联网来源时优先打为「联网搜索」，与统计卡 web_search_count「联网成功即计数」的口径一致；
+// 联网开关开启但未命中任何 web 来源时剔除该信号，避免纯知识库被误打成「其他组合」。
+func resolveKnowledgeType(s KnowledgeScopeSignals, sources []rag.SourceReference) int {
+	for _, source := range sources {
+		if sourceCategory(source) == "web" {
+			return model.KnowledgeTypeWeb
+		}
+	}
+	if s.WebEnabled {
+		s.WebEnabled = false
+	}
+	return ComputeKnowledgeScopeTag(s)
+}
+
 // buildScopeSignals 从请求配置与最终检索来源归一化查询范围信号。
 func buildScopeSignals(ctx context.Context, cr *ChatRequest, agent *model.Agent, sources []rag.SourceReference) KnowledgeScopeSignals {
 	signals := KnowledgeScopeSignals{WebEnabled: cr.DatasetIsWebSearch(), SoloFile: cr.DatasetIsSoloFile()}

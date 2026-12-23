@@ -23,7 +23,6 @@
 
 /* Table Header Cell Styles */
 .platform-table .ant-table-thead > tr > th {
-  background-color: #F6F7F8 !important;
   border: none !important;
 }
 

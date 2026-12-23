@@ -54,9 +54,12 @@ function normalizeBlockMathLines(segment: string): string {
 export function normalizeBlockMathTrailing(content: string): string {
   let result = "";
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
   FENCE_REGEX.lastIndex = 0;
-  while ((match = FENCE_REGEX.exec(content)) !== null) {
+  for (
+    let match = FENCE_REGEX.exec(content);
+    match !== null;
+    match = FENCE_REGEX.exec(content)
+  ) {
     result += normalizeBlockMathLines(content.slice(lastIndex, match.index));
     result += match[0];
     lastIndex = match.index + match[0].length;

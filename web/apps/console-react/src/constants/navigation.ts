@@ -1,4 +1,3 @@
-import { img_host } from '@/utils/config'
 /**
  * 导航类型枚举
  */
@@ -41,71 +40,6 @@ export const NAVIGATION_TARGET_LABEL_MAP = new Map<NavigationTarget, string>([
   [NAVIGATION_TARGET.SELF, 'navigation.target.self'],
   [NAVIGATION_TARGET.BLANK, 'navigation.target.blank'],
 ])
-
-/**
- * 默认导航配置
- */
-const createDefaultConfig = () =>
-  JSON.stringify({
-    target: NAVIGATION_TARGET.SELF,
-    seo_title: '',
-    seo_keywords: '',
-    seo_description: '',
-  })
-
-/** KM 知识库导航项，由 VITE_INCLUDE_KM 控制是否包含 */
-const NAV_KM_ITEM = {
-  jump_path: '/knowledge',
-  name: '知识库',
-  sort: 9998,
-  icon: `${img_host}/icon/icon5.png`,
-  config: createDefaultConfig(),
-}
-
-/**
- * 默认初始化数据（根据 VITE_INCLUDE_KM 决定是否包含知识库）
- */
-
-export const NAVIGATION_INIT_DATA = () => {
-  return [
-    {
-      jump_path: '/index',
-      name: '首页',
-      sort: 9999,
-      icon: `${img_host}/icon/icon34.png`,
-      config: createDefaultConfig(),
-    },
-    {
-      jump_path: '/agent',
-      name: '智能体',
-      sort: 9997,
-      icon: `${img_host}/icon/icon33.png`,
-      config: createDefaultConfig(),
-    },
-    ...(window.$vars?.includeKm ? [NAV_KM_ITEM] : []),
-    {
-      jump_path: '/prompt',
-      name: '提示词',
-      sort: 9996,
-      icon: `${img_host}/icon/icon32.png`,
-      config: createDefaultConfig(),
-    },
-    {
-      jump_path: '/toolkit',
-      name: 'AI工具',
-      sort: 9996,
-      icon: `${img_host}/navigation/icon10.png`,
-      config: createDefaultConfig(),
-    },
-    {
-      jump_path: '/skills',
-      name: '技能库',
-      sort: 9998,
-      icon: `${img_host}/navigation/icon35.png`,
-      config: createDefaultConfig(),
-    },
-] as const
-}
 
 /**
  * 表单验证规则配置

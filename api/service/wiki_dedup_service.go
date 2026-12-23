@@ -2,11 +2,11 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/common/tokenlimit"
 	relaymodel "github.com/songquanpeng/one-api/relay/model"
 )
@@ -24,6 +24,7 @@ type WikiDedupService struct {
 type WikiDedupItem struct {
 	Slug        string
 	Type        string
+	EntityType  string
 	Name        string
 	Description string
 	Aliases     []string
@@ -59,7 +60,7 @@ func (s *WikiDedupService) PlanDedup(ctx context.Context, input WikiDedupInput) 
 	if s.llm == nil {
 		return nil, fmt.Errorf("wiki llm runner is nil")
 	}
-	if len(input.NewItems) == 0 || len(input.ExistingPages) == 0 {
+	if len(input.NewItems) == 0 || (len(input.ExistingPages) == 0 && len(input.NewItems) < 2) {
 		return map[string]string{}, nil
 	}
 
@@ -99,7 +100,7 @@ func (s *WikiDedupService) PlanDedup(ctx context.Context, input WikiDedupInput) 
 	var parsed struct {
 		Merges map[string]string `json:"merges"`
 	}
-	if err := json.Unmarshal([]byte(cleanLLMJSON(raw)), &parsed); err != nil {
+	if err := common.ParseLLMJSONInto(ctx, raw, &parsed); err != nil {
 		return nil, fmt.Errorf("parse wiki dedup JSON: %w", err)
 	}
 	if len(parsed.Merges) == 0 {
@@ -128,21 +129,34 @@ func (s *WikiDedupService) PlanDedup(ctx context.Context, input WikiDedupInput) 
 	}
 
 	merges := make(map[string]string, len(parsed.Merges))
-	for srcSlug, dstSlug := range parsed.Merges {
-		srcSlug = strings.TrimSpace(srcSlug)
-		dstSlug = strings.TrimSpace(dstSlug)
-		if srcSlug == "" || dstSlug == "" {
+	sourceSlugs := make([]string, 0, len(parsed.Merges))
+	for source := range parsed.Merges {
+		sourceSlugs = append(sourceSlugs, source)
+	}
+	sort.Strings(sourceSlugs)
+	for _, rawSource := range sourceSlugs {
+		srcSlug := strings.TrimSpace(rawSource)
+		dstSlug := strings.TrimSpace(parsed.Merges[rawSource])
+		if srcSlug == "" || dstSlug == "" || srcSlug == dstSlug {
 			continue
 		}
 		srcItem, ok := newBySlug[srcSlug]
 		if !ok {
 			continue
 		}
-		dstPage, ok := existingBySlug[dstSlug]
-		if !ok {
+		dstType := ""
+		if dstPage, ok := existingBySlug[dstSlug]; ok {
+			dstType = dstPage.Type
+		} else if dstItem, ok := newBySlug[dstSlug]; ok {
+			dstType = dstItem.Type
+			sourceKind, targetKind := wikiIdentityBroadKind(srcItem.EntityType), wikiIdentityBroadKind(dstItem.EntityType)
+			if sourceKind != "" && targetKind != "" && sourceKind != targetKind {
+				continue
+			}
+		} else {
 			continue
 		}
-		if !wikiDedupTypesCompatible(srcItem.Type, dstPage.Type) {
+		if !wikiDedupTypesCompatible(srcItem.Type, dstType) {
 			continue
 		}
 		merges[srcSlug] = dstSlug
@@ -160,7 +174,7 @@ func renderWikiDedupItemsXML(items []WikiDedupItem) string {
 		if strings.TrimSpace(item.Slug) == "" || strings.TrimSpace(item.Name) == "" {
 			continue
 		}
-		writeWikiDedupItemXML(&builder, item.Slug, item.Name, item.Type, item.Aliases, item.Description)
+		writeWikiDedupItemXML(&builder, item.Slug, item.Name, item.Type, item.EntityType, item.Aliases, item.Description)
 	}
 	result := strings.TrimSpace(builder.String())
 	if result == "" {
@@ -178,7 +192,7 @@ func renderWikiDedupPagesXML(pages []WikiDedupPage) string {
 		if strings.TrimSpace(page.Slug) == "" || strings.TrimSpace(page.Title) == "" {
 			continue
 		}
-		writeWikiDedupItemXML(&builder, page.Slug, page.Title, page.Type, page.Aliases, page.Summary)
+		writeWikiDedupItemXML(&builder, page.Slug, page.Title, page.Type, "", page.Aliases, page.Summary)
 	}
 	result := strings.TrimSpace(builder.String())
 	if result == "" {
@@ -187,13 +201,16 @@ func renderWikiDedupPagesXML(pages []WikiDedupPage) string {
 	return result
 }
 
-func writeWikiDedupItemXML(builder *strings.Builder, slug, name, itemType string, aliases []string, description string) {
+func writeWikiDedupItemXML(builder *strings.Builder, slug, name, itemType, entityType string, aliases []string, description string) {
 	if builder == nil {
 		return
 	}
 	builder.WriteString("<item>\n")
 	builder.WriteString(fmt.Sprintf("<slug>%s</slug>\n", strings.TrimSpace(slug)))
 	builder.WriteString(fmt.Sprintf("<type>%s</type>\n", strings.TrimSpace(itemType)))
+	if entityType = strings.TrimSpace(entityType); entityType != "" {
+		builder.WriteString(fmt.Sprintf("<entity_type>%s</entity_type>\n", entityType))
+	}
 	builder.WriteString(fmt.Sprintf("<name>%s</name>\n", wikiIdentityShortText(name, 200)))
 	if summary := wikiIdentityShortText(description, 240); summary != "" {
 		builder.WriteString(fmt.Sprintf("<description>%s</description>\n", summary))
@@ -225,23 +242,22 @@ func wikiDedupTypesCompatible(left, right string) bool {
 	return left == right
 }
 
-func normalizeWikiStringSlice(values []string) []string {
-	if len(values) == 0 {
-		return nil
+// 仅识别确定互斥的实体大类；其他子类型交由语义判定，避免误拒绝同义子类型。
+func wikiIdentityBroadKind(subtype string) string {
+	switch strings.ToLower(strings.TrimSpace(subtype)) {
+	case "person", "individual":
+		return "person"
+	case "organization", "company", "corporation", "enterprise":
+		return "organization"
+	case "product", "application", "app", "software":
+		return "product"
+	case "location", "place":
+		return "location"
+	case "event":
+		return "event"
+	case "document", "report", "standard":
+		return "document"
+	default:
+		return ""
 	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	sort.Strings(out)
-	return out
 }

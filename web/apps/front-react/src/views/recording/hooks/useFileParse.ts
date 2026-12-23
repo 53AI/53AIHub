@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import filesApi from '@/api/modules/files';
 import recordingApi from '@/api/modules/recording';
-import type { RecordingFileSummary, FileParseStatus, StageStatus } from '@/api/modules/recording/types';
+import type { RecordingFileSummary, FileParseStatus, StageStatus, TranscriptSpeakerStats } from '@/api/modules/recording/types';
 import { usePoll } from '@/hooks/usePoll';
 import { parsePageJson, parseTranscriptLines } from '../parsers/recordingParsers';
 import type { TranscriptItem } from '../parsers/recordingParsers';
@@ -22,7 +22,8 @@ export interface StageStatusBag {
 }
 
 /** 转写条目类型定义已下沉到 recordingParsers，这里再导出保持既有引用路径可用 */
-export type { TranscriptItem }
+export type { TranscriptItem }// 保持预览组件已使用的类型导出路径，避免类型检查失败。
+export type { RecordingFileSummary } from '@/api/modules/recording/types'
 
 export interface UseFileParseResult {
   transcriptList: TranscriptItem[]
@@ -41,6 +42,10 @@ export interface UseFileParseResult {
   insightPageStatus: string
   /** 各阶段的完整 StageStatus 包（含 status/error_type 等），按需透传 */
   stageStatuses: StageStatusBag
+  /** 转写发言人绑定统计（后端计算；null = 未就绪或旧后端未下发） */
+  speakerStats: TranscriptSpeakerStats | null
+  /** 当前转写来源：client_provisional 表示端侧临时候选（服务端 ASR 尚未接管/失败），UI 应提示"本地候选" */
+  transcriptionSource: string | null
   /** 重置失败状态，重新开始轮询（用户点击"继续生成"后调用） */
   resetFailed: () => void
   /** 清空旧洞察并开始等待带背景的新洞察/页面编排结果 */
@@ -125,6 +130,8 @@ type SnapshotDecision = 'continue' | 'stop'
 
 export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, skipInsight = false }: UseFileParseOptions): UseFileParseResult {
   const [transcriptList, setTranscriptList] = useState<TranscriptItem[]>([])
+  const [speakerStats, setSpeakerStats] = useState<TranscriptSpeakerStats | null>(null)
+  const [transcriptionSource, setTranscriptionSource] = useState<string | null>(null)
   const [isFailed, setIsFailed] = useState(false)
 
   /** 各阶段完整 stage 状态包（status/error_type 等），按需透传 */
@@ -145,6 +152,8 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
   const startPollRef = useRef<() => void>(() => {})
   const shouldStopPollRef = useRef(false)
   const loadedStagesRef = useRef({ transcription: false, minutes: false, insights: false, insightPage: false })
+  // 先加载上传时的客户端候选；正式转写完成后仍需再拉一次，以服务端结果覆盖。
+  const provisionalTranscriptRequestedRef = useRef(false)
   const skipFailedCheckRef = useRef(false)
   const forcePollRef = useRef(false)  // resetFailed 后强制继续轮询，直到后端真正开始处理
   const isOldCompleteRef = useRef(false)  // 旧数据兼容：转录和洞察都成功，其他阶段都是 pending
@@ -183,18 +192,40 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
   }, [])
 
   /** 拉取转写并写入 transcriptList
-   * 改用 /transcription/export 导出接口：后端统一把 DashScope JSON 渲染为
-   * `[hh:mm:ss] 说话人: 内容` 格式的 Markdown，前端用 parseTranscriptLines
-   * 还原为 TranscriptItem 列表。原始 /transcription 接口已弃用并删除
-   * （它偶尔「状态 normal 但内容空」），导出接口是后端预渲染的稳定产物，能避免空内容。
-   * 复用同一份 Markdown，与「导出转写」按钮同源，解析口径完全一致。
+   *
+   * 优先走 `/transcription`（与 KM-Record `getTranscription` 同源）：只有它
+   * 会下发 `speaker_stats`，转写 Tab 顶部统计条要展示「几人已确认·几人待关联」
+   * 只能靠它（export 接口会把 `<!--contact:...-->` 隐藏注释剥干净，前端数不出
+   * 已确认人数）。
+   *
+   * 失败时降级走 `/transcription/export`：后者是后端预渲染的稳定产物，
+   * 历史上有过 `/transcription` 返回「状态 normal 但内容空」的情况，
+   * 保它作兜底，宁可少个统计条也不让转写列表空着。
    */
-  const loadTranscription = useCallback(async (id: string) => {
+  const loadTranscription = useCallback(async (id: string, silent = false) => {
     try {
-      const exportRes = await recordingApi.exportTranscription(id)
+      const detail = await recordingApi.getTranscription(id, undefined, silent)
+      if (detail?.content) {
+        setTranscriptList(parseTranscriptLines(detail.content))
+        setSpeakerStats(detail.speaker_stats ?? null)
+        // 来源随内容一起更新：服务端正式结果覆盖后会下发 server_asr，
+        // 临时候选则下发 client_provisional，UI 据此提示「本地候选」。
+        setTranscriptionSource(detail.transcription_source ?? null)
+        return
+      }
+      // 内容为空视为不可用，走导出兜底（与 Flutter 同一策略）
+      console.warn('[useFileParse] getTranscription returned empty content, fallback to export')
+    } catch (e) {
+      console.warn('[useFileParse] getTranscription failed, fallback to export', e)
+    }
+    try {
+      const exportRes = await recordingApi.exportTranscription(id, undefined, silent)
       if (exportRes?.markdown) {
         setTranscriptList(parseTranscriptLines(exportRes.markdown))
       }
+      // 兜底接口不含统计与来源，置 null → 横幅降级为「识别到 N 位发言人」，来源标记消失。
+      setSpeakerStats(null)
+      setTranscriptionSource(null)
     } catch (e) {
       // 转写接口失败，不阻塞后续阶段
       console.warn('[useFileParse] exportTranscription failed', e)
@@ -274,7 +305,15 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
       forcePollRef.current = false
     }
 
-    // 阶段一：转录完成 → 拉取转写（即使其他阶段失败，已完成的转录也应在转写 tab 正常展示）
+    // 转录仍在处理中时先尝试读取客户端候选（若有）；该次不标记正式转写已加载。
+    // 后端转写接口在无 FileBody / Summary(-1) 时会回退到客户端候选。
+    if (isStageLoading(transStatus) && !provisionalTranscriptRequestedRef.current) {
+      provisionalTranscriptRequestedRef.current = true
+      // 探测性读取：此刻转写未入库，404 属预期，静默失败不弹全局错误
+      await loadTranscription(fileId, true)
+    }
+
+    // 阶段一：转录完成 → 再拉一次转写；正式服务端 ASR 优先并覆盖先前候选。
     if (isStageDone(transStatus) && !loadedStagesRef.current.transcription) {
       loadedStagesRef.current.transcription = true
       if (isRegenerationRef.current) {
@@ -331,6 +370,8 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
     } catch (e) {
       console.warn('[useFileParse] getParseStatus failed', e)
       setTranscriptList([])
+      setSpeakerStats(null)
+      setTranscriptionSource(null)
       return null
     }
   }, [])
@@ -339,6 +380,8 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
   const pollParseStatus = useCallback(async () => {
     if (!fileId) {
       setTranscriptList([])
+      setSpeakerStats(null)
+      setTranscriptionSource(null)
       return
     }
     const status = await fetchParseStatus(fileId)
@@ -354,11 +397,15 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
   useEffect(() => {
     if (!fileId) {
       setTranscriptList([])
+      setSpeakerStats(null)
+      // 切到空文件时清掉来源标记,避免上一个文件的「临时候选」提示残留。
+      setTranscriptionSource(null)
       return
     }
 
     shouldStopPollRef.current = false
     loadedStagesRef.current = { transcription: false, minutes: false, insights: false, insightPage: false }
+    provisionalTranscriptRequestedRef.current = false
     setInitialLoadDone(false)
     setIsFailed(false)
     setInsightSummary({})
@@ -366,6 +413,10 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
     setFileSummaries([])
     setFileSummariesLoading(true)
     setTranscriptList([])
+    // 统计条与转写列表同生命周期：切文件瞬间先清空，避免新文件短暂
+    // 显示上一个文件的「N 人已确认」。
+    setSpeakerStats(null)
+    setTranscriptionSource(null)
     setStageStatuses({})
     setInsightPageApiDone(false)
     isOldCompleteRef.current = false
@@ -510,6 +561,8 @@ export function useFileParse({ fileId, shouldPoll = true, initialParseStatus, sk
     insightsStatus,
     insightPageStatus,
     stageStatuses,
+    speakerStats,
+    transcriptionSource,
     resetFailed,
     startInsightRegeneration,
     loadFileSummaries,

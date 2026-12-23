@@ -1,30 +1,30 @@
-import { useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { Empty, Button, message } from "antd";
-import { useUserStore } from "@/stores/modules/user";
-import { t } from "@/locales";
-import { copyToClip } from "@km/shared-utils";
-import { getPublicPath } from "@/utils/config";
-import { SvgIcon, SafeImage } from "@km/shared-components-react";
-import { checkPermissionAsync } from "@/utils/permission";
+import { SafeImage, SvgIcon } from '@km/shared-components-react'
+import { copyToClip } from '@km/shared-utils'
+import { Button, Empty, message } from 'antd'
+import { useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { t } from '@/locales'
+import { useUserStore } from '@/stores/modules/user'
+import { getPublicPath } from '@/utils/config'
+import { checkPermissionAsync } from '@/utils/permission'
 
 interface PromptItem {
-  prompt_id: string;
-  name: string;
-  logo: string;
-  content: string;
-  description: string;
-  group_ids?: string[];
-  group_names?: string[];
-  views?: number;
+  prompt_id: string
+  name: string
+  logo: string
+  content: string
+  description: string
+  group_ids?: number[]
+  group_names?: string[]
+  views?: number
 }
 
 interface PromptListProps {
-  list: PromptItem[];
-  keyword?: string;
-  className?: string;
-  loading?: boolean;
-  groupId?: number;
+  list: PromptItem[]
+  keyword?: string
+  className?: string
+  loading?: boolean
+  groupId?: number
 }
 
 // 骨架屏组件
@@ -47,48 +47,49 @@ export function PromptCardSkeleton() {
         <div className="h-8 bg-gray-200 rounded w-14"></div>
       </div>
     </div>
-  );
+  )
 }
 
 export function PromptList({
   list,
-  keyword = "",
-  className = "",
+  keyword = '',
+  className = '',
   loading = false,
-  groupId,
+  groupId
 }: PromptListProps) {
-  const navigate = useNavigate();
-  const userGroupIds = useUserStore((state) => state.info.group_ids || []);
+  const navigate = useNavigate()
+  const userGroupIds = useUserStore((state) => state.info.group_ids || [])
 
   const highlightedName = useCallback(
     (name: string) => {
-      if (!keyword) return name;
-      const regex = new RegExp(`(${keyword})`, "gi");
-      return name.replace(regex, `<span class='text-theme'>$1</span>`);
+      if (!keyword) return name
+      // 关键词可能带正则特殊字符（如 "("），不转义会抛 SyntaxError；
+      // 与 toolkit 列表的高亮实现保持一致。
+      const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const regex = new RegExp(`(${escaped})`, 'gi')
+      return name.replace(regex, `<span class='text-theme'>$1</span>`)
     },
-    [keyword],
-  );
+    [keyword]
+  )
 
   const handleCopy = async (e: React.MouseEvent, item: PromptItem) => {
-    e.preventDefault();
-    e.stopPropagation();
+    e.preventDefault()
+    e.stopPropagation()
     checkPermissionAsync({
       resourceId: item.prompt_id,
-      resourceType: "prompt",
+      resourceType: 'prompt',
       onClick: async () => {
-        const success = await copyToClip(item.content);
+        const success = await copyToClip(item.content)
         if (success) {
-          message.success(t("common.copied"));
+          message.success(t('common.copied'))
         }
-      },
-    });
-  };
+      }
+    })
+  }
 
   const canCopy = (item: PromptItem) => {
-    return (item.group_ids || []).some((id) =>
-      userGroupIds.includes(id as any),
-    );
-  };
+    return (item.group_ids || []).some((id) => userGroupIds.includes(id))
+  }
 
   if (loading) {
     return (
@@ -97,23 +98,21 @@ export function PromptList({
           <PromptCardSkeleton key={i} />
         ))}
       </div>
-    );
+    )
   }
 
   if (list.length === 0) {
     return (
       <div className={`py-10 ${className}`}>
-        <div
-          className={`col-span-full flex flex-col items-center justify-center`}
-        >
+        <div className={`col-span-full flex flex-col items-center justify-center`}>
           <Empty
             styles={{ image: { height: 140 } }}
-            description={t("common.no_data")}
-            image={getPublicPath("/images/chat/completion_empty.png")}
+            description={t('common.no_data')}
+            image={getPublicPath('/images/chat/completion_empty.png')}
           />
         </div>
       </div>
-    );
+    )
   }
 
   return (
@@ -123,14 +122,12 @@ export function PromptList({
           key={item.prompt_id}
           className="group flex flex-col p-5 rounded-xl overflow-hidden bg-cover cursor-pointer bg-white border border-[#E6E6E6] hover:shadow-md transition-all duration-300"
           onClick={() => {
-            const params = new URLSearchParams();
+            const params = new URLSearchParams()
             if (groupId && groupId > 0) {
-              params.set("group_id", String(groupId));
+              params.set('group_id', String(groupId))
             }
-            const searchStr = params.toString();
-            navigate(
-              `/prompt/${item.prompt_id}${searchStr ? "?" + searchStr : ""}`,
-            );
+            const searchStr = params.toString()
+            navigate(`/prompt/${item.prompt_id}${searchStr ? '?' + searchStr : ''}`)
           }}
         >
           <div className="flex items-center">
@@ -145,7 +142,7 @@ export function PromptList({
                 className="text-base font-medium line-clamp-1 text-primary"
                 title={item.name}
                 dangerouslySetInnerHTML={{
-                  __html: highlightedName(item.name),
+                  __html: highlightedName(item.name)
                 }}
               />
               {item.group_names && item.group_names.length > 0 && (
@@ -162,10 +159,7 @@ export function PromptList({
               )}
             </div>
           </div>
-          <p
-            className="flex-1 text-xs line-clamp-2 text-placeholder mt-2"
-            title={item.description}
-          >
+          <p className="flex-1 text-xs line-clamp-2 text-placeholder mt-2" title={item.description}>
             {item.description}
           </p>
           <div className="h-8 mt-3 flex items-center justify-between">
@@ -176,17 +170,13 @@ export function PromptList({
               </div>
             </div>
             {canCopy(item) && (
-              <Button
-                onClick={(e) => handleCopy(e, item)}
-              >
-                {t("action.copy")}
-              </Button>
+              <Button onClick={(e) => handleCopy(e, item)}>{t('action.copy')}</Button>
             )}
           </div>
         </div>
       ))}
     </div>
-  );
+  )
 }
 
-export default PromptList;
+export default PromptList

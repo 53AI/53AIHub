@@ -518,6 +518,7 @@ el.upload.preview,查看图片,查看圖片,Preview,プレビュー
 file.file,文件,文件,File,ファイル
 file.file_empty,文件内容不能为空,文件內容不能為空,File content cannot be empty,ファイル内容を入力してください
 file.file_exceed,文件上传大小不能超过{size}MB({name}大小已超出),文件上傳大小不能超過{size}MB({name}大小已超出),File upload size cannot exceed {size}MB ({name} size exceeds),ファイルサイズは{size}MB以下でなければなりません ({name}サイズが超過しました)
+file.file_exceed_only,没有可导入的音频文件(所选文件均超过 {size}MB),沒有可匯入的音頻檔案(所選檔案均超過 {size}MB),No audio file to import (all selected files exceed {size}MB),インポートできるオーディオファイルがありません（選択したファイルはすべて {size}MB を超えています）
 file.size_limit,图片大小不能超过{size}MB,圖片大小不能超過{size}MB,Image size cannot exceed {size}MB,画像サイズは{size}MB以下でなければなりません
 file.file_exceed_limit,最多上传{limit}个文件,最多上傳{limit}個文件,Upload up to {limit} files,最大{limit}個のファイルをアップロードできます
 file.file_format,支持格式：{format},支持格式：{format},Supported formats: {format},サポートされる形式：{format}
@@ -739,6 +740,8 @@ library.upload_folder,上传文件夹,上傳文件夾,Upload Folder,フォルダ
 library.current_library,当前知识库,當前知識庫,Current Library,現在のナレッジベース
 library.this_library_content,本知识库内容,本知識庫內容,This library content,このナレッジベースの内容
 library.apply_permission_unlock,申请权限，即可解锁,申請權限，即可解鎖,Apply for permission to unlock,権限を申請してロック解除
+library.pin,置顶,置頂,Pin,ピン留め
+library.unpin,取消置顶,取消置頂,Unpin,ピン留めを解除
 library.docs_count,{count}文档,{count}文檔,{count} docs,{count}ドキュメント
 library.open_auto_select,开启自动选择,開啟自動選擇,Enable Auto Select,自動選択を有効化
 library.close_auto_select,关闭自动选择,關閉自動選擇,Disable Auto Select,自動選択を無効化
@@ -931,6 +934,7 @@ response_status.400,请求参数错误,請求參數錯誤,Request parameter erro
 response_status.401,未授权，请登录,未授權，請登入,"Unauthorized, please login",認証されていません、ログインしてください
 response_status.403,拒绝访问,拒絕訪問,Access denied,アクセス拒否
 response_status.404,请求资源不存在,請求資源不存在,Requested resource does not exist,リソースが見つかりません
+response_status.413,文件过大，无法上传（单文件不能超过 200MB）,檔案過大，無法上傳（單檔不能超過 200MB）,File is too large to upload (single file must not exceed 200 MB),ファイルが大きすぎてアップロードできません（単一ファイルは 200MB 以下にしてください）
 response_status.500,服务器错误,伺服器錯誤,Server error,サーバーエラー
 response_status.502,网关错误,網關錯誤,Gateway error,ゲートウェイエラー
 response_status.503,服务不可用,服務不可用,Service unavailable,サービス利用不可
@@ -1071,7 +1075,7 @@ share.recording_scan_footer,扫码分享,扫码分享,WeChat Scan,WeChatスキ�
 share.recording_chip_section,选择指定内容,選擇指定內容,Select specific content,表示するコンテンツを選択
 share.recording_switch_tabs,切换,切換,Switch,切り替え
 share.recording_insight_not_ready,请生成洞察后，再进行分享,請生成洞察後，再進行分享,Please wait for the insight to be generated before sharing,インサイト生成後に共有してください
-share.conversation_with_recording,{nickname}与录音《{name}》的对话,{nickname}與錄音《{name}》的對話,{nickname}'s conversation about the recording "{name}",{nickname}と録音「{name}」の会話
+share.conversation_with_recording,{nickname}与录音《{name}》的对话,{nickname}與錄音《{name}》的對話,"{nickname}'s conversation about the recording ""{name}""",{nickname}と録音「{name}」の会話
 share.go_recording,去安心录,去安心錄,Go to Recording,安心録音へ
 share.go_recording_desc,录音转写与洞察，随时回顾,錄音轉寫與洞察，隨時回顧,"Transcripts and insights, always available",文字起こしとインサイトをいつでも振り返り
 skill.binding_id_not_found,技能绑定ID不存在,技能绑定ID不存在,Skill binding ID not found,スキルのバインドIDが存在しません
@@ -1085,6 +1089,7 @@ skill.soft_mode_only,当前为网站模式，工作台功能仅支持软件模�
 skill.download_success,下载成功,下載成功,Download successful,ダウンロード成功
 skill.install,安装,安裝,Install,インストール
 skill.download_failed,下载失败，请重试,下載失敗，請重試,Download failed, please try again,ダウンロードに失敗しました、もう一度お試しください
+skill.env_settings,环境变量设置,環境變量設置,Environment variables,環境変数設定
 workbench.title,工作台,工作台,Workbench,ワークベンチ
 workbench.add_from_portal,从AI门户添加,從AI門戶添加,Add from AI Portal,AIポータルから追加
 workbench.add_from_portal_desc,从AI门户中添加一个智能体，适合企业预设场景,從AI門戶中添加一個智能體，適合企業預設場景,Add an agent from AI Portal, suitable for enterprise preset scenarios,エンタープライズプリセットシナリオに適したAIポータルからエージェントを追加
@@ -1111,7 +1116,7 @@ mine.search_recording,搜索录音,搜索錄音,Search recordings,録音を検�
 mine.import,导入,導入,Import,インポート
 mine.record_btn,录音,錄音,Record,録音
 recording.system_audio,录制系统声音,錄製系統聲音,Record system audio,システム音声を録音
-recording.system_audio_hint,启用后将录制您选择的标签页或窗口的音频，需在共享时勾选"共享音频",啟用後將錄製您選擇的標籤頁或窗口的音頻，需在共享時勾選"共享音頻",Enable to record audio from the selected tab or window. Check "Share audio" when sharing.,有効化後、選択したタブまたはウィンドウの音声を録音します。共有時に「音声を共有」をチェックしてください
+recording.system_audio_hint,"启用后将录制您选择的标签页或窗口的音频，需在共享时勾选""共享音频""","啟用後將錄製您選擇的標籤頁或窗口的音頻，需在共享時勾選""共享音頻""","Enable to record audio from the selected tab or window. Check ""Share audio"" when sharing.",有効化後、選択したタブまたはウィンドウの音声を録音します。共有時に「音声を共有」をチェックしてください
 recording.system_audio_missing,未检测到共享音频，仅录制麦克风,未檢測到共享音頻，僅錄製麥克風,No shared audio detected. Recording microphone only.,共有音声が検出されません。マイクのみ録音中
 recording.system_audio_unsupported,当前环境不支持录制系统声音，已切换为仅麦克风录音,當前環境不支持錄製系統聲音，已切換為僅麥克風錄音,System audio capture is not supported in this environment. Recording microphone only.,この環境ではシステム音声の録音に対応していません。マイクのみ録音中
 recording.user_cancelled_picker,已取消录音启动,已取消錄音啟動,Recording start cancelled.,録音開始がキャンセルされました
@@ -1152,7 +1157,7 @@ mine.folder_name_placeholder,请输入文件夹名称（不能包含 / 或 \\）
 mine.all_recording,全部录音,全部錄音,All Recordings,すべての録音
 mine.unfavorite_success,已取消,已取消,Removed,削除済み
 mine.moved,已移动,已移動,Moved,移動済み
-mine.moved_to,已移动到「{name}」,已移動到「{name}」,Moved to "{name}","{name}"に移動しました
+mine.moved_to,已移动到「{name}」,已移動到「{name}」,"Moved to ""{name}""",{name}に移動しました
 mine.move_failed,移动失败,移動失敗,Move failed,移動失敗
 mine.no_recording_task,当前没有活跃录音任务，无法创建录音文件夹,當前沒有活躍錄音任務，無法創建錄音文件夾,No active recording task, cannot create recording folder,アクティブな録音タスクがないため、録音フォルダを作成できません
 mine.no_recording_found,未找到相关内容,未找到相關內容,No matching results found,関連する内容が見つかりません
@@ -1269,7 +1274,7 @@ wiki.queue.list_title,任务列表,任務列表,Task list,タスクリスト
 wiki.queue.summary_all,全部文档,全部文檔,All documents,すべてのドキュメント
 wiki.queue.summary_success,已完成,已完成,Completed,完了
 wiki.queue.summary_failed,失败/中断,失敗/中斷,Failed/Interrupted,失敗/中断
-wiki.queue.summary_pending,待处理/暂停,待處理/暫停,Queued/Paused,待機/一時停止
+wiki.queue.summary_pending,排队中,排隊中,Queued,待機中
 wiki.queue.summary_processing,处理中,處理中,Processing,処理中
 wiki.queue.filter_all,全部,全部,All,すべて
 wiki.queue.filter_success,已完成,已完成,Completed,完了
@@ -1323,13 +1328,13 @@ dynamic_knowledge.category_label,分类,分類,Category,分類
 dynamic_knowledge.current_space,空间,空間,Space,スペース
 dynamic_knowledge.empty_data,暂无数据,暫無資料,No Data,データなし
 dynamic_knowledge.empty_desc,在空间管理中开启后，空间内知识库将自动生成 Wiki,在空間管理中開啟後，空間內知識庫將自動生成 Wiki,"Once enabled in space management, the knowledge base within the space will automatically generate Wiki",スペース管理で有効にすると、スペース内のナレッジベースが自動的にWikiを生成します
-dynamic_knowledge.empty_graph_desc,在空间设置里启用知识图谱，即可查看知识关系网络,在空間設置裡啟用知識圖譜，即可查看知識關係網絡,"Enable Knowledge Graph in space settings to view the knowledge relationship network",スペース設定でナレッジグラフを有効にすると、ナレッジ関係ネットワークを表示できます
+dynamic_knowledge.empty_graph_desc,在空间设置里启用知识图谱，即可查看知识关系网络,在空間設置裡啟用知識圖譜，即可查看知識關係網絡,Enable Knowledge Graph in space settings to view the knowledge relationship network,スペース設定でナレッジグラフを有効にすると、ナレッジ関係ネットワークを表示できます
 dynamic_knowledge.empty_graph_title,暂无知识图谱,暫無知識圖譜,No Knowledge Graph,ナレッジグラフがありません
 dynamic_knowledge.empty_title,暂无 Wiki,暫無 Wiki,No Wiki,Wikiがありません
 dynamic_knowledge.label,Wiki,Wiki,Wiki,Wiki
 dynamic_knowledge.no_match_results,无匹配结果,無匹配結果,No matching results,一致する結果がありません
 dynamic_knowledge.no_recent_records,暂无最近使用记录,暫無最近使用記錄,No recent usage records,最近使用記録がありません
-dynamic_knowledge.queue_pending_tip,队列中 {count} 个待处理,佇列中 {count} 個待處理,"{count} pending tasks in queue",キューに{count}件の未処理タスクがあります
+dynamic_knowledge.queue_pending_tip,队列中 {count} 个待处理,佇列中 {count} 個待處理,{count} pending tasks in queue,キューに{count}件の未処理タスクがあります
 dynamic_knowledge.search_placeholder,搜索 Wiki,搜索 Wiki,Search Wiki,Wikiを検索
 dynamic_knowledge.tab_recent,最近使用,最近使用,Recently Used,最近使用
 dynamic_knowledge.select_space_first,请先选择一个空间,请先選擇一個空間,Please select a space first,最初にスペースを選択してください
@@ -1374,6 +1379,7 @@ apply.permission_label,申请权限,申請權限,Apply for Permission,権限を�
 apply.permission_required,请选择申请权限,請選擇申請權限,Please select the permission to apply for,申請する権限を選択してください
 apply.reason_label,申请原因,申請原因,Reason for Application,申請理由
 apply.reason_placeholder,请填写权限申请原因,請填寫權限申請原因,Please fill in the reason for the application,申請理由を入力してください
+memory.self_person_badge,本人,本人,Me,本人
 memory.merge_button,记忆融合,記憶融合,Merge Memory,メモリ融合
 memory.merge_modal_title,记忆融合,記憶融合,Merge Memory,メモリ融合
 memory.merge_hint,合并为一个实体,合併為一個實體,Merge into one entity,1つのエンティティに結合
@@ -1459,3 +1465,568 @@ wiki.queue.page_deprecated,已停用,已停用,Deprecated,廃止
 wiki.queue.page_pending,待发布,待發布,Pending publication,公開待ち
 wiki.queue.page_inactive,未发布,未發布,Unpublished,未公開
 wiki.queue.document_status,文档状态,文檔狀態,Document status,ドキュメント状態
+action_center.stage_proposal,提议,提議,Proposals,提案
+action_center.stage_action,行动,行動,Actions,アクション
+action_center.stage_result,成果,成果,Results,成果
+action_center.status_all,全部状态,全部狀態,All Statuses,すべてのステータス
+action_center.scene_all,全部场景,全部場景,All Scenes,すべてのシーン
+action_center.scene_clear,清除场景,清除場景,Clear Scene,シーンをクリア
+action_center.selected_prefix,已选,已選,,
+action_center.selected_suffix,条,條,selected,件選択中
+action_center.batch_action,批量操作,批量操作,Batch Actions,一括操作
+action_center.trash,移入回收站,移入回收站,Move to Trash,ゴミ箱に移動
+action_center.trash_confirm_title,移入回收站？,移入回收站？,Move to trash?,ゴミ箱に移動しますか？
+action_center.trash_confirm_desc,选中的 {n} 条事项将移入回收站，可在回收站找回。,選中的 {n} 條事項將移入回收站，可在回收站找回。,{n} selected items will be moved to trash and can be restored.,選択した{n}件はゴミ箱に移動され、復元できます。
+action_center.trash_success,移入回收站成功（{n} 条）,移入回收站成功（{n} 條）,Moved to trash ({n}),ゴミ箱に移動しました（{n}件）
+action_center.restore,恢复,恢復,Restore,復元
+action_center.restore_confirm_title,确认恢复,確認恢復,Confirm restore,復元の確認
+action_center.restore_confirm_desc,恢复后选中的 {n} 条事项将回到列表。,恢復後選中的 {n} 條事項將回到列表。,{n} selected items will be restored.,選択した{n}件が復元されます。
+action_center.restore_success,恢复成功（{n} 条）,恢復成功（{n} 條）,Restored ({n}),復元しました（{n}件）
+action_center.delete,彻底删除,徹底刪除,Delete Permanently,完全削除
+action_center.delete_confirm_title,彻底删除？,徹底刪除？,Delete permanently?,完全に削除しますか？
+action_center.delete_confirm_desc,彻底删除后无法恢复。若该提议已生成行动规划或成果，后端会拒绝删除。,徹底刪除後無法恢復。若該提議已生成行動規劃或成果，後端會拒絕刪除。,Deletion cannot be undone. If a plan or result already exists for this proposal, the server will reject it.,削除は元に戻せません。計画や成果が既に存在する場合、サーバーは削除を拒否します。
+action_center.delete_success,彻底删除成功（{n} 条）,徹底刪除成功（{n} 條）,Permanently deleted ({n}),完全に削除しました（{n}件）
+action_center.batch_failed,{label}失败（{n} 条）,{label}失敗（{n} 條）,{label} failed ({n}),{label}に失敗しました（{n}件）
+action_center.batch_partial,{label}部分成功：成功 {success} 条，失败 {failed} 条,{label}部分成功：成功 {success} 條，失敗 {failed} 條,{label} partially succeeded: {success} succeeded, {failed} failed,{label}一部成功：成功{success}件、失敗{failed}件
+action_center.cancel,取消,取消,Cancel,キャンセル
+action_center.load_failed,行动数据加载失败,行動數據加載失敗,Failed to load action data,アクションデータの読み込みに失敗しました
+action_center.reload,重新加载,重新加載,Reload,再読み込み
+action_center.no_source_tip,缺少来源信息，无法查看详情,缺少來源信息，無法查看詳情,Missing source information, cannot open details,ソース情報がないため詳細を開けません
+action_center.col_title,标题,標題,Title,タイトル
+action_center.col_type,类型,類型,Type,タイプ
+action_center.col_status,状态,狀態,Status,ステータス
+action_center.col_source,来源,來源,Source,ソース
+action_center.col_updated,最近更新,最近更新,Last Updated,最終更新
+action_center.col_actions,操作,操作,Actions,操作
+action_center.view,查看,查看,View,表示
+action_center.total,共 {n} 条,共 {n} 條,{n} total,全{n}件
+action_center.empty,还没有{stage},還沒有{stage},No {stage} yet,{stage}はまだありません
+action_center.title,行动,行動,Actions,アクション
+action_center.description,把洞察变成可执行的方案与成果,把洞察變成可執行的方案與成果,Turn insights into executable plans and results,インサイトを実行可能な計画と成果に変える
+action_center.source_insight,洞察,洞察,Insight,インサイト
+action_center.source_meeting,录音,錄音,Recording,録音
+action_center.source_conversation,会话,會話,Conversation,会話
+action_center.source_result,成果,成果,Result,成果
+action_center.source_manual,手动,手動,Manual,手動
+action_center.type_deep_research,深度研究,深度研究,Deep Research,深掘り調査
+action_center.type_proposal,方案制定,方案制定,Solution Design,ソリューション設計
+action_center.type_analysis,分析测算,分析測算,Analysis,分析・試算
+action_center.type_policy,制度制作,制度製作,Policy Drafting,制度作成
+action_center.type_custom,日常行动,日常行動,General Action,日常アクション
+action_center.status_candidate,待处理,待處理,Pending,未処理
+action_center.status_planning,规划中,規劃中,Planning,計画中
+action_center.status_awaiting_confirmation,待确认,待確認,Awaiting Confirmation,確認待ち
+action_center.status_linked,已转行动,已轉行動,Linked to Action,アクション化済み
+action_center.status_dismissed,已移入回收站,已移入回收站,In Trash,ゴミ箱内
+action_center.status_read,已读,已讀,Read,既読
+action_center.status_unread,未读,未讀,Unread,未読
+action_center.status_draft,待确认,待確認,Awaiting Confirmation,確認待ち
+action_center.status_ready_to_confirm,待确认,待確認,Awaiting Confirmation,確認待ち
+action_center.status_confirmed,已确认,已確認,Confirmed,確認済み
+action_center.status_executing,执行中,執行中,Running,実行中
+action_center.status_running,执行中,執行中,Running,実行中
+action_center.status_awaiting_review,待验收,待驗收,Awaiting Review,検収待ち
+action_center.status_needs_attention,需要处理,需要處理,Needs Attention,対応が必要
+action_center.status_accepted,已接受,已接受,Accepted,承認済み
+action_center.status_completed,已完成,已完成,Completed,完了
+action_center.status_superseded,已被取代,已被取代,Superseded,置き換え済み
+action_center.status_active,有效,有效,Active,有効
+action_center.status_archived,已归档,已歸檔,Archived,アーカイブ済み
+action_center.filter_unread,未读,未讀,Unread,未読
+action_center.filter_read,已读,已讀,Read,既読
+action_center.filter_trash,回收站,回收站,Trash,ゴミ箱
+action_center.filter_running,执行中,執行中,Running,実行中
+action_center.filter_pending_review,待验收,待驗收,Awaiting Review,検収待ち
+action_center.filter_active,有效,有效,Active,有効
+action_center.filter_archived,已删除,已刪除,Deleted,削除済み
+action_center.col_created,创建时间,創建時間,Created,作成日時
+action_center.result_delete,删除,刪除,Delete,削除
+action_center.result_delete_confirm_title,删除成果？,刪除成果？,Delete results?,成果を削除しますか？
+action_center.result_delete_confirm_desc,删除后不可恢复，选中的 {n} 条成果将从列表移除。,刪除後不可恢復，選中的 {n} 條成果將從列表移除。,Deletion cannot be undone. {n} selected results will be removed.,削除は元に戻せません。選択した{n}件の成果が削除されます。
+action_center.result_delete_success,已删除（{n} 条）,已刪除（{n} 條）,Deleted ({n}),削除しました（{n}件）
+action_center.sort_created_time,创建时间,創建時間,Created Time,作成日時
+action_center.sort_updated_time,更新时间,更新時間,Updated Time,更新日時
+action_center.col_created_short,创建,創建,Created,作成
+common.storage_quota_exceeded,存储容量已达上限，请联系管理员扩容,存儲容量已達上限，請聯繫管理員擴容,Storage capacity has been reached. Please contact the administrator to increase the quota.,ストレージ容量が上限に達しました。管理者に容量追加をご依頼ください。
+common.storage_rule_quota_exceeded,当前知识库的存储额度已用完，请联系管理员调整额度,當前知識庫的儲存額度已用完，請聯繫管理員調整額度,The storage quota for this knowledge base has been used up. Please contact the administrator to adjust the quota.,このナレッジベースのストレージ容量が上限に達しました。管理者に容量調整をご依頼ください。
+storage.title,存储用量,儲存用量,Storage Usage,ストレージ使用量
+storage.current_library,当前知识库,目前知識庫,Current knowledge base,現在のナレッジベース
+storage.subtitle,原始文件占用统计，包含回收站文件,原始檔案佔用統計，包含回收站檔案,Raw file usage, including recycle bin files,原本ファイルの使用量（ゴミ箱を含む）
+storage.used,已使用,已使用,Used,使用済み
+storage.quota,知识库额度,知識庫額度,Knowledge base quota,ナレッジベース容量
+storage.remaining,剩余 {size},剩餘 {size},{size} remaining,残り {size}
+storage.over_quota,已超额 {size},已超額 {size},Over by {size},{size} 超過
+storage.files,文件数,檔案數,Files,ファイル数
+storage.rule,生效规则,生效規則,Applied rule,適用ルール
+storage.personal,个人库,個人庫,Personal,個人
+storage.unlimited,不限,不限,Unlimited,無制限
+storage.unlimited_tip,当前不限制容量,目前不限制容量,Capacity is unlimited,現在容量は無制限です
+storage.trend_title,用量趋势,用量趨勢,Usage trend,使用量推移
+storage.no_trend,暂无趋势数据,暫無趨勢資料,No trend data,トレンドデータなし
+storage.file_detail,文件明细,檔案明細,File details,ファイル詳細
+storage.file_path,文件路径,檔案路徑,File path,ファイルパス
+storage.size,大小,大小,Size,サイズ
+storage.created_time,创建时间,建立時間,Created time,作成日時
+storage.includes_recycle,包含回收站文件,包含回收站檔案,Includes recycle bin files,ゴミ箱のファイルを含む
+storage.no_files,暂无文件,暫無檔案,No files,ファイルはありません
+storage.load_failed,加载存储用量失败,載入儲存用量失敗,Failed to load storage usage,ストレージ使用量の読み込みに失敗しました
+storage.retry,重试,重試,Retry,再試行
+storage.refresh,刷新,重新整理,Refresh,更新
+storage.stat_time,数据统计时间：{date},資料統計時間：{date},Data as of: {date},データ統計時間：{date}
+storage.daily_note,按天统计，非实时,按天統計，非即時,"Daily snapshot, not realtime",日次集計（リアルタイムではありません）
+research.title,定时任务,定時任務,Scheduled Tasks,スケジュールタスク
+research.subtitle,KM 按时间或触发条件持续研究，结果附来源。,KM 依時間或觸發條件持續研究，結果附來源。,KM runs research on a schedule or trigger and returns results with sources.,KM は時間またはトリガー条件で継続的に調査し、結果に出典を付けます。
+research.create_task,新建任务,新建任務,New task,新しいタスク
+research.create_first_task,创建第一个任务,建立第一個任務,Create your first task,最初のタスクを作成
+research.edit_task,编辑任务,編輯任務,Edit task,タスクを編集
+research.task_name,任务名称,任務名稱,Task name,タスク名
+research.task_name_placeholder,例如：每日跟踪行业与竞品动态,例如：每日追蹤產業與競品動態,e.g. Daily industry and competitor watch,例：業界と競合の動向を毎日追跡
+research.task_name_required,请输入任务名称,請輸入任務名稱,Enter a task name,タスク名を入力してください
+research.task_name_too_long,任务名称不能超过255个字符,任務名稱不可超過255個字元,Task name must be 255 characters or fewer,タスク名は255文字以内で入力してください
+research.description,任务说明,任務說明,Task description,タスクの説明
+research.research_scope,研究要求,研究要求,Research requirements,調査要件
+research.research_scope_placeholder,跟踪的主题、对象、地域和判断重点,追蹤的主題、對象、地域與判斷重點,"Topics, objects, regions, and what counts as important",追跡するテーマ・対象・地域・重要度の判断基準
+research.focus_topics,重点关键词,重點關鍵詞,Keywords,重点キーワード
+research.focus_topics_placeholder,每行一个关键词,每行一個關鍵詞,One keyword per line,1行に1キーワード
+research.exclusions,排除内容,排除內容,Exclusions,除外内容
+research.exclusions_placeholder,每行一个主题或来源,每行一個主題或來源,One topic or source per line,1行に1つの内容または情報源
+research.lines_hint,每行一项,每行一項,One item per line,1行に1項目
+research.schedule,执行计划,執行計畫,Schedule,スケジュール
+research.schedule_type,执行频率,執行頻率,Frequency,実行頻度
+research.schedule_required,请选择执行频率,請選擇執行頻率,Select a frequency,実行頻度を選択してください
+research.schedule_daily,每天,每天,Daily,毎日
+research.schedule_weekly,每周,每週,Weekly,毎週
+research.schedule_once,单次执行,單次執行,One time,1回のみ
+research.schedule_time,执行时间,執行時間,Run time,実行時刻
+research.schedule_time_required,请选择执行时间,請選擇執行時間,Select a run time,実行時刻を選択してください
+research.weekday,星期,星期,Day of week,曜日
+research.weekday_required,请选择星期,請選擇星期,Select a weekday,曜日を選択してください
+research.weekday_sunday,星期日,星期日,Sunday,日曜日
+research.weekday_monday,星期一,星期一,Monday,月曜日
+research.weekday_tuesday,星期二,星期二,Tuesday,火曜日
+research.weekday_wednesday,星期三,星期三,Wednesday,水曜日
+research.weekday_thursday,星期四,星期四,Thursday,木曜日
+research.weekday_friday,星期五,星期五,Friday,金曜日
+research.weekday_saturday,星期六,星期六,Saturday,土曜日
+research.weekday_unknown,未知星期,未知星期,Unknown weekday,不明な曜日
+research.schedule_unknown,未设置计划,未設定計畫,Schedule not set,スケジュール未設定
+research.once_time,计划执行时间,計畫執行時間,Scheduled time,実行予定時刻
+research.once_time_required,请选择未来的执行时间,請選擇未來的執行時間,Choose a future run time,未来の実行時刻を選択してください
+research.once_time_invalid,执行时间无效，请重新选择,執行時間無效，請重新選擇,Invalid run time. Please choose again.,実行時刻が無効です。再度選択してください。
+research.lookback_hours,回看时长（小时）,回看時長（小時）,Lookback window (hours),回看時間（時間）
+research.lookback_hint,只统计这段时间内的新变化；0 用默认值（每天 24 小时，每周 7 天）。,只統計這段時間內的新變化；0 用預設值（每天 24 小時，每週 7 天）。,"Only changes within this window. 0 uses the default: 24 hours daily, 7 days weekly.",この期間内の変化のみを追跡します。0 の場合はデフォルト（毎日 24 時間、毎週 7 日）を使用します。
+research.lookback_required,请填写回看时长,請填寫回看時長,Enter a lookback window,調査対象期間を入力してください
+research.timezone,时区,時區,Time zone,タイムゾーン
+research.timezone_note,计划时间按此时区执行,計劃時間按此時區執行,Schedule times use this timezone.,スケジュールはこのタイムゾーンで実行されます
+research.load_tasks_failed,加载任务失败,載入任務失敗,Failed to load tasks,タスクの読み込みに失敗しました
+research.load_runs_failed,加载执行记录失败,載入執行紀錄失敗,Failed to load run history,実行履歴の読み込みに失敗しました
+research.save_failed,保存任务失败,儲存任務失敗,Failed to save task,タスクの保存に失敗しました
+research.create_success,任务已创建,任務已建立,Task created,タスクを作成しました
+research.update_success,任务已更新,任務已更新,Task updated,タスクを更新しました
+research.status,状态,狀態,Status,ステータス
+research.status_active,已开启,已開啟,Enabled,有効
+research.status_paused,已暂停,已暫停,Paused,一時停止
+research.status_completed,已完成,已完成,Completed,完了
+research.status_deleted,已删除,已刪除,Deleted,削除済み
+research.delete,删除,刪除,Delete,削除
+research.delete_confirm_title,确认删除这个任务？,確認刪除這個任務？,Delete this task?,このタスクを削除しますか？
+research.delete_confirm_content,删除后不再执行，已有的执行记录和报告仍会保留。,刪除後不再執行，既有的執行紀錄與報告仍會保留。,Deleting stops future runs; existing run history and reports are kept.,削除すると今後の実行は停止しますが、実行履歴とレポートは残ります。
+research.delete_success,任务已删除,任務已刪除,Task deleted,タスクを削除しました
+research.delete_failed,删除任务失败,刪除任務失敗,Failed to delete task,タスクの削除に失敗しました
+research.status_queued,排队中,排隊中,Queued,待機中
+research.status_running,执行中,執行中,Running,実行中
+research.status_succeeded,成功,成功,Succeeded,成功
+research.status_partial,部分完成,部分完成,Partially completed,一部完了
+research.status_no_change,无显著变化,無顯著變化,No significant change,大きな変化なし
+research.status_failed,失败,失敗,Failed,失敗
+research.status_cancelled,已取消,已取消,Cancelled,キャンセル済み
+research.status_unknown,未知状态,未知狀態,Unknown status,不明なステータス
+research.run_status_queued,排队中,排隊中,Queued,待機中
+research.run_status_running,执行中,執行中,Running,実行中
+research.run_status_succeeded,成功,成功,Succeeded,成功
+research.run_status_success,成功,成功,Success,成功
+research.run_status_partial,部分完成,部分完成,Partial,一部完了
+research.run_status_no_change,无显著变化,無顯著變化,No change,大きな変化なし
+research.run_status_failed,失败,失敗,Failed,失敗
+research.run_status_cancelled,已取消,已取消,Cancelled,キャンセル済み
+research.run_queued,任务已提交，正在排队,任務已提交，正在排隊,"Task submitted, queued",タスクを送信しました。キューで待機中です
+research.run_failed,提交任务失败,提交任務失敗,Failed to start task,タスクの開始に失敗しました
+research.run_now,立即执行,立即執行,Run now,今すぐ実行
+research.run_history,执行记录,執行紀錄,Run history,実行履歴
+research.run_time,执行时间,執行時間,Run time,実行時刻
+research.trigger_type,触发方式,觸發方式,Trigger,実行方法
+research.trigger_manual,手动,手動,Manual,手動
+research.trigger_scheduled,定时,排程,Scheduled,スケジュール
+research.run_status,执行状态,執行狀態,Run status,実行ステータス
+research.run_count,共{count}次执行,共{count}次執行,{count} runs,{count}回の実行
+research.duration,耗时,耗時,Duration,所要時間
+research.report,执行结果,執行結果,Execution result,実行結果
+research.view_report,打开完整报告,開啟完整報告,Open full report,完全なレポートを開く
+research.report_follow_up_placeholder,基于这份研究报告继续追问…,この研究レポートについて質問する…,Ask a follow-up about this research…,この調査レポートについて質問する…
+research.report_follow_up_failed,追问发送失败，请重试,追問傳送失敗，請重試,Failed to send follow-up. Try again.,追加質問の送信に失敗しました。再試行してください。
+research.view_details,查看执行记录,查看執行紀錄,View run history,実行履歴を見る
+research.report_content,报告正文,報告正文,Report,レポート本文
+research.report_empty,暂无报告正文,暫無報告正文,No report content,レポート本文がありません
+research.report_load_failed,报告加载失败，请刷新重试,報告載入失敗，請重新整理再試,Failed to load report. Refresh and try again.,レポートの読み込みに失敗しました。再試行してください。
+research.executive_summary,执行摘要,執行摘要,Executive summary,エグゼクティブサマリー
+research.research_period,任务时间范围,任務時間範圍,Task period,タスク期間
+research.evidence_count,证据来源数,證據來源數,Evidence sources,証拠ソース数
+research.key_events,关键事件,關鍵事件,Key events,重要な出来事
+research.evidence,来源证据,來源證據,Evidence,証拠
+research.no_events,本次没有提取到关键事件,本次沒有擷取到關鍵事件,No key events were extracted,重要な出来事は抽出されませんでした
+research.no_evidence,本次没有保存来源证据,本次沒有儲存來源證據,No source evidence was saved,出典証拠は保存されていません
+research.evidence_status_unknown,状态未知,狀態未知,Unknown status,不明なステータス
+research.published_at,发布时间,發布時間,Published,公開日時
+research.retrieved_at,采集时间,擷取時間,Retrieved,取得日時
+research.supporting_sources,支持来源,支持來源,Supporting sources,根拠ソース
+research.impact_analysis,影响分析,影響分析,Impact analysis,影響分析
+research.recommended_action,建议行动,建議行動,Recommended action,推奨アクション
+research.follow_up_signals,后续观察信号,後續觀察訊號,Signals to watch,今後注目するシグナル
+research.importance_high,高,高,High,高
+research.importance_medium,中,中,Medium,中
+research.importance_low,低,低,Low,低
+research.research_limitations,执行限制与未覆盖项,執行限制與未覆蓋項,Execution limitations,実行上の制約
+research.pause,暂停,暫停,Pause,一時停止
+research.pause_success,任务已暂停,任務已暫停,Task paused,タスクを一時停止しました
+research.resume,恢复,恢復,Resume,再開
+research.resume_success,任务已恢复,任務已恢復,Task resumed,タスクを再開しました
+research.reopen,重新开启,重新開啟,Restart,再開
+research.status_update_failed,更新任务状态失败,更新任務狀態失敗,Failed to update task status,タスク状態の更新に失敗しました
+research.last_run,上次执行,上次執行,Last run,前回の実行
+research.next_run,下次执行,下次執行,Next run,次回の実行
+research.empty_tasks,暂无任务,目前沒有任務,No tasks yet,タスクはまだありません
+research.filter_status,按状态筛选,依狀態篩選,Filter by status,ステータスで絞り込む
+research.run_id,执行编号,執行編號,Run ID,実行ID
+research.token_count,Token 用量,Token 用量,Token usage,トークン使用量
+research.run_detail_title,执行详情,執行詳情,Run details,実行詳細
+research.view_detail,查看过程,查看過程,View details,詳細を見る
+research.tool_chain_title,工具调用链,工具呼叫鏈,Tool call chain,ツール呼び出しチェーン
+research.tool_failed_count,{count} 次调用失败,{count} 次呼叫失敗,{count} failed calls,{count} 回の呼び出し失敗
+research.tool_chain_empty,暂无工具调用记录,暫無工具呼叫紀錄,No tool calls recorded,ツール呼び出し記録はありません
+research.scope_label,任务范围,任務範圍,Scope,範囲
+research.no_runs,暂无执行记录,目前沒有執行紀錄,No run history yet,実行履歴はありません
+research.no_run_yet,尚未执行,尚未執行,Not run yet,未実行
+research.never_run,从未执行,從未執行,Never,未実行
+research.notification_recommended,建议关注并通知,建議關注並通知,Notification recommended,通知を推奨
+research.notification_reason_empty,本次执行结果值得关注。,本次執行結果值得關注。,This execution result may need attention.,この実行結果は確認が必要です。
+research.sources_checked,检索来源数,檢索來源數,Sources checked,検索したソース数
+research.search_queries,检索问题,檢索問題,Search queries,検索クエリ
+research.failure_format,模型返回格式异常{retry},模型回傳格式異常{retry},The model returned an unexpected format{retry},モデルの応答形式に異常があります{retry}
+research.failure_conflict,结果保存冲突（事件重复）{retry},結果儲存衝突（事件重複）{retry},Result save conflict (duplicate event){retry},結果保存の競合（イベント重複）{retry}
+research.failure_external,外部服务暂时不可用，请稍后重试。,外部服務暫時無法使用，請稍後重試。,The external service is unavailable. Try again later.,外部サービスが一時的に利用できません。後で再試行してください。
+research.failure_unknown,执行失败（错误码 {code}），请查看执行详情,執行失敗（錯誤碼 {code}），請查看執行詳情,Execution failed (error code {code}). See run details.,実行に失敗しました（エラーコード {code}）。実行詳細を確認してください。
+research.failure_unknown_no_code,执行失败，请查看执行详情,執行失敗，請查看執行詳情,Execution failed. See run details.,実行に失敗しました。実行詳細を確認してください。
+research.report_conclusion,结论,結論,Conclusion,結論
+research.report_facts,已确认的事实,已確認的事實,Confirmed facts,確認済みの事実
+research.report_inference,模型推断（尚未核实）,模型推斷（尚未核實）,Model inference (unverified),モデルの推論（未検証）
+research.report_actions,下一步建议,下一步建議,Suggested next steps,次のステップ
+research.report_source,来源,來源,Source,出典
+research.run_failure_reason,失败原因,失敗原因,Failure reason,失敗理由
+research.view_raw_log,查看执行详情,查看執行詳情,View run details,実行詳細を表示
+research.retry,重试,重試,Retry,再試行
+research.open_report,打开报告,開啟報告,Open report,レポートを開く
+research.today,今天,今天,Today,今日
+research.tomorrow,明天,明天,Tomorrow,明日
+research.this_week,本周,本週,This week,今週
+research.next_week,下周,下週,Next week,来週
+research.month_day,{month}月{day}日,{month}月{day}日,{month}/{day},{month}月{day}日
+research.relative_daily,{day} {time} · 每天,{day} {time} · 每天,{day} {time} · Daily,{day} {time} · 毎日
+research.relative_weekly,{day} {time} · 每周,{day} {time} · 每週,{day} {time} · Weekly,{day} {time} · 毎週
+research.relative_once,{day} {time},{day} {time},{day} {time},{day} {time}
+research.paused_schedule,已暂停 · {time},已暫停 · {time},Paused · {time},一時停止 · {time}
+research.description_required,请输入任务说明,請輸入任務說明,Enter a task description,タスクの説明を入力してください
+research.notification_settings,通知设置,通知設定,Notification settings,通知設定
+research.notify_in_app,站内通知,站內通知,In-app notification,アプリ内通知
+research.notify_in_app_hint,任务完成后在站内收到通知,任務完成後在站內收到通知,Get an in-app notification when the task finishes,タスク完了時にアプリ内通知を受け取る
+research.notify_email,邮箱通知,郵件通知,Email notification,メール通知
+research.email_account,发信邮箱,寄信郵箱,Sending mailbox,送信メール
+research.email_account_placeholder,选择发信邮箱,選擇寄信郵箱,Choose a sending mailbox,送信メールを選択
+research.email_recipients,收件人,收件人,Recipients,宛先
+research.email_recipients_placeholder,每行一个邮箱,每行一個郵箱,One email per line,1行に1つのメールアドレス
+research.email_hint,没有新内容就不发邮件。,沒有新內容就不寄信。,No email when there is nothing new.,新しい内容がなければメールは送りません。
+research.email_no_account,先在 {link} 添加邮箱并开启发信。,先在 {link} 新增郵箱並開啟寄信。,Add a mailbox and enable sending in {link}.,{link}でメールを追加し、送信を有効にしてください。
+research.email_fill_self,填入本人邮箱,填入本人郵箱,Use my email,自分のメールを入力
+research.email_pick_contact,从联系人选择,從聯絡人選擇,Pick a contact,連絡先から選択
+research.email_no_contacts,暂无联系人，可在 {link} 添加,暫無聯絡人，可在 {link} 新增,No contacts yet. Add them in {link}.,連絡先がありません。{link}で追加できます。
+research.pending_actions_title,需要你确认的下一步建议,需要你確認的下一步建議,Next steps waiting for your decision,確認待ちの次のステップ
+research.pending_category_deep_dive,值得深入调查,值得深入調查,Worth a deep dive,詳しく調べる価値あり
+research.pending_category_verify,建议人工核实,建議人工核實,Consider verifying manually,人手での確認を推奨
+research.pending_category_observe,继续保持观察,繼續保持觀察,Keep watching,引き続き観察
+research.pending_confirm,采纳这条建议,採納這條建議,Accept this suggestion,この提案を採用
+research.pending_ignore,暂不采纳,暫不採納,Dismiss for now,今は採用しない
+research.pending_action_failed,操作失败，请重试,操作失敗，請重試,Action failed, please retry,操作に失敗しました。再試行してください
+research.description_example,例如：每天早上帮我汇总竞品最新动态，附来源链接,例如：每天早上幫我彙整競品最新動態，附上來源連結,For example: Summarize the latest competitor updates every morning with source links.,例：毎朝、競合他社の最新動向を出典リンク付きでまとめる
+research.advanced,高级设置,進階設定,Advanced settings,詳細設定
+research.common_settings,基本信息,基本資訊,Basic info,基本情報
+research.search_tasks,搜索任务名称或说明,搜尋任務名稱或說明,Search task names or descriptions,タスク名または説明を検索
+research.filter_all,全部,全部,All,すべて
+research.filter_failed,上次执行失败,上次執行失敗,Last run failed,前回の実行に失敗
+research.arrange_tasks,还没有任务,還沒有任務,No tasks yet,タスクはまだありません
+research.example_competitor,竞品动态周报,競品動態週報,Competitor weekly brief,競合動向の週報
+research.example_policy,行业政策日报,產業政策日報,Industry policy daily brief,業界政策の日報
+research.example_release,版本更新监测,版本更新監測,Product release monitoring,製品リリースの監視
+research.example_customer,客户舆情跟踪,客戶輿情追蹤,Customer news tracking,顧客関連ニュースの追跡
+research.example_technology,技术情报周报,技術情報週報,Technology research weekly brief,技術調査の週報
+research.example_price,价格与活动提醒,價格與活動提醒,Price and promotion alerts,価格とキャンペーンの通知
+research.example_description_competitor,每周一汇总竞品的产品、定价与市场动作，附来源链接,每週一彙整競品的產品、定價與市場動作，附上來源連結,"Every Monday, summarize competitor product, pricing, and market moves with source links.",毎週月曜日に競合の製品、価格、市場の動きを出典リンク付きでまとめる
+research.example_description_policy,每天跟踪本行业新发布的政策与权威解读,每天追蹤本產業新發布的政策與權威解讀,Track new industry policies and authoritative analysis every day.,業界の新しい政策と信頼できる解説を毎日追跡する
+research.example_description_release,关注的产品有版本发布或重要公告时提醒我,關注的產品有版本發布或重要公告時提醒我,Notify me when tracked products release a version or publish an important announcement.,追跡中の製品が新バージョンや重要なお知らせを公開したら通知する
+research.example_description_customer,每天汇总指定客户的公开讨论与新闻,每天彙整指定客戶的公開討論與新聞,Summarize public discussions and news about selected customers every day.,指定した顧客に関する公開討論やニュースを毎日まとめる
+research.example_description_technology,每周精选模型、框架与工程实践的实证研究,每週精選模型、框架與工程實踐的實證研究,"Select evidence based research on models, frameworks, and engineering practices each week.",モデル、フレームワーク、エンジニアリング実践に関する実証研究を毎週選ぶ
+research.example_description_price,关注的价格或活动有变化时提醒我,關注的價格或活動有變化時提醒我,Notify me when tracked prices or promotions change.,追跡中の価格やキャンペーンに変更があったら通知する
+research.open_full_report,追问 / 打开完整报告,追問 / 開啟完整報告,Follow up / Open full report,追加質問 / 完全なレポートを開く
+research.task_first_run_message,任务已创建，将在 {time} 首次执行,任務已建立，將於 {time} 首次執行,Task created. Its first run is scheduled for {time}.,タスクを作成しました。初回実行は {time} の予定です。
+research.run_in_progress,任务执行中，过程见下方,任務執行中，過程見下方,Task running. Progress below.,タスクを実行中です。経過は下に表示されます。
+research.stop_run,停止运行,停止執行,Stop run,実行を停止
+email.title,邮箱接入,郵箱接入,Email accounts,メールアカウント
+email.subtitle,绑定个人邮箱后，研究结果可邮件送达；回复研究结果邮件还能继续追问,綁定個人郵箱後，研究結果可郵件送達；回覆研究結果郵件還能繼續追問,Bind a mailbox to receive research results by email and reply to follow up,メールを紐付け、研究結果をメールで受け取り、結果メールに返信して追加質問できます
+email.add,添加邮箱,添加郵箱,Add account,アカウント追加
+email.add_title,添加邮箱账号,添加郵箱帳號,Add email account,メールアカウントを追加
+email.edit_title,编辑邮箱账号,編輯郵箱帳號,Edit email account,メールアカウントを編集
+email.save,保存,儲存,Save,保存
+email.cancel,取消,取消,Cancel,キャンセル
+email.edit,编辑,編輯,Edit,編集
+email.delete,删除,刪除,Delete,削除
+email.default,默认发信邮箱,預設寄信郵箱,Default sending mailbox,既定の送信メール
+email.more,更多,更多,More,その他
+email.code_ready,授权码已配置,授權碼已設定,Auth code set,認証コード設定済み
+email.code_missing,未配置授权码,未設定授權碼,No auth code,認証コード未設定
+email.test,测试连接,測試連線,Test connection,接続テスト
+email.test_success,连接测试成功,測試連線成功,Connection test passed,接続テスト成功
+email.test_failed,连接测试失败,測試連線失敗,Connection test failed,接続テスト失敗
+email.list_failed,获取邮箱账号失败,取得郵箱帳號失敗,Failed to load accounts,アカウントの取得に失敗
+email.pending_list_failed,获取待确认发信失败,取得待確認發信失敗,Failed to load pending sends,保留中の送信取得に失敗
+email.no_accounts,暂无邮箱账号，点击「添加邮箱」开始绑定,尚無郵箱帳號，點擊「添加郵箱」開始綁定,No accounts yet. Click Add account to begin,アカウントがありません。「追加」から登録してください
+email.loading,加载中,載入中,Loading...,読み込み中
+email.add_success,添加邮箱账号成功,添加郵箱帳號成功,Account added,アカウントを追加しました
+email.update_success,更新邮箱账号成功,更新郵箱帳號成功,Account updated,アカウントを更新しました
+email.add_failed,添加邮箱账号失败,添加郵箱帳號失敗,Failed to add account,アカウントの追加に失敗
+email.update_failed,更新邮箱账号失败,更新郵箱帳號失敗,Failed to update account,アカウントの更新に失敗
+email.edit_hint,保存时会用这次填写的内容整体更新这个邮箱；授权码留空则保持原来的授权码不变。,儲存時會用這次填寫的內容整體更新這個郵箱；授權碼留空則保持原本的授權碼不變。,Saving replaces this mailbox with the values entered here; leave the auth code blank to keep the existing one.,保存すると今回の入力内容でこのメールを更新します。認証コードを空にすると既存のコードを維持します。
+email.provider_label,邮箱服务商,郵箱服務商,Email provider,メールプロバイダ
+email.provider.qq,QQ邮箱,QQ郵箱,QQ Mail,QQメール
+email.provider.163,163邮箱,163郵箱,163 Mail,163メール
+email.provider.gmail,Gmail,Gmail,Gmail,Gmail
+email.provider.outlook,Outlook,Outlook,Outlook,Outlook
+email.provider.custom,自定义,自訂,Custom,カスタム
+email.name,显示名称（例如：工作邮箱）,顯示名稱（例如：工作郵箱）,Display name (e.g. Work mail),表示名（例：仕事用メール）
+email.name_placeholder,例如：工作邮箱,例如：工作郵箱,For example Work mail,例 仕事用メール
+email.address,邮箱地址,郵箱地址,Email address,メールアドレス
+email.from_name,发件人显示名,發件人顯示名,From name,差出人名
+email.from_name_placeholder,留空则使用邮箱地址,留空則使用郵箱地址,Leave blank to use the email address,空欄ならメールアドレスを使用
+email.auth_code,授权码,授權碼,Auth code,認証コード
+email.auth_code_required,请输入授权码,請輸入授權碼,Auth code is required,認証コードを入力してください
+email.auth_code_keep,留空则沿用原授权码,留空則沿用原授權碼,Leave blank to keep the original code,空欄なら元の認証コードを保持
+email.auth_code_changed,修改邮箱地址或服务商后需重新填写授权码,修改郵箱地址或服務商後需重新填寫授權碼,Please re-enter the auth code after changing address or provider,アドレスまたはプロバイダ変更後は認証コードを再入力してください
+email.advanced,高级服务器配置,進階伺服器設定,Advanced server settings,詳細サーバー設定
+email.advanced_hint,选择主流服务商后一般无需修改，自定义邮箱请手动填写,選擇主流服務商後一般無需修改，自訂郵箱請手動填寫,Usually no change needed for known providers. Fill in manually for custom,主要プロバイダは通常変更不要です。カスタムは手動入力してください
+email.smtp_host,SMTP 主机,SMTP 主機,SMTP host,SMTPホスト
+email.smtp_port,SMTP 端口,SMTP 連接埠,SMTP port,SMTPポート
+email.smtp_user,发信账号,發信帳號,Sending account,送信アカウント
+email.tls,加密连接 (TLS),加密連線 (TLS),Use TLS,TLSを使用
+email.imap_host,IMAP 主机,IMAP 主機,IMAP host,IMAPホスト
+email.imap_port,IMAP 端口,IMAP 連接埠,IMAP port,IMAPポート
+email.imap_user,收信账号（留空同发信账号）,收信帳號（留空同發信帳號）,Receiving account (blank uses sending account),受信アカウント（空欄なら送信アカウント）
+email.send_enabled,启用发送,啟用發送,Enable sending,送信を有効化
+email.receive_enabled,启用接收,啟用接收,Enable receiving,受信を有効化
+email.is_default,设为默认账号,設為預設帳號,Set as default,デフォルトに設定
+email.send_on,发信已启用,發信已啟用,Sending enabled,送信有効
+email.send_off,发信已停用,發信已停用,Sending disabled,送信無効
+email.receive_on,收信已启用,收信已啟用,Receiving enabled,受信有効
+email.receive_off,收信已停用,收信已停用,Receiving disabled,受信無効
+email.pending_title,待确认发信,待確認發信,Pending sends,保留中の送信
+email.pending_desc,以下邮件等待你确认后发出，确认后该收件人将记为已知联系人,以下郵件等待你確認後發出，確認後該收件人將記為已知聯絡人,These emails await your confirmation. Confirmed recipients become known contacts,以下のメールは確認後に送信されます。確認すると宛先が既知連絡先になります
+email.pending_recipient,收件人：,收件人：,To:,宛先：
+email.no_subject,（无主题）,（無主題）,No subject,（件名なし）
+email.confirm_send,确认发送,確認發送,Confirm send,送信を確認
+email.ignore,忽略,忽略,Ignore,無視
+email.confirmed_msg,已确认发送,已確認發送,Send confirmed,送信を確認しました
+email.ignored_msg,已忽略该待发邮件,已忽略該待發郵件,Send ignored,送信を無視しました
+email.confirm_failed,确认发送失败,確認發送失敗,Failed to confirm send,送信確認に失敗
+email.ignore_failed,忽略失败,忽略失敗,Failed to ignore,無視に失敗
+email.delete_title,删除邮箱账号,刪除郵箱帳號,Delete email account,メールアカウントを削除
+email.delete_confirm,确定删除「{name}」吗？,確定刪除「{name}」嗎？,Delete {name}?,{name}を削除しますか？
+email.delete_ok,确定删除,確定刪除,Delete,削除する
+email.delete_failed,删除失败,刪除失敗,Failed to delete,削除に失敗
+email.auth_code_tip,授权码非登录密码：QQ/163 请在邮箱设置中开启 SMTP/IMAP 后生成应用授权码，Gmail 请使用应用专用密码,授權碼非登入密碼：QQ/163 請在郵箱設定中開啟 SMTP/IMAP 後產生應用程式授權碼，Gmail 請使用應用程式專用密碼,Auth code is not your login password: for QQ/163 enable SMTP/IMAP and generate an app code; for Gmail use an app password,認証コードはログインパスワードではありません：QQ/163 は設定で SMTP/IMAP を有効にしアプリコードを発行、Gmail はアプリパスワードを使用
+email.send_enabled_hint,允许该邮箱发送研究结果与待确认邮件,允許該郵箱傳送研究結果與待確認郵件,Allow this account to send research results and confirmation emails,このアカウントで研究結果と確認メールを送信する
+email.receive_enabled_hint,监听该邮箱收件箱，回复带 [R-报告ID] 的研究邮件可追问,監聽該郵箱收件匣，回覆含 [R-報告ID] 的研究郵件可追問,Watch this inbox; replying to a research email with [R-id] triggers a follow-up,この受信箱を監視し [R-レポートID] 付き研究メールへの返信で追問可能
+email.is_default_hint,新建研究任务时默认选中的发信邮箱,新建研究任務時預設選取的寄信郵箱,Sending mailbox preselected for new research tasks,新規研究タスクで既定で選ばれる送信メール
+research.trigger_source,触发方式,觸發方式,Trigger,実行のきっかけ
+research.trigger_source_schedule,按时间,按時間,On a schedule,時間で実行
+research.trigger_source_email,按邮箱,按郵箱,By email,メールで実行
+research.trigger_source_webhook,按 Webhook,按 Webhook,By Webhook,Webhook で実行
+research.trigger_binding_email,接收邮箱,接收郵箱,Receiving mailbox,受信メール
+research.trigger_binding_email_placeholder,选择接收邮箱,選擇接收郵箱,Choose a receiving mailbox,受信メールを選択
+research.trigger_binding_webhook,接收 Webhook,接收 Webhook,Receiving Webhook,受信 Webhook
+research.trigger_binding_webhook_placeholder,选择接收 Webhook,選擇接收 Webhook,Choose a receiving Webhook,受信 Webhook を選択
+research.trigger_badge_email,邮件触发 · {value},郵件觸發 · {value},Email trigger · {value},メールトリガー · {value}
+research.trigger_badge_webhook,Webhook 触发 · {value},Webhook 觸發 · {value},Webhook trigger · {value},Webhook トリガー · {value}
+research.delivery_strip_inapp,站内信已送达,站內信已送達,In-app notification delivered,アプリ内通知を配信済み
+research.delivery_strip_webhook_hint,已启用 AI 可调用的 Webhook,已啟用 AI 可呼叫的 Webhook,Enabled a Webhook the AI can call,AI が呼び出せる Webhook を有効化済み
+webhook.intro_title,两种 Webhook，用途不同,兩種 Webhook，用途不同,Two kinds of Webhook,2 種類の Webhook
+webhook.intro_desc,接收外部触发：一个调用地址绑定一个任务。供 AI 调用：登记外部接口，由 AI 在研究时按需调用。,接收外部觸發：一個呼叫位址綁定一個任務。供 AI 呼叫：登記外部介面，由 AI 在研究時視需要呼叫。,Receiving: one call URL per task. AI-callable: register an external endpoint the AI uses on demand.,受信：1 つの呼び出し URL に 1 つのタスク。AI 呼び出し：外部エンドポイントを登録し、AI が調査中に必要に応じて呼び出します。
+webhook.inbound_title,接收外部触发,接收外部觸發,Receive external triggers,外部トリガーを受信
+webhook.inbound_add,新建接收地址,新建接收位址,New receiving address,受信アドレスを作成
+webhook.inbound_add_title,新建接收地址,新建接收位址,New receiving address,受信アドレスを新規作成
+webhook.inbound_empty,暂无接收地址。,暫無接收位址。,No receiving addresses yet.,受信アドレスがありません。
+webhook.hook_name,名称,名稱,Name,名前
+webhook.hook_name_required,请输入名称,請輸入名稱,Enter a name,名前を入力してください
+webhook.generate,生成,產生,Create,生成
+webhook.endpoint,调用地址,呼叫位址,Call URL,呼び出し URL
+webhook.copy_endpoint_token,复制调用地址,複製呼叫位址,Copy call URL,呼び出し URL をコピー
+webhook.copy_success,调用地址和 Token 已复制,呼叫位址和 Token 已複製,URL and Token copied,URL とトークンをコピーしました
+webhook.copy_failed,复制失败,複製失敗,Copy failed,コピーに失敗しました
+webhook.reset_token,重置 Token,重設 Token,Reset Token,Token をリセット
+webhook.reset_token_title,重置 Token,重設 Token,Reset Token,Token をリセット
+webhook.reset_token_confirm,旧 Token 立即失效，外部系统需改用新 Token。,舊 Token 立即失效，外部系統需改用新 Token。,The old Token stops working immediately; external systems must use the new one.,旧 Token はただちに無効になります。外部システムは新しい Token を使ってください。
+webhook.reset_token_ok,确定重置,確定重設,Reset,再生成する
+webhook.reset_token_success,访问 Token 已重置,存取 Token 已重設,Access Token reset,アクセストークンを再生成しました
+webhook.reset_token_failed,重置访问 Token 失败,重設存取 Token 失敗,Failed to reset access Token,アクセストークンの再生成に失敗しました
+webhook.bound_task,已绑定任务,已綁定任務,Bound task,紐付け済みタスク
+webhook.unbound,未绑定研究任务,未綁定研究任務,No research task bound,研究タスク未紐付け
+webhook.bind_task,绑定任务,綁定任務,Bind task,タスクを紐付け
+webhook.bind_task_title,绑定任务,綁定任務,Bind task,タスクを紐付ける
+webhook.task_id,研究任务 ID,研究任務 ID,Research task ID,研究タスク ID
+webhook.task_id_required,请输入研究任务 ID,請輸入研究任務 ID,Enter a research task ID,研究タスク ID を入力してください
+webhook.bind,绑定,綁定,Bind,バインド
+webhook.bind_success,任务绑定成功,任務綁定成功,Task bound,タスクをバインドしました
+webhook.bind_failed,任务绑定失败,任務綁定失敗,Failed to bind task,タスクのバインドに失敗しました
+webhook.delete_hook,删除接收地址,刪除接收位址,Delete receiving address,受信アドレスを削除
+webhook.delete_hook_title,删除接收地址,刪除接收位址,Delete receiving address,受信アドレスを削除
+webhook.delete_hook_confirm,确定删除接收地址「{name}」吗？删除后外部调用会失败。,確定刪除接收位址「{name}」嗎？刪除後外部呼叫會失敗。,"Delete the receiving address ""{name}""? External calls will fail afterwards.",受信アドレス「{name}」を削除しますか？削除後の外部呼び出しは失敗します。
+webhook.inbound_list_failed,获取接收地址列表失败,取得接收位址清單失敗,Failed to load receiving addresses,受信アドレス一覧の取得に失敗しました
+webhook.inbound_created,接收地址已生成,接收位址已產生,Receiving address created,受信アドレスを作成しました
+webhook.inbound_create_failed,生成接收地址失败,產生接收位址失敗,Failed to create receiving address,受信アドレスの作成に失敗しました
+webhook.outbound_title,供 AI 主动调用,供 AI 主動呼叫,For the AI to call,AI からの呼び出し用
+webhook.outbound_add,新增 Webhook,新增 Webhook,Add Webhook,Webhook を追加
+webhook.outbound_add_title,新增 Webhook,新增 Webhook,Add Webhook,Webhook を追加
+webhook.outbound_empty,暂无 Webhook。,暫無 Webhook。,No Webhooks yet.,Webhook がありません。
+webhook.tool_name,名称,名稱,Name,名前
+webhook.tool_name_required,请输入名称,請輸入名稱,Enter a name,名前を入力してください
+webhook.method,请求方法,請求方法,Method,リクエストメソッド
+webhook.url,请求地址,請求位址,Request URL,リクエスト URL
+webhook.url_required,请输入请求地址,請輸入請求位址,Enter a request URL,リクエスト URL を入力してください
+webhook.timeout_label,超时（秒）,逾時（秒）,Timeout (sec),タイムアウト（秒）
+webhook.timeout,超时 {sec}s,逾時 {sec}s,Timeout {sec}s,タイムアウト {sec} 秒
+webhook.description,用途说明,用途說明,Purpose,用途
+webhook.description_required,请输入用途说明,請輸入用途說明,Enter a purpose,用途を入力してください
+webhook.param_schema,参数格式,參數格式,Parameter schema,パラメータ形式
+webhook.param_schema_required,请输入参数格式,請輸入參數格式,Enter a parameter schema,パラメータ形式を入力してください
+webhook.example_args_label,调用示例,呼叫範例,Example call,呼び出し例
+webhook.example_args_required,请输入调用示例,請輸入呼叫範例,Enter an example call,呼び出し例を入力してください
+webhook.example_args,示例参数,範例參數,Example arguments,サンプル引数
+webhook.script_lang,请求前脚本语言,請求前腳本語言,Request script language,リクエスト前スクリプト言語
+webhook.script_lang_hint,脚本在请求发出前运行，可读取入参并改写请求头,腳本在請求送出前執行，可讀取入參並改寫請求頭,Runs before each request; reads input and rewrites headers,リクエスト前に実行され、入力を読み取りヘッダーを書き換えます
+webhook.script,请求前脚本,請求前腳本,Request script,リクエスト前スクリプト
+webhook.script_hint,从 stdin 读 JSON（url/method/headers/body/secrets），向 stdout 输出 JSON（headers 必填，body 可选）；stdout 的 headers 会全量替换原请求头,从 stdin 读 JSON（url/method/headers/body/secrets），向 stdout 输出 JSON（headers 必填，body 可选）；stdout 的 headers 会全量替换原请求头,"Read JSON from stdin (url/method/headers/body/secrets), write JSON to stdout (headers required, body optional); stdout headers fully replace the originals",stdin から JSON（url/method/headers/body/secrets）を読み、stdout へ JSON（headers 必須、body 任意）を出力；stdout の headers は元のヘッダーを全て置き換えます
+webhook.script_placeholder,import json; req=json.load(__import__('sys').stdin); print(json.dumps({'headers':{'Content-Type':'application/json'}})),import json; req=json.load(__import__('sys').stdin); print(json.dumps({'headers':{'Content-Type':'application/json'}})),import json; req=json.load(__import__('sys').stdin); print(json.dumps({'headers':{'Content-Type':'application/json'}})),import json; req=json.load(__import__('sys').stdin); print(json.dumps({'headers':{'Content-Type':'application/json'}}))
+webhook.secrets,密钥配置（JSON）,金鑰設定（JSON）,Secrets (JSON),シークレット（JSON）
+webhook.secrets_hint,JSON 对象，运行时经 stdin 传给脚本；不会在接口回显，请勿在别处明文保存,JSON 物件，執行時經 stdin 傳給腳本；不會在介面回顯,JSON object; passed to the script via stdin at runtime; never echoed by the API,JSON オブジェクト。実行時に stdin 経由でスクリプトへ渡されます；API では返されません
+webhook.secrets_placeholder,"{""appkey"":""...""",""app_secret"":""...""}","{""appkey"":""...""",""app_secret"":""...""}","{""appkey"":""...""",""app_secret"":""...""}","{""appkey"":""...""",""app_secret"":""...""}"
+webhook.secrets_invalid,密钥必须是合法的 JSON 对象,金鑰必須是合法的 JSON 物件,Secrets must be a valid JSON object,シークレットは有効な JSON オブジェクトである必要があります
+webhook.script_configured,请求前脚本：{lang},請求前腳本：{lang},Request script: {lang},リクエスト前スクリプト: {lang}
+webhook.last_test,最近测试,最近測試,Last test,最終テスト
+webhook.not_tested,尚未测试,尚未測試,Not tested yet,未テスト
+webhook.test_call,发送测试请求,傳送測試請求,Send test request,テストリクエストを送信
+webhook.test_success,测试调用成功,測試呼叫成功,Test call succeeded,テスト呼び出しに成功しました
+webhook.test_failed,测试调用失败,測試呼叫失敗,Test call failed,テスト呼び出しに失敗しました
+webhook.delete_tool,删除,刪除,Delete,削除
+webhook.delete_tool_title,删除 Webhook,刪除 Webhook,Delete Webhook,Webhook を削除
+webhook.delete_tool_confirm,确定删除 Webhook「{name}」吗？,確定刪除 Webhook「{name}」嗎？,"Delete the Webhook ""{name}""?",Webhook「{name}」を削除しますか？
+webhook.delete,删除,刪除,Delete,削除
+webhook.delete_success,删除成功,刪除成功,Deleted,削除しました
+webhook.delete_failed,删除失败,刪除失敗,Delete failed,削除に失敗しました
+webhook.cancel,取消,取消,Cancel,キャンセル
+webhook.add,新增,新增,Add,追加
+webhook.outbound_list_failed,加载可调用的 Webhook 失败,載入可呼叫的 Webhook 失敗,Failed to load callable Webhooks,呼び出し可能な Webhook の読み込みに失敗しました
+webhook.outbound_created,已新增 Webhook,已新增 Webhook,Webhook added,Webhook を追加しました
+webhook.outbound_create_failed,新增 Webhook 失败,新增 Webhook 失敗,Failed to add Webhook,Webhook の追加に失敗しました
+research.notify_webhook_tool,外部 Webhook（可选）,外部 Webhook（可選）,External Webhook (optional),外部 Webhook（任意）
+research.webhook_tool_hint,允许 AI 在研究时调用 Webhook,允許 AI 在研究時呼叫 Webhook,Let the AI call Webhooks during research,AI が調査中に Webhook を呼び出すことを許可
+research.webhook_tool_hint_tools,选择 Webhook,選擇 Webhook,Choose Webhooks,Webhook を選択
+research.webhook_tool_hint_tools_placeholder,选择 Webhook,選擇 Webhook,Choose Webhooks,Webhook を選択
+research.webhook_tool_hint_hint,AI 按需调用，不是结束后自动推送。,AI 視需要呼叫，不是結束後自動推送。,"Called by the AI when needed, not sent automatically after each run.",AI が必要に応じて呼び出します。実行終了後の自動送信ではありません。
+research.trigger_binding_email_hint,新邮件到达这个邮箱时自动执行；回复结果邮件（保留 [R-报告ID]）可直接追问。,新郵件到達這個郵箱時自動執行；回覆結果郵件（保留 [R-報告ID]）可直接追問。,New mail to this mailbox runs the task. Reply to a result email with the [R-report id] tag to follow up.,このメールに新着があると自動実行されます。結果メールの [R-レポートID] を残して返信すると追加質問できます。
+research.trigger_binding_webhook_hint,收到请求就直接触发本任务。,收到請求就直接觸發本任務。,A request to this Webhook triggers the task directly.,この Webhook へのリクエストでタスクを直接実行します。
+research.webhook_bind_failed,任务已保存，接收地址绑定失败，请重试,任務已儲存，接收位址綁定失敗，請重試,"Task saved, but binding the receiving address failed. Try again.",タスクは保存されましたが、受信アドレスの紐付けに失敗しました。再試行してください。
+research.trigger_loop_risk_email,发信邮箱和接收触发的邮箱相同，结果邮件可能再次触发这个任务。,寄信郵箱和接收觸發的郵箱相同，結果郵件可能再次觸發這個任務。,"The sending and trigger mailboxes are the same, so a result email may trigger this task again.",結果メールの送信元メールが、このタスクをトリガーするメールと同一です。結果メールが再度タスクを起こす可能性があります。
+research.integration_hint,"接入邮箱或 Webhook，用于触发任务与接收结果通知","接入郵箱或 Webhook，用於觸發任務與接收結果通知","Connect email or Webhook to trigger tasks and receive result notifications","メールまたは Webhook を接続してタスクのトリガーと結果通知を受け取る"
+research.webhook_payload_example,请求内容示例,請求內容範例,Example request body,リクエスト本文の例
+research.trigger_auto,自动,自動,Auto,自動
+research.task_first_run_event,任务已创建，收到邮件或 Webhook 请求后自动执行。,任務已建立，收到郵件或 Webhook 請求後自動執行。,Task created. It starts when an email or Webhook request arrives.,タスクを作成しました。メールまたは Webhook リクエストを受信すると自動で実行します。
+research.pending_note,确认后系统会记录你的选择，不会自动执行调查,確認後系統會記錄你的選擇，不會自動執行調查,Confirming records your choice; nothing runs automatically.,確認すると選択内容が記録されます。調査は自動実行されません。
+research.webhook_receive_url,接收地址,接收位址,Receiving URL,受信 URL
+research.webhook_endpoint_label,调用地址,呼叫位址,Call URL,呼び出し URL
+research.webhook_occupied,已被其他任务占用,已被其他任務占用,Used by another task,他のタスクが使用中
+research.webhook_current_task,当前任务,目前任務,This task,このタスク
+research.webhook_unnamed,未命名 Webhook（{id}）,未命名 Webhook（{id}）,Unnamed Webhook ({id}),無名の Webhook（{id}）
+research.timezone_beijing,北京时间 (UTC+8) · Asia/Shanghai,北京時間 (UTC+8) · Asia/Shanghai,Beijing Time (UTC+8) · Asia/Shanghai,北京時間 (UTC+8) · Asia/Shanghai
+research.run_failed_title,执行失败,執行失敗,Run failed,実行に失敗しました
+research.run_step,第 {n} 步 · {tool},第 {n} 步 · {tool},Step {n} · {tool},ステップ {n} · {tool}
+research.run_tool_status_success,成功,成功,Succeeded,成功
+research.run_tool_status_failed,失败,失敗,Failed,失敗
+research.run_tool_status_running,执行中,執行中,Running,実行中
+research.run_tool_status_unknown,未知,未知,Unknown,不明
+research.run_tool_duration,耗时 {sec}s,耗時 {sec}s,Took {sec}s,所要 {sec}s
+research.panel_title,研究结果,研究結果,Research results,調査結果
+research.panel_conclusion,核心结论,核心結論,Key conclusion,主要な結論
+research.panel_impact,影响：,影響：,Impact:,影響：
+research.panel_recommendation,建议：,建議：,Recommendation:,提案：
+research.panel_sources,来源：,來源：,Sources:,出典：
+research.panel_default_report,研究报告,研究報告,Research report,調査レポート
+research.panel_email_sent,结果邮件：已送达 {count} 人,結果郵件：已送達 {count} 人,Result email: delivered to {count},結果メール：{count} 人に送信済み
+research.panel_email_failed,失败 {count} 人（{recipients}）,失敗 {count} 人（{recipients}）,failed for {count} ({recipients}),{count} 人に失敗（{recipients}）
+webhook.token_label,访问 Token,存取 Token,Access Token,アクセストークン
+webhook.token_header_hint,请求头带 X-Webhook-Token: <访问 Token>,請求標頭帶 X-Webhook-Token: <存取 Token>,Header: X-Webhook-Token: <access Token>,ヘッダー：X-Webhook-Token: <アクセストークン>
+webhook.token_header_label,请求头 X-Webhook-Token,請求標頭 X-Webhook-Token,Header X-Webhook-Token,ヘッダー X-Webhook-Token
+settings.title,通用设置,通用設定,General settings,一般設定
+settings.menu_mcp,MCP 接入,MCP 接入,MCP access,MCP 連携
+settings.menu_email,邮箱接入,郵箱接入,Email accounts,メール連携
+settings.menu_webhook,Webhook 接入,Webhook 接入,Webhooks,Webhook 連携
+settings.feature_unavailable,该功能暂未开放,該功能暫未開放,This feature is not available yet,この機能はまだ公開されていません
+settings.coming_soon_detail,该功能即将上线，暂不支持设置,該功能即將上線，暫不支援設定,Coming soon; not configurable yet,近日公開予定です。現在は設定できません
+settings.mcp_card_53ai,53AI Brain,53AI Brain,53AI Brain,53AI Brain
+settings.mcp_card_wecom,企业微信,企業微信,WeCom,WeCom
+settings.mcp_card_wechat,微信,微信,WeChat,WeChat
+settings.mcp_card_feishu,飞书,飛書,Feishu,Feishu
+settings.mcp_desc_53ai,连接你的知识库，让知识成为生产力,連結你的知識庫，讓知識成為生產力,Connect your knowledge base and turn knowledge into productivity,ナレッジベースを接続し、知識を生産力に変える
+settings.mcp_desc_wecom,关联企微机器人，与53AI Agent 高效协作,關聯企微機器人，與53AI Agent 高效協作,Connect a WeCom bot to work with 53AI Agent,WeCom ボットを連携して 53AI Agent と協働
+settings.mcp_desc_wechat,关联微信 ClawBot，化身你的53AI联系人,關聯微信 ClawBot，化身你的53AI聯絡人,Connect WeChat ClawBot as your 53AI contact,WeChat ClawBot を連携して 53AI の連絡先に
+settings.mcp_desc_feishu,关联飞书机器人，在飞书聊天中直接对话,關聯飛書機器人，在飛書聊天中直接對話,Connect a Feishu bot and chat directly in Feishu,Feishu ボットを連携して Feishu 上で直接会話
+settings.mcp_key_load_failed,获取 MCP 密钥失败,取得 MCP 金鑰失敗,Failed to load MCP key,MCP キーの取得に失敗しました
+settings.install_command_copied,安装指令已复制,安裝指令已複製,Install command copied,インストールコマンドをコピーしました
+settings.mcp_key_copied,MCP 密钥已复制,MCP 金鑰已複製,MCP key copied,MCP キーをコピーしました
+settings.reset_mcp_key,重置 MCP 密钥,重設 MCP 金鑰,Reset MCP key,MCP キーを再生成
+settings.reset_mcp_key_confirm,重置后当前密钥将立即失效，确定要重置吗？,重設後目前金鑰將立即失效，確定要重設嗎？,The current key will become invalid immediately. Reset anyway?,再生成すると現在のキーは即座に無効になります。再生成しますか？
+settings.reset_mcp_key_ok,确定重置,確定重設,Reset,再生成する
+settings.mcp_key_reset,MCP 密钥已重置,MCP 金鑰已重設,MCP key reset,MCP キーを再生成しました
+settings.reset_mcp_key_failed,重置 MCP 密钥失败,重設 MCP 金鑰失敗,Failed to reset MCP key,MCP キーの再生成に失敗しました
+settings.install_skill_title,安装包含53AI MCP的Skill,安裝包含53AI MCP的Skill,Install the Skill with 53AI MCP,53AI MCP を含む Skill をインストール
+settings.support_tools,1. 支持主流工具,1. 支援主流工具,1. Supports mainstream tools,1. 主要ツールに対応
+settings.copy_skill_hint,2. 复制以下 Skill 安装指令，发送给 AI 工具即可完成接入,2. 複製以下 Skill 安裝指令，傳送給 AI 工具即可完成接入,2. Copy the Skill install command below and send it to your AI tool to connect,2. 以下の Skill インストールコマンドをコピーし、AI ツールに送信して連携します
+settings.copy_install_command,一键复制安装指令,一鍵複製安裝指令,Copy install command,インストールコマンドをコピー
+settings.view_install_command,查看安装指令,查看安裝指令,View install command,インストールコマンドを表示
+settings.view_my_mcp_key,查看我的MCP密钥,查看我的MCP金鑰,View my MCP key,MCP キーを表示
+settings.my_mcp_key,我的MCP密钥:,我的MCP金鑰:,My MCP key:,MCP キー:
+settings.no_mcp_key,暂无密钥,暫無金鑰,No key yet,キーがありません
+settings.reset,重置,重設,Reset,再生成
+settings.mcp_key_warning,* 请妥善保管MCP密钥，不要分享给他人或提交到公开代码仓库,* 請妥善保管MCP金鑰，不要分享給他人或提交到公開程式碼倉庫,* Keep your MCP key safe; do not share it or commit it to a public repository,* MCP キーは安全に保管し、他人と共有したり公開リポジトリにコミットしたりしないでください
+settings.view_mcp_key_filter,查看我的MCP密钥,查看我的MCP金鑰,View my MCP key,MCP キーを表示
+research.failure_retry_suffix,，已自动重试 {count} 次仍失败,，已自動重試 {count} 次仍失敗, after {count} automatic retries,{count} 回自動再試行しても失敗しました
+research.error_code_line,错误码：{code},錯誤碼：{code},Error code: {code},エラーコード：{code}
+webhook.inbound_subtitle,外部系统调用地址即可触发绑定的任务。,外部系統呼叫位址即可觸發綁定的任務。,External systems call these URLs to trigger the bound task.,外部システムがこの URL を呼び出すと、紐付いたタスクが実行されます。
+webhook.outbound_subtitle,AI 在研究过程中按需调用。,AI 在研究過程中視需要呼叫。,The AI calls these Webhooks during research when needed.,AI は調査中に必要に応じてこれらの Webhook を呼び出します。
+webhook.inbound_add_hint,每个调用地址只能绑定一个任务。,每個呼叫位址只能綁定一個任務。,Each call URL binds to one task.,1 つの呼び出し URL は 1 つのタスクにのみ紐付けられます。
+webhook.hook_name_placeholder,例如：官网表单提交,例如：官網表單提交,e.g. Website form submission,例：公式サイトのフォーム送信
+webhook.task_id_hint,在任务列表的编辑里复制任务 ID。,在任務列表的編輯裡複製任務 ID。,Copy the task ID from Edit in the task list.,タスク一覧の「編集」でタスク ID をコピーできます。
+webhook.task_id_placeholder,粘贴任务 ID,貼上任務 ID,Paste the task ID,タスク ID を貼り付け
+webhook.tool_name_placeholder,例如：同步周报到 CRM,例如：同步週報到 CRM,e.g. Sync the weekly report to CRM,例：週次レポートを CRM に同期する
+webhook.url_placeholder,https://api.example.com/webhook,https://api.example.com/webhook,https://api.example.com/webhook,https://api.example.com/webhook
+webhook.description_placeholder,例如：同步周报到 CRM,例如：同步週報到 CRM,e.g. Sync the weekly report to CRM,例：週次レポートを CRM に同期する
+webhook.param_schema_hint,JSON Schema,JSON Schema,JSON Schema,JSON Schema
+webhook.param_schema_placeholder,"{""type"":""object"",""properties"":{""summary"":{""type"":""string""}}}","{""type"":""object"",""properties"":{""summary"":{""type"":""string""}}}","{""type"":""object"",""properties"":{""summary"":{""type"":""string""}}}","{""type"":""object"",""properties"":{""summary"":{""type"":""string""}}}"
+webhook.example_args_hint,给 AI 的调用示例,給 AI 的呼叫範例,An example call for the AI,AI 向けの呼び出し例
+webhook.example_args_placeholder,"{""summary"":""本周竞品动态已整理完成""}","{""summary"":""本週競品動態已整理完成""}","{""summary"":""This week's competitor updates are ready""}","{""summary"":""今週の競合動向をまとめました""}"
+webhook.test_status_ok,最近测试成功,最近測試成功,Last test succeeded,最終テスト成功
+webhook.test_status_failed,最近测试失败,最近測試失敗,Last test failed,最終テスト失敗

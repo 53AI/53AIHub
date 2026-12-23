@@ -26,7 +26,7 @@ export const CropperDialog = forwardRef<CropperDialogRef, CropperDialogProps>(
       sizeLimit: t("file.size_limit"),
       uploadFailed: t("action.save_failed"),
       cancel: t("action.cancel"),
-      reset: t("action.reset"),
+      reset: t("action_reset"),
       confirm: t("action.confirm"),
       reupload: t("action.reupload"),
       preview: t("action.preview"),

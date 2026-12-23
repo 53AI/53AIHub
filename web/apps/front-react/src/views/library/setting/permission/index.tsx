@@ -10,10 +10,9 @@ import {
 } from "@/components/KMPermission/constant";
 import { EntityDisplay } from "@/components/EntityDisplay";
 import { useLibraryStore, useUserStore } from "@/stores";
-import { Header } from "@/components/Header";
 import { getPublicPath } from "@/utils/config";
 import type { ColumnsType } from "antd/es/table";
-import { SafeImage } from "@km/shared-components-react";
+import { Header, SafeImage } from "@km/shared-components-react";
 
 // Default permissions for library
 const getLibraryDefault = (): PermissionItem[] => [

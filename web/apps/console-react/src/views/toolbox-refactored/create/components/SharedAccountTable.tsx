@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo } from 'react'
 
-import { Button, Table } from 'antd'
+import { Table } from 'antd'
 import { SvgIcon, IconAction } from '@km/shared-components-react'
 import type { ColumnsType } from 'antd/es/table'
 
@@ -82,20 +82,18 @@ function SharedAccountTableInternal({
         title: t('operation'),
         key: 'operation',
         width: 120,
-        align: 'left',
+        align: 'right',
         render: (_, record) => (
-          <div className="flex gap-2">
+          <div className="flex justify-end gap-2">
             <IconAction
-              variant="toolbar"
-              size="compact"
+              variant="row"
               title={t('action.edit')}
               onClick={(e) => handleEdit(e, record)}
             >
               <SvgIcon name="edit" />
             </IconAction>
             <IconAction
-              variant="toolbar"
-              size="compact"
+              variant="row"
               title={t('action_delete')}
               danger
               onClick={(e) => handleDelete(e, record)}
@@ -125,7 +123,6 @@ function SharedAccountTableInternal({
       dataSource={data}
       pagination={false}
       size="small"
-      className="[&_.ant-table-thead>tr>th]:!bg-[#F6F7F8] [&_.ant-table-thead>tr>th]:!h-[60px] [&_.ant-table-thead>tr>th]:!border-none"
       onRow={onRow}
     />
   )

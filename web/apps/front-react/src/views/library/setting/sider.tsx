@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Menu } from "antd";
+import { Menu, Typography } from "antd";
 import { LeftOutlined } from "@ant-design/icons";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useLibraryStore } from "@/stores/modules/library";
@@ -10,6 +10,7 @@ const menuItems = [
   { key: "info", label: "基础信息", icon: "book-one" },
   { key: "permission", label: "成员与权限", icon: "peoples" },
   { key: "api", label: "开放接口", icon: "api" },
+  { key: "storage", label: "存储用量", icon: "database-k" },
   { type: "divider" },
   { key: "recycle", label: "回收站", icon: "delete-one" },
 ];
@@ -55,7 +56,7 @@ export function SettingSider({ className }: SettingSiderProps) {
             className="size-[28px] object-cover text-sm"
           />
         </div>
-        <p className="truncate text-sm">{libraryStore.library?.name}</p>
+        <Typography.Text ellipsis={{ tooltip: libraryStore.library?.name }} className="!block text-sm">{libraryStore.library?.name}</Typography.Text>
       </div>
 
       <h2 className="h-9 flex items-center px-2 mt-5 mb-2.5 text-lg text-[#1D1E1F]">

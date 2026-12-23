@@ -3,7 +3,7 @@
  * Props 分组设计：inputState, fileUpload, mention, skill, ui, slots
  */
 
-import type { ReactNode, CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 // ==================== 基础类型 ====================
 
@@ -19,7 +19,7 @@ export interface FileUploadResult {
 /** 上传文件状态 */
 export interface UploadFile {
   id?: string
-  vid?: string  // 内部标识符
+  vid?: string // 内部标识符
   name: string
   size: number
   mime_type: string
@@ -27,7 +27,7 @@ export interface UploadFile {
   url?: string
   preview_key?: string
   raw?: File
-  error?: string  // 错误信息
+  error?: string // 错误信息
 }
 
 /** @ 提及 - 下拉建议项 */
@@ -108,6 +108,8 @@ export interface FileUploadFeature {
   acceptTypes?: string
   /** 最大文件大小（字节），默认 50MB */
   maxFileSize?: number
+  /** 单次最大上传文件数量 */
+  maxFiles?: number
   /** 是否启用拖拽上传 */
   enableDrag?: boolean
   /** 是否启用粘贴上传 */
@@ -177,7 +179,12 @@ export interface MentionFeature {
   /** 选择文件回调（从外部弹窗选择时） */
   // 扩展第四个参数 wikis:支持动态知识(空间/页面)选中回调,
   // 由 apps/front-react/src/components/Space/dialog.tsx onConfirm 透传。
-  onSelectFiles?: (files: MentionDocItem[], libraries?: any[], spaces?: any[], wikis?: any[]) => void
+  onSelectFiles?: (
+    files: MentionDocItem[],
+    libraries?: any[],
+    spaces?: any[],
+    wikis?: any[]
+  ) => void
   /**
    * 点击 @ 按钮时,chip 插入前调用的回调。
    * 对齐原版 Sender.tsx line 1791 的 afterCalloutMentionInput,

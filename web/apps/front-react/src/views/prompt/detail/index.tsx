@@ -1,15 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useSearchParams } from "react-router-dom";
-import {
-  Button,
-  Tooltip,
-  Empty,
-  Spin,
-  Modal,
-  message,
-  Popover,
-  Divider
-} from "antd";
+import { Button, Tooltip, Empty, Spin, Modal, message, Popover, Divider, Typography } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 import { usePromptStore } from "@/stores/modules/prompt";
 import { useUserStore } from "@/stores/modules/user";
@@ -456,7 +447,7 @@ export function PromptDetailView() {
                       to={`/prompt/${item.prompt_id}`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-sm text-primary truncate">{item.name}</span>
+                        <Typography.Text ellipsis={{ tooltip: item.name }} className="text-sm text-primary">{item.name}</Typography.Text>
                         {(item.group_ids || []).some((id: number) =>
                           (userStore.info?.group_ids || []).includes(id)
                         ) && (

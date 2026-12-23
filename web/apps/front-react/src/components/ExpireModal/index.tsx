@@ -12,7 +12,7 @@ export function ExpireModal({ onRenew }: ExpireModalProps) {
   const [expireDay, setExpireDay] = useState(0)
   const [expireTime, setExpireTime] = useState('')
 
-  const userStore = useUserStore()
+  useUserStore()
 
   const open = (data: { group_name: string; day: number; expire_time: string }) => {
     setGroupName(data.group_name)

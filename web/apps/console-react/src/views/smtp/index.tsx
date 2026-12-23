@@ -1,7 +1,7 @@
 import { Switch, Card, message } from "antd";
 import { useEffect, useState } from "react";
 import { t } from "@/locales";
-import { Header } from "@/components/Header";
+import { Header } from "@km/shared-components-react";
 import { useEnterpriseStore } from "@/stores";
 import EmailForm from "./EmailForm";
 
@@ -14,7 +14,6 @@ export function SMTPPage() {
   const enterpriseStore = useEnterpriseStore();
   const [openEmail, setOpenEmail] = useState(false);
   const [openMobile, setOpenMobile] = useState(false);
-  const [loading, setLoading] = useState(false);
 
   // Load SMTP config
   useEffect(() => {

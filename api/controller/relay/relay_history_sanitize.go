@@ -13,6 +13,10 @@ type relayMessageSanitizationStats struct {
 	MergedPlainMessages       int
 }
 
+func normalizeRelayRole(role string) string {
+	return strings.ToLower(strings.TrimSpace(role))
+}
+
 func (s relayMessageSanitizationStats) HasChanges() bool {
 	return s.DroppedEmptyMessages > 0 ||
 		s.DroppedToolMessages > 0 ||
@@ -31,7 +35,7 @@ func sanitizeRelayMessagesForModel(messages []relay_model.Message) ([]relay_mode
 	stats := relayMessageSanitizationStats{}
 
 	for _, msg := range messages {
-		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		role := normalizeRelayRole(msg.Role)
 		if role == "" {
 			stats.DroppedEmptyMessages++
 			continue
@@ -67,9 +71,8 @@ func sanitizeRelayMessagesForModel(messages []relay_model.Message) ([]relay_mode
 				continue
 			}
 			delete(pendingToolCallIDs, toolCallID)
-			if isRelayMessageEmpty(msg) {
-				stats.DroppedEmptyMessages++
-				continue
+			if msg.Content == nil {
+				msg.Content = ""
 			}
 			cleaned = append(cleaned, msg)
 
@@ -125,13 +128,14 @@ func appendOrMergeRelayMessage(messages []relay_model.Message, msg relay_model.M
 }
 
 func mergeRelayPlainMessages(prev relay_model.Message, next relay_model.Message) (relay_model.Message, bool) {
-	if strings.TrimSpace(prev.Role) == "" || strings.TrimSpace(next.Role) == "" {
+	prevRole, nextRole := normalizeRelayRole(prev.Role), normalizeRelayRole(next.Role)
+	if prevRole == "" || nextRole == "" {
 		return relay_model.Message{}, false
 	}
-	if prev.Role != next.Role {
+	if prevRole != nextRole {
 		return relay_model.Message{}, false
 	}
-	if prev.Role == "tool" {
+	if prevRole == "tool" {
 		return relay_model.Message{}, false
 	}
 	if len(prev.ToolCalls) > 0 || len(next.ToolCalls) > 0 {

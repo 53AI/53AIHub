@@ -1,5 +1,5 @@
 import { message as antdMessage } from 'antd'
-
+import { t as i18nT } from '@/locales'
 import {
   ERROR_MESSAGES,
   RESPONSE_CODE,
@@ -7,11 +7,10 @@ import {
   RESPONSE_DATA_MESSAGE_MAP,
   RESPONSE_MESSAGE_MAP,
   RESPONSE_STATUS,
-  ResponseMessage,
   type ResponseCode,
-  type ResponseStatus,
+  ResponseMessage,
+  type ResponseStatus
 } from './code'
-import { t as i18nT } from '@/locales'
 
 export type TranslateFn = (key: string, params?: Record<string, unknown>) => string
 
@@ -81,6 +80,8 @@ export function handleError(error: ErrorResponse, options?: HandleErrorOptions):
   const data = resData?.data
   let message = resData?.message
 
+  if (code === RESPONSE_CODE.DOMAIN_NOT_BOUND) return Promise.reject(error)
+
   if (error.message === ResponseMessage.Canceled) {
     return Promise.reject(error)
   }
@@ -91,11 +92,15 @@ export function handleError(error: ErrorResponse, options?: HandleErrorOptions):
 
   // 特殊错误：功能不可用/超限（保留 key 以便后续接 i18n）
   if (message === 'feature not available: feature over limit') {
-    showMessage(t(`${featurePrefix}.feature_over_limit`, { functionName: options?.functionName || '' }))
+    showMessage(
+      t(`${featurePrefix}.feature_over_limit`, { functionName: options?.functionName || '' })
+    )
     return Promise.reject(error)
   }
   if (message === 'feature not available: feature not available') {
-    showMessage(t(`${featurePrefix}.feature_not_available`, { functionName: options?.functionName || '' }))
+    showMessage(
+      t(`${featurePrefix}.feature_not_available`, { functionName: options?.functionName || '' })
+    )
     return Promise.reject(error)
   }
 
@@ -147,4 +152,3 @@ export function clearMessageCache(): void {
   messageCache.clear()
   messageTimers.clear()
 }
-

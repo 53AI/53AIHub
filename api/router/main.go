@@ -44,6 +44,8 @@ func SetRouter(router *gin.Engine, buildFS embed.FS) {
 	}
 
 	setStaticImagesRouter(router, buildFS)
+	// Keep this outside /api/images, which is already registered as a StaticFS catch-all.
+	setPresetIconRouter(router, buildFS)
 	setStaticLibsRouter(router, buildFS)
 	SetMCPRouter(router)
 	SetApiRouter(router)

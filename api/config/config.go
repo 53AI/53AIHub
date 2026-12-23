@@ -13,7 +13,7 @@ import (
 )
 
 // Version 硬编码的系统版本号
-var Version = "v0.5.5"
+var Version = "v0.5.8"
 
 var chinaTimeZone = time.FixedZone("UTC+8", 8*60*60)
 
@@ -86,6 +86,7 @@ var RAGSourceWeightWeb = env.Float64("RAG_SOURCE_WEIGHT_WEB", 1.0)
 var RAGSourceFusionRankConstant = env.Int("RAG_SOURCE_FUSION_RANK_CONSTANT", 60)
 var StartTime = formatChinaTime(time.Now(), "2006-01-02 15:04:05")
 var IS_SAAS = env.Bool("IS_SAAS", false)
+var StorageEnforcementEnabled = env.Bool("STORAGE_ENFORCEMENT_ENABLED", false)
 var ENTERPRISE_APPLY_AUTO_APPROVE = env.Bool("ENTERPRISE_APPLY_AUTO_APPROVE", true) // 默认自动批准企业申请
 var ApiHost = env.String("API_HOST", "http://127.0.0.1:3000")
 var SERVER_PORT = env.String("PORT", "3000")
@@ -136,7 +137,13 @@ func RedisIdleTimeoutMinutes() int  { return env.Int("REDIS_IDLE_TIMEOUT_MINUTES
 func RedisMaxConnAgeMinutes() int   { return env.Int("REDIS_MAX_CONN_AGE_MINUTES", 30) }
 
 var MAX_UPLOAD_FILE_SIZE_STRING = env.String("MAX_UPLOAD_FILE_SIZE", "30MB")
-var MAX_UPLOAD_FILE_SIZE, _ = helper.ParseSize(MAX_UPLOAD_FILE_SIZE_STRING)
+var MAX_UPLOAD_FILE_SIZE = func() int64 {
+	size, err := helper.ParseSize(MAX_UPLOAD_FILE_SIZE_STRING)
+	if err != nil || size <= 0 {
+		panic("invalid MAX_UPLOAD_FILE_SIZE: " + MAX_UPLOAD_FILE_SIZE_STRING)
+	}
+	return size
+}()
 
 var CHANNEL_RETRY_TIMES = env.Int64("CHANNEL_RETRY_TIMES", 3)
 var EnforceIncludeUsage = env.Bool("ENFORCE_INCLUDE_USAGE", false)
@@ -322,17 +329,6 @@ var RECORDING_SPOOL_FLUSH_DURATION_MS = env.Int("RECORDING_SPOOL_FLUSH_DURATION_
 
 // Chunk 上传临时存储目录配置（避免多实例跨 tmp 目录互相影响）
 var CHUNK_UPLOAD_TEMP_DIR = env.String("CHUNK_UPLOAD_TEMP_DIR", "")
-
-// Keystone 监控上报配置
-var KEYSTONE_ENABLED = env.Bool("KEYSTONE_ENABLED", false)
-var KEYSTONE_ENDPOINT = env.String("KEYSTONE_ENDPOINT", "")
-var KEYSTONE_INTEGRATION_KEY = env.String("KEYSTONE_INTEGRATION_KEY", "53ai-km")
-var KEYSTONE_SECRET = env.String("KEYSTONE_SECRET", "")
-var KEYSTONE_PRODUCT_KEY = env.String("KEYSTONE_PRODUCT_KEY", "53ai-knowledge-management")
-var KEYSTONE_SERVICE_KEY = env.String("KEYSTONE_SERVICE_KEY", "km-backend")
-var KEYSTONE_ENVIRONMENT_KEY = env.String("KEYSTONE_ENVIRONMENT_KEY", "production")
-var KEYSTONE_TIMEOUT_SECONDS = env.Int("KEYSTONE_TIMEOUT_SECONDS", 5)
-var KEYSTONE_MAX_RETRIES = env.Int("KEYSTONE_MAX_RETRIES", 2)
 
 // getAppDir 获取应用程序所在目录，用于基于可执行文件位置计算数据目录
 func getAppDir() string {

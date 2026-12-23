@@ -23,7 +23,6 @@ import { FileHomeView } from "./file";
 import { ChunkHomeView } from "./chunk";
 
 export function LibraryHomeView() {
-  const params = useParams<{ id: string }>();
   const navigate = useNavigate();
   const library = useLibraryStore((state) => state.library);
   const libraryStore = useLibraryStore();
@@ -89,7 +88,7 @@ export function LibraryHomeView() {
         if (!library?.id) return;
         try {
           await shortcutsStore.addShortcut("library", library.id);
-        } catch (error) {
+        } catch (_error) {
           message.error("添加失败，请重试");
         }
       } else if (command === "remove-shortcut") {
@@ -99,7 +98,7 @@ export function LibraryHomeView() {
             "library",
             library.id,
           );
-        } catch (error) {
+        } catch (_error) {
           message.error(t("action.remove_failed"));
         }
       }

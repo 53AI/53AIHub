@@ -537,23 +537,16 @@ function ResourcePickerInner(
                     current: filterFormRef.current.page,
                     pageSize: filterFormRef.current.pageSize,
                     total: tableTotal,
-                    showSizeChanger: true,
-                    showTotal: (total: number) => `共 ${total} 条`,
+                    showTotal: (total: number) => t("table_footer_text", { total }),
                   }
                 : {
                     current: filterFormRef.current.page,
                     pageSize: filterFormRef.current.pageSize,
-                    showSizeChanger: true,
                   }
             }
           scroll={{ y: "calc(56vh - 64px)" }}
             onChange={handleTableChange}
             components={{
-              header: {
-                cell: (props: any) => (
-                  <th {...props} className="!bg-[#F6F7F8] !border-none" />
-                ),
-              },
               body: {
                 row: (props: any) => {
                   const { className, ...rest } = props;

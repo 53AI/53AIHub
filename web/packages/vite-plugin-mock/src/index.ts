@@ -1,45 +1,47 @@
 import type { Plugin } from 'vite'
-import { handleRequest, registerRoutes, type MockRoute } from './router.js'
 import { commonRoutes } from './mock-data/_common.js'
-import { userRoutes } from './mock-data/user.js'
 import { agentRoutes } from './mock-data/agent.js'
-import { libraryRoutes } from './mock-data/library.js'
-import { conversationRoutes } from './mock-data/conversation.js'
-import { channelRoutes } from './mock-data/channel.js'
-import { fileRoutes } from './mock-data/file.js'
-import { chunkRoutes } from './mock-data/chunk.js'
-import { spaceRoutes } from './mock-data/space.js'
-import { departmentRoutes } from './mock-data/department.js'
-import { promptRoutes } from './mock-data/prompt.js'
-import { notificationRoutes } from './mock-data/notification.js'
-import { permissionRoutes } from './mock-data/permission.js'
-import { navigationRoutes } from './mock-data/navigation.js'
-import { groupRoutes } from './mock-data/group.js'
-import { settingsRoutes } from './mock-data/setting.js'
-import { providerRoutes } from './mock-data/provider.js'
-import { feedbackRoutes } from './mock-data/feedback.js'
-import { enterpriseConfigRoutes } from './mock-data/enterprise-config.js'
 import { aiLinkRoutes } from './mock-data/ai-link.js'
+import { channelRoutes } from './mock-data/channel.js'
 import { chatRoutes } from './mock-data/chat.js'
+import { chunkRoutes } from './mock-data/chunk.js'
+import { conversationRoutes } from './mock-data/conversation.js'
+import { departmentRoutes } from './mock-data/department.js'
+import { enterpriseConfigRoutes } from './mock-data/enterprise-config.js'
 import {
-  uploadRoutes,
-  fileBodyRoutes,
-  platformSettingsRoutes,
-  embeddingRoutes,
-  chunkSettingRoutes,
-  shareRoutes,
-  shortcutRoutes,
-  favoriteRoutes,
-  approvalRoutes,
-  subscriptionRoutes,
-  ragRoutes,
   apiKeyRoutes,
-  systemRoutes,
+  approvalRoutes,
+  chunkSettingRoutes,
+  embeddingRoutes,
+  entityRoutes,
+  favoriteRoutes,
+  fileBodyRoutes,
   messageRoutes,
   orderRoutes,
+  platformSettingsRoutes,
+  ragRoutes,
   searchRoutes,
-  entityRoutes,
+  shareRoutes,
+  shortcutRoutes,
+  subscriptionRoutes,
+  systemRoutes,
+  uploadRoutes
 } from './mock-data/extra.js'
+import { feedbackRoutes } from './mock-data/feedback.js'
+import { fileRoutes } from './mock-data/file.js'
+import { groupRoutes } from './mock-data/group.js'
+import { libraryRoutes } from './mock-data/library.js'
+import { navigationRoutes } from './mock-data/navigation.js'
+import { notificationRoutes } from './mock-data/notification.js'
+import { permissionRoutes } from './mock-data/permission.js'
+import { promptRoutes } from './mock-data/prompt.js'
+import { providerRoutes } from './mock-data/provider.js'
+import { settingsRoutes } from './mock-data/setting.js'
+import { skillRoutes } from './mock-data/skill.js'
+import { spaceRoutes } from './mock-data/space.js'
+import { storageRoutes } from './mock-data/storage.js'
+import { userRoutes } from './mock-data/user.js'
+import { handleRequest, type MockRoute, registerRoutes } from './router.js'
 
 export interface MockPluginOptions {
   /** Enable/disable the plugin (default: true when loaded) */
@@ -59,7 +61,7 @@ export function vitePluginMock(options: MockPluginOptions = {}): Plugin {
     enabled = true,
     routes: customRoutes = [],
     prefixes = ['/api', '/v1'],
-    verbose = true,
+    verbose = true
   } = options
 
   return {
@@ -73,6 +75,7 @@ export function vitePluginMock(options: MockPluginOptions = {}): Plugin {
           ...userRoutes,
           ...agentRoutes,
           ...libraryRoutes,
+          ...storageRoutes,
           ...conversationRoutes,
           ...channelRoutes,
           ...fileRoutes,
@@ -90,6 +93,7 @@ export function vitePluginMock(options: MockPluginOptions = {}): Plugin {
           ...enterpriseConfigRoutes,
           ...aiLinkRoutes,
           ...chatRoutes,
+          ...skillRoutes,
           ...uploadRoutes,
           ...fileBodyRoutes,
           ...platformSettingsRoutes,
@@ -107,7 +111,7 @@ export function vitePluginMock(options: MockPluginOptions = {}): Plugin {
           ...orderRoutes,
           ...searchRoutes,
           ...entityRoutes,
-          ...customRoutes,
+          ...customRoutes
         ]
         registerRoutes(allRoutes)
         registered = true
@@ -135,7 +139,7 @@ export function vitePluginMock(options: MockPluginOptions = {}): Plugin {
 
         next()
       })
-    },
+    }
   }
 }
 

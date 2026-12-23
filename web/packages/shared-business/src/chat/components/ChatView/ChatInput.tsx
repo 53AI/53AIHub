@@ -1,23 +1,18 @@
-import { memo, useCallback } from "react";
-import { Sender } from "@km/hub-ui-x-react";
-import { SvgIcon } from "@km/shared-components-react";
-import { useTranslation } from "../../i18n";
-import type {
-  ChatInputSlots,
-  ChatInputProps,
-  InputStateFeature,
-  SendData,
-} from "./types";
+import { Sender } from '@km/hub-ui-x-react'
+import { SvgIcon } from '@km/shared-components-react'
+import { memo, useCallback } from 'react'
+import { useTranslation } from '../../i18n'
+import type { ChatInputProps, ChatInputSlots, InputStateFeature, SendData } from './types'
 
 // 重新导出,保持 ChatInput.tsx 旧导入路径兼容
-export type { ChatInputSlots, ChatInputProps, InputStateFeature, SendData };
+export type { ChatInputSlots, ChatInputProps, InputStateFeature, SendData }
 
 const DEFAULTS = {
   history: { enabled: true },
   newConversation: { enabled: true },
   fileUpload: { enabled: false },
-  inputState: { disabled: false, stopDisabled: false, disabledReason: undefined },
-} as const;
+  inputState: { disabled: false, stopDisabled: false, disabledReason: undefined }
+} as const
 
 function ChatInputInner({
   inputValue,
@@ -35,55 +30,58 @@ function ChatInputInner({
   actionPosition,
   senderPlaceholder,
   placeholder,
-  boxClassName = "",
+  boxClassName = ''
 }: ChatInputProps) {
-  const { t } = useTranslation();
+  const { t } = useTranslation()
 
   // 解构分组属性，提供默认值
-  const historyEnabled = history?.enabled ?? DEFAULTS.history.enabled;
-  const newConversationEnabled = newConversation?.enabled ?? DEFAULTS.newConversation.enabled;
-  const fileUploadEnabled = fileUpload?.enabled ?? DEFAULTS.fileUpload.enabled;
+  const historyEnabled = history?.enabled ?? DEFAULTS.history.enabled
+  const newConversationEnabled = newConversation?.enabled ?? DEFAULTS.newConversation.enabled
+  const fileUploadEnabled = fileUpload?.enabled ?? DEFAULTS.fileUpload.enabled
   const {
     disabled = DEFAULTS.inputState.disabled,
     stopDisabled = DEFAULTS.inputState.stopDisabled,
-    disabledReason,
-  } = inputState ?? {};
+    disabledReason
+  } = inputState ?? {}
 
   // 回调
-  const onHistoryOpen = history?.onOpen;
-  const onNewConversationClick = newConversation?.onCreate;
+  const onHistoryOpen = history?.onOpen
+  const onNewConversationClick = newConversation?.onCreate
 
   // 文件上传配置
-  const enableUpload = fileUploadEnabled;
-  const enableDragUpload = fileUpload?.enableDrag;
-  const allowMultiple = fileUpload?.allowMultiple;
-  const allowSendWithFiles = fileUpload?.allowSendWithFiles;
-  const acceptTypes = fileUpload?.acceptTypes;
-  const maxFileSize = fileUpload?.maxFileSize;
-  const httpRequest = fileUpload?.request;
-  const enablePasteUpload = fileUpload?.enablePaste;
+  const enableUpload = fileUploadEnabled
+  const enableDragUpload = fileUpload?.enableDrag
+  const allowMultiple = fileUpload?.allowMultiple
+  const allowSendWithFiles = fileUpload?.allowSendWithFiles
+  const acceptTypes = fileUpload?.acceptTypes
+  const maxFileSize = fileUpload?.maxFileSize
+  const maxFiles = fileUpload?.maxFiles
+  const httpRequest = fileUpload?.request
+  const enablePasteUpload = fileUpload?.enablePaste
 
   // 插槽
-  const renderLeftButtons = slots?.leftButtons;
-  const renderLeftExtras = slots?.renderLeftExtras;
-  const senderInnerSlots = slots?.senderSlots;
+  const renderLeftButtons = slots?.leftButtons
+  const renderLeftExtras = slots?.renderLeftExtras
+  const senderInnerSlots = slots?.senderSlots
 
   const handleSend = useCallback(
     (data: SendData | string, files?: any[]) => {
-      onSend(data, files);
+      onSend(data, files)
     },
     [onSend]
-  );
+  )
 
   // 合并 sender 内部 slots:调用方提供的 linkList / mentionDropdown / skillDropdown 等,
   // 与 ChatInput 自身的 renderLeftExtras 合并到 extrasLeft
   const mergedSenderSlots = {
     ...(senderInnerSlots ?? {}),
-    extrasLeft: renderLeftExtras ?? senderInnerSlots?.extrasLeft,
-  };
+    extrasLeft: renderLeftExtras ?? senderInnerSlots?.extrasLeft
+  }
 
   return (
-    <div className={`pb-5 sticky z-10 bottom-0 bg-white ${boxClassName || "w-11/12 md:w-4/5 max-w-[1200px]"} mx-auto`}>
+    <div
+      className={`pb-5 sticky z-10 bottom-0 bg-white ${boxClassName || 'w-11/12 md:w-4/5 max-w-[1200px]'} mx-auto`}
+    >
       <div className="flex gap-2 mb-2.5">
         {renderLeftButtons?.()}
 
@@ -95,7 +93,7 @@ function ChatInputInner({
             onClick={onHistoryOpen}
           >
             <SvgIcon name="history" size={16} />
-            {t("chat.history_conversation")}
+            {t('chat.history_conversation')}
           </div>
         )}
 
@@ -105,7 +103,7 @@ function ChatInputInner({
             onClick={onNewConversationClick}
           >
             <SvgIcon name="plus" size={16} />
-            {t("chat.new_conversation")}
+            {t('chat.new_conversation')}
           </div>
         )}
       </div>
@@ -116,7 +114,12 @@ function ChatInputInner({
         onSend={handleSend}
         onStop={onStop}
         loading={isStreaming}
-        placeholder={(disabled && disabledReason) || senderPlaceholder || placeholder || t("chat.input_placeholder")}
+        placeholder={
+          (disabled && disabledReason) ||
+          senderPlaceholder ||
+          placeholder ||
+          t('chat.input_placeholder')
+        }
         // 透传 mention / skill(由 ChatContainer 按 agent_usage 注入)
         mention={mention}
         skill={skill}
@@ -124,18 +127,19 @@ function ChatInputInner({
         inputState={{
           disabled,
           stopDisabled,
-          disabledReason,
+          disabledReason
         }}
         // fileUpload 分组
         fileUpload={{
           enabled: enableUpload,
           acceptTypes,
           maxFileSize,
+          maxFiles,
           allowMultiple,
           allowSendWithFiles,
           enableDrag: enableDragUpload,
           enablePaste: enablePasteUpload,
-          request: httpRequest,
+          request: httpRequest
         }}
         // ui 分组
         ui={actionPosition ? { actionPosition } : undefined}
@@ -147,14 +151,12 @@ function ChatInputInner({
           {disabledReason}
         </div>
       )} */}
-      <div className="text-center text-xs text-gray-400 mt-2">
-        {t("chat.ai_disclaimer")}
-      </div>
+      <div className="text-center text-xs text-gray-400 mt-2">{t('chat.ai_disclaimer')}</div>
     </div>
-  );
+  )
 }
 
-const ChatInput = memo(ChatInputInner);
-ChatInput.displayName = "ChatInput";
+const ChatInput = memo(ChatInputInner)
+ChatInput.displayName = 'ChatInput'
 
-export default ChatInput;
+export default ChatInput

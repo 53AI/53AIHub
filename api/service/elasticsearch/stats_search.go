@@ -1,6 +1,10 @@
 package elasticsearch
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/53AI/53AIHub/model"
+)
 
 // StatsSearchResult 统计检索命中文件
 type StatsSearchResult struct {
@@ -14,14 +18,14 @@ type StatsSearchResult struct {
 // SearchStats 统计计数检索：multi_match 匹配 file_name^3 + content，
 // track_total_hits 取全量命中数（total），用于"多少个文件提到X"类问题。
 // ES 不可用时调用方应走 SQL 兜底；本方法假定 client 可用。
-func (s *FileNameSearchService) SearchStats(query string, libraryIDs []int64, limit int) (int64, []StatsSearchResult, error) {
+func (s *FileNameSearchService) SearchStats(eid int64, query string, libraryIDs []int64, fileIDs []int64, limit int) (int64, []StatsSearchResult, error) {
 	if s == nil || s.client == nil {
 		return 0, nil, fmt.Errorf("ES client 不可用")
 	}
 	if limit <= 0 {
 		limit = 10
 	}
-	q := buildStatsSearchQuery(query, libraryIDs)
+	q := buildStatsSearchQuery(eid, query, libraryIDs, fileIDs)
 	results, total, err := s.executeSearch(q, 0, limit)
 	if err != nil {
 		return 0, nil, err
@@ -33,9 +37,9 @@ func (s *FileNameSearchService) SearchStats(query string, libraryIDs []int64, li
 	return total, out, nil
 }
 
-// buildStatsSearchQuery 统计检索 query：multi_match(file_name^3, content) + 库过滤。
+// buildStatsSearchQuery 统计检索 query：multi_match(file_name^3, content) + 文件类型/删除态/企业/库/文件过滤。
 // 返回纯 map，便于单测（不连真 ES）。
-func buildStatsSearchQuery(query string, libraryIDs []int64) map[string]interface{} {
+func buildStatsSearchQuery(eid int64, query string, libraryIDs []int64, fileIDs []int64) map[string]interface{} {
 	match := map[string]interface{}{
 		"multi_match": map[string]interface{}{
 			"query":  query,
@@ -43,17 +47,24 @@ func buildStatsSearchQuery(query string, libraryIDs []int64) map[string]interfac
 			"type":   "phrase",
 		},
 	}
-	q := map[string]interface{}{
-		"query":            match,
-		"track_total_hits": true,
+	filters := []map[string]interface{}{
+		{"term": map[string]interface{}{"type": model.FILE_TYPE_FILE}},
+		{"term": map[string]interface{}{"is_deleted": false}},
+		{"term": map[string]interface{}{"eid": eid}},
 	}
 	if len(libraryIDs) > 0 {
-		q["query"] = map[string]interface{}{
+		filters = append(filters, map[string]interface{}{"terms": map[string]interface{}{"library_id": libraryIDs}})
+	}
+	if len(fileIDs) > 0 {
+		filters = append(filters, map[string]interface{}{"terms": map[string]interface{}{"file_id": fileIDs}})
+	}
+	return map[string]interface{}{
+		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
 				"must":   match,
-				"filter": []map[string]interface{}{{"terms": map[string]interface{}{"library_id": libraryIDs}}},
+				"filter": filters,
 			},
-		}
+		},
+		"track_total_hits": true,
 	}
-	return q
 }

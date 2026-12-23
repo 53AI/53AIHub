@@ -13,6 +13,7 @@ import (
 
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/storage"
+	"github.com/53AI/53AIHub/config"
 	db_model "github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/hub_adaptor/custom"
 	"github.com/gin-gonic/gin"
@@ -55,10 +56,10 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 		return nil, errors.New("request is nil")
 	}
 	request.User = a.meta.Config.UserID
-	return ConvertRequest(*request, a.meta, a.CustomConfig), nil
+	return ConvertRequest(*request, a.meta, a.CustomConfig, config.GetEID(c)), nil
 }
 
-func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, customConfig *custom.CustomConfig) *Request {
+func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, customConfig *custom.CustomConfig, eid int64) *Request {
 	modelName := "bot-" + strings.TrimPrefix(meta.ActualModelName, "bot-")
 	channelID := meta.ChannelId
 	conversationID := customConfig.ConversationId
@@ -98,7 +99,7 @@ func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, cus
 					continue
 				}
 
-				uoloadFile := contentObj.GetUploadFile()
+				uoloadFile := contentObj.GetUploadFile(eid)
 				if uoloadFile == nil {
 					logger.SysError("file not found")
 					continue

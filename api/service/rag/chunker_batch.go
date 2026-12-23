@@ -32,6 +32,7 @@ func (s *ChunkerService) BatchUpdateSegments(eid int64, fileID int64, req BatchS
 
 	// 触发后处理任务
 	s.triggerBatchPostProcessingTasks(fileID, result)
+	NotifyRAGChunkChange(context.Background(), eid, fileID, "knowledge_batch_updated")
 
 	return result, nil
 }

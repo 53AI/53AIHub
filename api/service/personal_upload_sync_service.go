@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/common/storage"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/elasticsearch"
 	"gorm.io/gorm"
@@ -32,6 +33,21 @@ func (s *PersonalUploadSyncService) SyncUploadedFile(ctx context.Context, userID
 	}
 	if uploadFile.ID <= 0 {
 		return nil, fmt.Errorf("upload file id is required")
+	}
+
+	// 转正：若文件仍在聊天临时目录，搬到正式路径并更新 UploadFile.Key。
+	// 只有对象存储实现 ObjectMover（OSS）时才搬运；本地存储无需搬运。
+	if model.IsChatTempKey(uploadFile.Key) {
+		if mover, ok := storage.StorageInstance.(storage.ObjectMover); ok {
+			destKey := model.GetFileKey(uploadFile.PreviewKey, s.Eid, userID)
+			if err := mover.MoveObject(uploadFile.Key, destKey); err != nil {
+				return nil, fmt.Errorf("转正搬运临时文件失败: %w", err)
+			}
+			uploadFile.Key = destKey
+			if err := model.DB.Model(&model.UploadFile{}).Where("id = ?", uploadFile.ID).Update("key", destKey).Error; err != nil {
+				return nil, fmt.Errorf("更新转正文件 Key 失败: %w", err)
+			}
+		}
 	}
 
 	_, library, err := s.personalSpaceService.EnsurePersonalWorkspace(ctx, userID)

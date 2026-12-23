@@ -58,7 +58,6 @@ export default function SkillDetail() {
     init: initSkillEdit,
     hasAnyChanges,
     isCurrentFileDirty,
-    batchSaveAll,
   } = useSkillEditStore();
 
   // 初始化
@@ -577,6 +576,7 @@ export default function SkillDetail() {
       >
         <SkillBasicInfo
           value={editBasicInfo}
+          defaultIconUrl={DEFAULT_LOGO}
           onChange={setEditBasicInfo}
           t={t}
         />

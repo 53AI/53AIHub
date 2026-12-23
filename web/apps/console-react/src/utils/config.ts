@@ -42,7 +42,8 @@ export const includeKm: boolean = getConfigValue('includeKm', 'VITE_INCLUDE_KM',
 export const img_host = `${api_host}/api/images`
 export const lib_host = `${api_host}/api/libs`
 
-export const isOpLocal: boolean = true
+export const isOpLocal: boolean =
+  getConfigValue('isOpLocalEnv', 'VITE_PLATFORM', 'km') === 'op-local'
 
 export const isPrivatePrem: boolean =
   getConfigValue('isPrivatePrem', 'VITE_PRIVATE_PREM', 'false') === 'true'

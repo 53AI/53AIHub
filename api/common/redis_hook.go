@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,12 +23,24 @@ func (redisDebugHook) BeforeProcess(ctx context.Context, cmd redis.Cmder) (conte
 	return context.WithValue(ctx, redisStartKey{}, time.Now()), nil
 }
 
+func redisCmdKey(cmd redis.Cmder) string {
+	args := cmd.Args()
+	if len(args) < 2 {
+		return ""
+	}
+	if s, ok := args[1].(string); ok {
+		return s
+	}
+	return fmt.Sprint(args[1])
+}
+
 func (redisDebugHook) AfterProcess(ctx context.Context, cmd redis.Cmder) error {
+	start, _ := ctx.Value(redisStartKey{}).(time.Time)
+	cost := time.Since(start)
 	if !config.DebugRedisEnabled {
 		return nil
 	}
-	start, _ := ctx.Value(redisStartKey{}).(time.Time)
-	logRedisCmd(ctx, cmd.Name(), cmd.Args(), cmd.Err(), time.Since(start))
+	logRedisCmd(ctx, cmd.Name(), cmd.Args(), cmd.Err(), cost)
 	return nil
 }
 
@@ -36,11 +49,15 @@ func (redisDebugHook) BeforeProcessPipeline(ctx context.Context, cmds []redis.Cm
 }
 
 func (redisDebugHook) AfterProcessPipeline(ctx context.Context, cmds []redis.Cmder) error {
-	if !config.DebugRedisEnabled || len(cmds) == 0 {
+	if len(cmds) == 0 {
 		return nil
 	}
 	start, _ := ctx.Value(redisStartKey{}).(time.Time)
-	logRedisCmd(ctx, cmds[0].Name()+" pipeline", nil, nil, time.Since(start))
+	cost := time.Since(start)
+	if !config.DebugRedisEnabled {
+		return nil
+	}
+	logRedisCmd(ctx, cmds[0].Name()+" pipeline", nil, nil, cost)
 	return nil
 }
 

@@ -72,7 +72,7 @@ export function changeHubxLanguage(locale: string) {
 }
 
 // 导出 t 函数，供组件使用
-export const t = (key: string, options?: any): string => {
+export const t = (key: string, _options?: any): string => {
   return translate(key);
 };
 

@@ -1,5 +1,4 @@
 import { md5 } from '@km/shared-utils'
-
 import { auth_key } from '@/utils/config'
 
 const DEFAULT_AUTH_KEY = auth_key

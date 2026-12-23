@@ -17,6 +17,9 @@ func (s *ChunkerService) chunkBySentences(parsed *ParsedContent, maxLength int, 
 		return contents
 	}(), "\n\n")
 
+	if allContent == "" {
+		allContent = parsed.Content
+	}
 	sentences := s.splitIntoSentences(allContent)
 	var chunks []DocumentChunk
 	var currentChunk strings.Builder

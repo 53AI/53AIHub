@@ -63,7 +63,7 @@ export function PromptConfigTab({
                   {t('prompt.content')}
                 </div>
                 <div className="flex items-center gap-1">
-                  <Tooltip placement="top" title={t('action.copy')}>
+                  <Tooltip placement="top" title={t('action_copy')}>
                     <span
                       className="text-[#182B50] px-1 cursor-pointer"
                       onClick={(e) => {

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/common/ctxkey"
@@ -256,6 +257,7 @@ type LLMDeltaCollector struct {
 	decisionValue            string
 	shouldEmitLLMDelta       bool
 	llmDeltaContentQueued    int
+	llmDeltaReasoningQueued  int
 	passthroughMode          bool
 	seenFirstContent         bool
 	upstreamSeq              int64
@@ -664,7 +666,7 @@ func (w *LLMDeltaCollector) processSSEEvent(event string) {
 		if delta.ReasoningContent != nil && *delta.ReasoningContent != "" {
 			w.reasoningContent.WriteString(*delta.ReasoningContent)
 			if w.shouldEmitLLMDelta {
-				w.queueLLMDelta(*delta.ReasoningContent, "reasoning")
+				w.queueReasoningContentLLMDelta()
 			}
 		}
 		w.recordStreamToolCalls(delta.ToolCalls)
@@ -674,11 +676,15 @@ func (w *LLMDeltaCollector) processSSEEvent(event string) {
 	// Ordinary planning streams into process.step. Discussion planning buffers
 	// undecided text until tool calls or completion, to avoid showing the same
 	// answer in the reasoning pane and again in outer choices.
+	// Agentic RAG planning streams native reasoning_content live into process.step
+	// while speculatively holding a short content prefix:
+	// - if tool_calls arrive, the prelude flushes into process.step (never leaks to outer answer);
+	// - if content grows into a real answer (no tool_calls), it commits immediately to live outer passthrough.
 	if !w.seenFirstContent && hasVisibleContent && !w.hasToolCall {
 		contentChunk := *delta.Content
 		if w.shouldRoutePlanningToProcess() {
 			w.seenFirstContent = true
-			if !w.shouldBufferDiscussionPlanningContent() {
+			if !w.shouldBufferPlanningAnswer() && !w.shouldHoldAgenticPlanningContent() {
 				w.enableLLMDeltaIfNeeded("planning_phase")
 			}
 		} else if w.shouldDelayPassthroughForDecision(contentChunk) {
@@ -691,12 +697,20 @@ func (w *LLMDeltaCollector) processSSEEvent(event string) {
 			return
 		}
 	} else if !w.seenFirstContent && hasReasoningContent && !w.hasToolCall {
-		if !w.shouldBufferDiscussionPlanningContent() {
+		if w.shouldHoldAgenticPlanningContent() {
+			if w.llmDeltaReasoningQueued == 0 {
+				w.pendingLastFlush["reasoning"] = time.Time{}
+			}
+			w.reasoningContent.WriteString(*delta.ReasoningContent)
+			w.queueReasoningContentLLMDelta()
+			return
+		}
+		if !w.shouldBufferPlanningAnswer() {
 			w.enableLLMDeltaIfNeeded("internal_reasoning")
 		}
 	}
 
-	// 常规内容处理（已有 tool_call 或 llm_delta 已启用）
+	// 常规内容处理（已有 tool_call 或 llm_delta 已启用或处于试探缓冲中）
 	if delta.Content != nil && *delta.Content != "" {
 		chunk := *delta.Content
 		w.content.WriteString(chunk)
@@ -711,8 +725,8 @@ func (w *LLMDeltaCollector) processSSEEvent(event string) {
 	}
 	if delta.ReasoningContent != nil && *delta.ReasoningContent != "" {
 		w.reasoningContent.WriteString(*delta.ReasoningContent)
-		if w.shouldEmitLLMDelta {
-			w.queueLLMDelta(*delta.ReasoningContent, "reasoning")
+		if w.shouldEmitLLMDelta || w.shouldHoldAgenticPlanningContent() {
+			w.queueReasoningContentLLMDelta()
 		}
 	}
 
@@ -724,6 +738,9 @@ func (w *LLMDeltaCollector) processSSEEvent(event string) {
 		// An explicit DONE at the start of a discussion planning turn commits
 		// the model to its final answer. Reveal content in outer SSE immediately.
 		w.switchBufferedContentToPassthroughLocked("decision_done")
+	} else if w.shouldCommitRAGBufferedAnswer() {
+		w.flushPendingDeltas(true)
+		w.switchBufferedContentToPassthroughLocked("rag_answer_commit")
 	}
 }
 
@@ -773,6 +790,11 @@ func (w *LLMDeltaCollector) switchBufferedContentToPassthroughLocked(trigger str
 		return
 	}
 	logger.Debugf(w.ctx, "【技能运行】最终正文切换透传: trigger=%s, content_len=%d", trigger, len(visible))
+	if isFastRAGPlanningTurn(w.c) {
+		// 前缀已通过正文与引用校验，保留与下一分片衔接的空格和 Markdown 换行。
+		w.startPassthrough(string(raw))
+		return
+	}
 	w.switchToPassthrough(string(raw))
 }
 
@@ -960,8 +982,8 @@ func (w *LLMDeltaCollector) enableLLMDeltaIfNeeded(trigger string) {
 	if w.visibleContent.Len() > 0 {
 		w.queueVisibleContentLLMDelta()
 	}
-	if !wasEnabled && w.reasoningContent.Len() > 0 {
-		w.queueLLMDelta(w.reasoningContent.String(), "reasoning")
+	if w.reasoningContent.Len() > 0 {
+		w.queueReasoningContentLLMDelta()
 	}
 	// logger.Debugf(w.ctx,
 	// 	"【技能运行】启用 llm_delta: trigger=%s, decision=%s, has_tool_call=%v, content_len=%d, reasoning_len=%d",
@@ -977,7 +999,28 @@ func (w *LLMDeltaCollector) queueVisibleContentLLMDelta() {
 	w.llmDeltaContentQueued = len(visible)
 }
 
+func (w *LLMDeltaCollector) queueReasoningContentLLMDelta() {
+	reasoning := w.reasoningContent.String()
+	if reasoning == "" || w.llmDeltaReasoningQueued >= len(reasoning) {
+		return
+	}
+	w.queueLLMDelta(reasoning[w.llmDeltaReasoningQueued:], "reasoning")
+	w.llmDeltaReasoningQueued = len(reasoning)
+}
+
 const discussionPlanningBufferContentContextKey = "agent_discussion_planning_buffer_content"
+const fastRAGAnswerContextKey = "agent_fast_rag_answer"
+
+func isFastRAGPlanningTurn(c *gin.Context) bool {
+	return c != nil && c.GetBool(fastRAGAnswerContextKey) && !c.GetBool(discussionPlanningBufferContentContextKey) &&
+		c.GetInt("agent_loop_turn") == 1 && getAgentStreamPhase(c) == agentStreamPhasePlanning
+}
+
+// 若随后收到工具调用，收集器会把暂存内容转入过程步骤。探讨的 DONE 协议仍单独处理。
+func (w *LLMDeltaCollector) shouldBufferPlanningAnswer() bool {
+	return w.shouldBufferDiscussionPlanningContent() ||
+		(!w.hasToolCall && w.shouldRoutePlanningToProcess() && isFastRAGPlanningTurn(w.c))
+}
 
 func (w *LLMDeltaCollector) shouldBufferDiscussionPlanningContent() bool {
 	if !w.shouldRoutePlanningToProcess() || w.c == nil {
@@ -990,6 +1033,60 @@ func (w *LLMDeltaCollector) shouldBufferDiscussionPlanningContent() bool {
 
 func (w *LLMDeltaCollector) shouldRoutePlanningToProcess() bool {
 	return isInternalAgentStreamTurn(w.c) && getAgentStreamPhase(w.c) == agentStreamPhasePlanning
+}
+
+// shouldHoldAgenticPlanningContent 在 Agentic RAG 规划轮中对正文 content 启用短前缀试探缓冲：
+// 1. 若随后到达 tool_calls，短过渡语自动归入 process.step (llm_delta)，不污染外层最终正文；
+// 2. 若无 tool_calls 且正文呈现真实最终回答形态，则立即切入外层真流式透传，消除额外整轮重答。
+func (w *LLMDeltaCollector) shouldHoldAgenticPlanningContent() bool {
+	if !w.shouldRoutePlanningToProcess() || w.c == nil || w.hasToolCall || w.shouldEmitLLMDelta {
+		return false
+	}
+	return w.c.GetBool(agenticRAGModeContextKey)
+}
+
+func (w *LLMDeltaCollector) shouldCommitRAGBufferedAnswer() bool {
+	if w.passthroughMode || w.hasToolCall || w.shouldEmitLLMDelta {
+		return false
+	}
+	const minStructuredRunes = 48
+	if isFastRAGPlanningTurn(w.c) {
+		// 控制标签已被过滤或仍在拼接时，原始正文和可见正文的长度不同。
+		if !w.shouldRoutePlanningToProcess() || w.decisionResolved || w.upstreamLastFinishReason != "" ||
+			w.content.Len() != w.visibleContent.Len() {
+			return false
+		}
+		// 快速检索保留短过渡语，等首个有效引用闭合后再切换。
+		visible := w.visibleContent.String()
+		return strings.ContainsAny(visible, "]】") && utf8.RuneCountInString(strings.TrimSpace(visible)) >= minStructuredRunes &&
+			hasValidSourcedAnswer(w.c, visible)
+	}
+	if !w.shouldHoldAgenticPlanningContent() {
+		return false
+	}
+	// 无任何检索来源时暂缓提前提交，让主循环先完成超纲策略判定；
+	// 但 WorkAI 按需检索模式允许零检索直接流式回答，不阻塞首帧透传。
+	if !w.c.GetBool(agenticRAGOptionalModeContextKey) {
+		if reg := getRequestSourceRegistryIfPresent(w.c); reg != nil && reg.Count() == 0 {
+			return false
+		}
+	}
+	visible := strings.TrimSpace(w.visibleContent.String())
+	if visible == "" {
+		return false
+	}
+	runes := utf8.RuneCountInString(visible)
+	if runes >= 120 {
+		return true
+	}
+	if runes >= minStructuredRunes && (strings.Contains(visible, "\n\n") ||
+		strings.Contains(visible, "\n#") ||
+		strings.Contains(visible, "\n|") ||
+		strings.Contains(visible, "[Source:") ||
+		strings.HasPrefix(visible, "#")) {
+		return true
+	}
+	return false
 }
 
 // PromoteBufferedContentToLLMDelta covers fallback tool calls encoded in
@@ -1010,6 +1107,14 @@ func (w *LLMDeltaCollector) PromoteBufferedContentToLLMDelta(trigger string) {
 }
 
 func (w *LLMDeltaCollector) switchToPassthrough(currentDataContent string) {
+	sanitized, ok := sanitizeDecisionPassthroughDataContent(currentDataContent)
+	if !ok {
+		sanitized = ""
+	}
+	w.startPassthrough(sanitized)
+}
+
+func (w *LLMDeltaCollector) startPassthrough(currentDataContent string) {
 	if w.passthroughMode {
 		return
 	}
@@ -1018,12 +1123,9 @@ func (w *LLMDeltaCollector) switchToPassthrough(currentDataContent string) {
 	SetUpStreamResponseHeaders(w.c)
 	w.sseBuffer.Reset()
 	if currentDataContent != "" {
-		if sanitizedDataContent, ok := sanitizeDecisionPassthroughDataContent(currentDataContent); ok {
-			w.ResponseWriter.Write([]byte("data: " + sanitizedDataContent + "\n\n"))
-			// 切换那一拍的 chunk 也要 track 到 passthroughContent，否则首段会丢失，
-			// 导致 mirrorAgentRunFinalResponse 写入的 answer 不完整。
-			w.trackPassthroughContent("data: " + sanitizedDataContent)
-		}
+		w.ResponseWriter.Write([]byte("data: " + currentDataContent + "\n\n"))
+		// 首段也要计入历史和最终快照。
+		w.trackPassthroughContent("data: " + currentDataContent)
 	}
 	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
@@ -1180,6 +1282,15 @@ func shouldFinalizeDiscussionPlanningAnswer(c *gin.Context, agent *model.Agent, 
 		!isDiscussionAgentAuthorized(agent) || !upstreamComplete || hasToolCalls {
 		return false
 	}
+	return hasValidSourcedAnswer(c, content)
+}
+
+func shouldFinalizeFastRAGAnswer(c *gin.Context, content, finishReason string, upstreamComplete, hasToolCalls bool) bool {
+	return isFastRAGPlanningTurn(c) && upstreamComplete && !hasToolCalls &&
+		(finishReason == "" || finishReason == "stop") && hasValidSourcedAnswer(c, content)
+}
+
+func hasValidSourcedAnswer(c *gin.Context, content string) bool {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" || trimmed != sanitizeFinalAssistantContent(trimmed) {
 		return false
@@ -2822,19 +2933,24 @@ func buildToolSetForSkill(ctx context.Context, skillDef *skill.Skill) []relay_mo
 }
 
 func buildGlobalToolSet(ctx context.Context) []relay_model.Tool {
-	toolDef, err := tools.GetToolDefinition("web_fetch")
-	if err != nil {
-		logger.Warnf(ctx, "Tool definition not found for '%s': %v", "web_fetch", err)
-		return nil
+	globalNames := []string{"web_fetch", "email"}
+	result := make([]relay_model.Tool, 0, len(globalNames))
+	for _, name := range globalNames {
+		toolDef, err := tools.GetToolDefinition(name)
+		if err != nil {
+			logger.Warnf(ctx, "Tool definition not found for '%s': %v", name, err)
+			continue
+		}
+		result = append(result, relay_model.Tool{
+			Type: "function",
+			Function: relay_model.Function{
+				Name:        toolDef.Function.Name,
+				Description: toolDef.Function.Description,
+				Parameters:  toolDef.Function.Parameters,
+			},
+		})
 	}
-	return []relay_model.Tool{{
-		Type: "function",
-		Function: relay_model.Function{
-			Name:        toolDef.Function.Name,
-			Description: toolDef.Function.Description,
-			Parameters:  toolDef.Function.Parameters,
-		},
-	}}
+	return result
 }
 
 func injectGlobalTools(toolsList *[]relay_model.Tool, ctx context.Context) {
@@ -3003,6 +3119,13 @@ func (g *agentRunTerminalGuard) FinalizeUnhandled() {
 		"agent_loop_incomplete",
 		"Agent loop exited without recording a terminal status",
 	)
+}
+
+// Disarm 在请求透明回退到其他执行轨（如 Agentic RAG 首轮回退标准 RAG）时解除终态兜底，避免误标失败。
+func (g *agentRunTerminalGuard) Disarm() {
+	if g != nil {
+		g.finalized = true
+	}
 }
 
 // runAgentLoop executes the tool use loop for the agent
@@ -3283,6 +3406,20 @@ func runAgentLoop(c *gin.Context, requestCtx context.Context, agent *model.Agent
 	emptyProviderCorrectionAttempted := false
 	finalAnswerOnly := nextStreamPhase == agentStreamPhaseAnswering
 	terminalCompletion := false
+	isAgenticRAGMode := c.GetBool(agenticRAGModeContextKey)
+	isAgenticOptionalMode := c.GetBool(agenticRAGOptionalModeContextKey)
+	knowledgeSearchTurns := 0
+	finalAnswerToolRejectCount := 0
+	maxKnowledgeSearchTurns := effectiveAgenticSearchTurns(agenticRAGMaxSearchTurns(), maxTurns)
+	outOfRangeContinueApplied := false
+	var agenticAttachmentTypes []string
+	if rawAttachments, exists := c.Get(agenticRAGAttachmentTypesContextKey); exists {
+		agenticAttachmentTypes, _ = rawAttachments.([]string)
+	}
+	var knowledgeToolRuntime tools.KnowledgeToolRuntime
+	if rawRuntime, exists := c.Get(agenticRAGRuntimeContextKey); exists {
+		knowledgeToolRuntime, _ = rawRuntime.(tools.KnowledgeToolRuntime)
+	}
 agentLoop:
 	for turnCount < maxTurns {
 		// Reserve the last available model turn for a user-facing answer. A tool-
@@ -3340,13 +3477,32 @@ agentLoop:
 				Content: discussionPlanningPrompt(c, agent, chatRequest),
 			})
 		}
-		if nextStreamPhase == agentStreamPhaseAnswering {
+		if finalAnswerOnly || nextStreamPhase == agentStreamPhaseAnswering {
+			nextStreamPhase = agentStreamPhaseAnswering
+			c.Set(agentStreamPhaseContextKey, nextStreamPhase)
 			currentRequest.Tools = nil
-			currentRequest.Messages = append([]relay_model.Message(nil), chatRequest.Messages...)
-			currentRequest.Messages = append(currentRequest.Messages, relay_model.Message{
-				Role:    "system",
-				Content: "现在进入最终答复阶段。只输出给用户的最终答案：不要调用任何工具，不要继续规划，不要复述内部思考过程，也不要输出 <decision> 控制标签。回答必须为信息点标注引用编号，格式固定为半角 [Source:x-y]，即使回答偏好要求口语化，也必须保留引用编号，禁止使用全角括号【】。",
-			})
+			baseMessages := chatRequest.Messages
+			// 终答阶段（Agentic 达到检索上限，或任一模式下模型在终答轮仍违规吐出 tool_calls）
+			// 将历史 assistant(tool_calls) 与 role="tool" 压平为纯文本证据上下文，
+			// 彻底打破模型依赖历史工具调用协议的续写惯性，避免空转耗尽 maxTurns。
+			if finalAnswerOnly && (isAgenticRAGMode || finalAnswerToolRejectCount > 0) {
+				if isAgenticRAGMode && runStartMsgCount <= len(baseMessages) {
+					baseMessages = finalKnowledgeMessages(ctx, baseMessages, getRequestSourceRegistryIfPresent(c), executionChannel, requestModel, messageStatus.OriginalQuestion, runStartMsgCount)
+				} else {
+					baseMessages = flattenMessagesForToolFreeFinalAnswer(baseMessages)
+				}
+			}
+			// 研究类技能以 JSON 为交付物，注入“人话摘要 + 引用编号”提示会带偏输出，
+			// 让它退化为中文说明而非 SKILL.md 要求的纯 JSON；此处跳过该提示。
+			if shouldInjectFinalAnswerHint(agent.AgentUsage, getCurrentSkillName()) {
+				currentRequest.Messages = append([]relay_model.Message(nil), baseMessages...)
+				currentRequest.Messages = append(currentRequest.Messages, relay_model.Message{
+					Role:    "system",
+					Content: "现在进入最终答复阶段。只输出给用户的最终答案：不要调用任何工具，不要继续规划，不要复述内部思考过程，也不要输出 <decision> 控制标签。回答必须为信息点标注引用编号，格式固定为半角 [Source:x-y]，即使回答偏好要求口语化，也必须保留引用编号，禁止使用全角括号【】。",
+				})
+			} else {
+				currentRequest.Messages = append([]relay_model.Message(nil), baseMessages...)
+			}
 			// 进入最终答复阶段时，重置流式收集器缓冲，确保最终答复不被上一轮工具调用的过渡语覆盖 (R8 修复)
 			if collectorAny, exists := c.Get("stream_response_collector"); exists {
 				if col, ok := collectorAny.(*StreamResponseCollector); ok && col != nil {
@@ -3446,6 +3602,29 @@ agentLoop:
 					logger.Infof(ctx, "【技能运行】LLM请求期间检测到取消，结束 agent run: request_id=%s, turn=%d", requestID, turnCount)
 					runMetrics.fail("cancelled")
 					runFinalizer.Finalize(model.AgentRunStatusCancelled, "cancelled", "User requested cancellation")
+					return
+				}
+			}
+			// Agentic RAG 首轮自愈：企业自配渠道若不支持 tool_calls 或 vision，
+			// 以“是否已输出正式回答正文”判断回退资格（忽略前置 message_id 首帧和 process.step），
+			// 写入 30 分钟负缓存并透明回退至 Track 1 标准检索。
+			if turnCount == 1 && isAgenticRAGMode && !hasAgenticAnswerOutputStarted(c, deltaCollector) {
+				if rag.IsToolCallsUnsupportedError(0, errResp.Error.Message) {
+					rag.MarkModelCapabilityUnsupported(agent.Eid, channelID, requestModel, rag.ModelCapabilityToolCalls)
+					logger.Warnf(ctx, "【模型能力】渠道%d模型%s不支持工具调用，已自动降级为标准检索并缓存30分钟（err=%s）",
+						channelID, requestModel, errResp.Error.Message)
+					c.Set(agenticRAGFallbackToFastContextKey, true)
+					c.Set(agenticRAGFallbackReasonContextKey, "tool_calls_unsupported")
+					runFinalizer.Disarm()
+					return
+				}
+				if rag.IsVisionUnsupportedError(0, errResp.Error.Message) {
+					rag.MarkModelCapabilityUnsupported(agent.Eid, channelID, requestModel, rag.ModelCapabilityVision)
+					logger.Warnf(ctx, "【模型能力】渠道%d模型%s不支持图片输入，已自动降级为前置视觉提取+标准检索并缓存30分钟（err=%s）",
+						channelID, requestModel, errResp.Error.Message)
+					c.Set(agenticRAGFallbackToFastContextKey, true)
+					c.Set(agenticRAGFallbackReasonContextKey, "vision_unsupported")
+					runFinalizer.Disarm()
 					return
 				}
 			}
@@ -3666,6 +3845,13 @@ agentLoop:
 
 		choice := openaiResp.Choices[0]
 		streamComplete := !streamIntermediate || (deltaCollector != nil && deltaCollector.IsUpstreamComplete())
+		// 快速检索正文已对外发送，不能追加另一轮回答，也不能把截断的正文当作完整终答。
+		fastRAGAnswerStarted := isFastRAGPlanningTurn(c) && deltaCollector != nil && deltaCollector.IsPassthrough()
+		if fastRAGAnswerStarted && len(choice.Message.ToolCalls) == 0 && choice.FinishReason != "" && choice.FinishReason != "stop" {
+			runMetrics.fail("provider_stream_incomplete")
+			runFinalizer.Finalize(model.AgentRunStatusFailed, "provider_stream_incomplete", "fast RAG answer ended without a normal stop")
+			return
+		}
 		assistantResponse := normalizeAssistantResponse(choice.Message, reasoningStr, choice.FinishReason, streamComplete)
 		if streamIntermediate && deltaCollector != nil && shouldBlockIncompleteAssistantResponse(assistantResponse) {
 			logger.Warnf(ctx, "【技能运行】上游流未完成，拒绝解释或执行部分响应: request_id=%s, turn=%d, tool_calls=%d, content_chars=%d",
@@ -3694,12 +3880,32 @@ agentLoop:
 		// choice.Message is relay_model.Message which should have ToolCalls
 		message := choice.Message
 		if finalAnswerOnly && len(message.ToolCalls) > 0 {
-			logger.Warnf(ctx, "【技能运行】完成模式拒绝额外工具调用: request_id=%s, turn=%d, tool_calls=%d", requestID, turnCount, len(message.ToolCalls))
+			logger.Warnf(ctx, "【技能运行】完成模式拒绝额外工具调用: request_id=%s, turn=%d, tool_calls=%d, reject_count=%d",
+				requestID, turnCount, len(message.ToolCalls), finalAnswerToolRejectCount+1)
 			message.ToolCalls = nil
 			choice.Message.ToolCalls = nil
-			appendAgentAssistantMessage(c, chatRequest, message, reasoningStr)
-			chatRequest.Messages = append(chatRequest.Messages, relay_model.Message{Role: "system", Content: "最终答复阶段不允许调用工具。请直接返回非空最终答复。"})
-			continue
+			assistantResponse.ToolCalls = nil
+			candidateContent := strings.TrimSpace(sanitizeFinalAssistantContent(assistantResponse.Content))
+			if candidateContent == "" {
+				if str, ok := message.Content.(string); ok {
+					candidateContent = strings.TrimSpace(sanitizeFinalAssistantContent(str))
+				}
+			}
+			if candidateContent == "" {
+				finalAnswerToolRejectCount++
+				if finalAnswerToolRejectCount > 1 {
+					loopStop = &agentLoopStop{
+						Code:    "final_answer_tool_loop",
+						Message: "模型在最终答复阶段重复尝试调用工具且未生成正文，已停止重试。请调整问题后重试。",
+					}
+					logger.Warnf(ctx, "【技能运行】终答阶段去工具压平后仍连续违规调用工具，主动中止避免空转: request_id=%s, turn=%d", requestID, turnCount)
+					break agentLoop
+				}
+				nextStreamPhase = agentStreamPhaseAnswering
+				continue
+			}
+			logger.Infof(ctx, "【技能运行】完成模式已剥离多余工具调用并直接交付已有正文: request_id=%s, turn=%d, content_chars=%d",
+				requestID, turnCount, len(candidateContent))
 		}
 
 		// === Decision-based branching ===
@@ -3715,7 +3921,8 @@ agentLoop:
 		} else {
 			contentStr = fmt.Sprintf("%v", message.Content)
 		}
-		if contentStr != "" && contentStr != "<nil>" {
+		// 仅在非工具调用轮次记录可见正文作为硬停止兜底，避免把工具调用前的规划过渡语（如“我先查看...”）误当最终答复吐给用户。
+		if len(message.ToolCalls) == 0 && len(assistantResponse.ToolCalls) == 0 && contentStr != "" && contentStr != "<nil>" {
 			candidate := sanitizeAssistantContentForToolCalls(contentStr)
 			if candidate != "" {
 				lastVisibleAssistantContent = candidate
@@ -3734,7 +3941,8 @@ agentLoop:
 		if decision != nil {
 			switch decision.Decision {
 			case DecisionDone:
-				if shouldStartAgentFinalAnswerTurn(nextStreamPhase, finalAnswerOnly) {
+				if !fastRAGAnswerStarted && shouldStartAgentFinalAnswerTurn(nextStreamPhase, finalAnswerOnly) &&
+					shouldForceExtraFinalAnswerTurn(agent.AgentUsage, getCurrentSkillName()) {
 					appendAgentAssistantMessage(c, chatRequest, message, reasoningStr)
 					finalAnswerOnly = true
 					nextStreamPhase = agentStreamPhaseAnswering
@@ -3780,7 +3988,7 @@ agentLoop:
 						passthroughAnswer, _ = sanitizeAndValidateAnswer(c, passthroughAnswer)
 						if strings.TrimSpace(passthroughAnswer) == "" {
 							if collectedAnswer, collectedReasoning := getCollectedStreamResponseContent(c); strings.TrimSpace(collectedAnswer) != "" {
-								passthroughAnswer = collectedAnswer
+								passthroughAnswer, _ = sanitizeAndValidateAnswer(c, collectedAnswer)
 								if strings.TrimSpace(collectedReasoning) != "" && passthroughReasoning == "" {
 									passthroughReasoning = collectedReasoning
 								}
@@ -3798,6 +4006,7 @@ agentLoop:
 
 						// 持久化 message.delta（让 subscribe 也能看到逐段内容）
 						for _, delta := range passthroughDeltas {
+							delta = sanitizeThoughtContent(delta)
 							mirrorAgentRunTimelineEventAsync(c, messageStatus.RequestId, model.AgentRunEventMessageDelta, map[string]interface{}{
 								"choices": []map[string]interface{}{
 									{
@@ -4171,8 +4380,9 @@ agentLoop:
 				choice.Message.Content = sanitizedContent
 			}
 
+			suppressGenericToolSteps := knowledgeToolRuntime != nil && areAllKnowledgeRetrievalToolCalls(message.ToolCalls)
 			// Notify client (if streaming)
-			if chatRequest.Stream {
+			if chatRequest.Stream && !suppressGenericToolSteps {
 				// Send tool execution start step with skill name
 				skillDisplayName := getCurrentSkillName()
 				if skillDisplayName == "" {
@@ -4205,7 +4415,16 @@ agentLoop:
 				pipelinePreflight = newRelayToolPreflightPolicy(getCurrentSkillName(), getInjectedToolNames(), sessionFileVersions, runMetrics.incToolDedupHit)
 			}
 
+			var preExecutedKnowledge []preExecutedKnowledgeToolResult
+			if len(message.ToolCalls) > 1 && knowledgeToolRuntime != nil && areAllKnowledgeRetrievalToolCalls(message.ToolCalls) {
+				preExecutedKnowledge = executeKnowledgeToolCallsConcurrently(ctx, message.ToolCalls, knowledgeToolRuntime)
+			}
+			var turnHasKnowledgeTool bool
+
 			for toolCallIndex, toolCall := range message.ToolCalls {
+				if isKnowledgeRetrievalToolName(toolCall.Function.Name) {
+					turnHasKnowledgeTool = true
+				}
 				runMetrics.incToolCall()
 				functionName := toolCall.Function.Name
 				argsStr := toolCall.Function.Arguments
@@ -4213,6 +4432,10 @@ agentLoop:
 				toolStatus := model.ToolCallStatusSuccess
 				toolErrorMsg := ""
 				toolCallRecordID := int64(0)
+				knowledgeRoundsBefore := int64(0)
+				if rt, ok := knowledgeToolRuntime.(*relayKnowledgeToolRuntime); ok && rt != nil {
+					knowledgeRoundsBefore = rt.SearchRounds()
+				}
 
 				logger.Debugf(ctx, "【工具执行】开始执行工具: turn=%d, skill=%s, tool=%s", turnCount, getCurrentSkillName(), functionName)
 				if isReadOnlyRelayToolName(functionName) {
@@ -4377,6 +4600,12 @@ agentLoop:
 					}
 
 					toolCtx := buildSkillToolContext(ctx, messageStatus, conversationSandboxID, toolSessionID, agent.Eid, agent.AgentID, config.GetUserId(c))
+					toolCtx = tools.WithWebSearchHandler(toolCtx, newRelayWebSearchHandler(c, agent, chatRequest, messageStatus))
+					toolCtx = tools.WithEmailHandler(toolCtx, newRelayEmailHandler(c))
+					if knowledgeToolRuntime != nil {
+						toolCtx = tools.WithKnowledgeToolRuntime(toolCtx, knowledgeToolRuntime)
+					}
+
 					toolCtx = tools.WithAgentSuccessRateFeatureFlags(toolCtx, tools.AgentSuccessRateFeatureFlags{
 						Enabled: featureFlags.EnhancementsEnabled, ReadContinuation: featureFlags.ReadContinuation,
 						EditV2: featureFlags.EditV2, EditNormalizedMatch: featureFlags.EditNormalizedMatch,
@@ -4391,6 +4620,10 @@ agentLoop:
 					// adapter, preserving the raw result for the existing SSE and file
 					// persistence paths below.
 					executeParsedTool := func(executionCtx context.Context, parsedArgs map[string]interface{}) (*tools.ToolResult, error) {
+						if preExecutedKnowledge != nil && toolCallIndex < len(preExecutedKnowledge) {
+							pre := preExecutedKnowledge[toolCallIndex]
+							return pre.result, pre.err
+						}
 						if oversizedWriteRecovered {
 							path, _ := parsedArgs["path"].(string)
 							content, _ := parsedArgs["content"].(string)
@@ -4474,7 +4707,13 @@ agentLoop:
 						toolErrorMsg = err.Error()
 					} else {
 						output = toolResult.Output
-						if featureFlags.UnifiedToolResult && pipelineResult != nil {
+						if knowledgeToolRuntime != nil && isKnowledgePreview(functionName, output) {
+							// 已按证据分配输入预算，不能再按通用工具的字节上限裁掉中间分片。
+							llmOutput = output
+							if featureFlags.UnifiedToolResult && pipelineResult != nil {
+								llmOutput = agentcore.MarshalToolResultEnvelope(pipelineResult, 0)
+							}
+						} else if featureFlags.UnifiedToolResult && pipelineResult != nil {
 							llmOutput = agentcore.MarshalToolResultEnvelope(pipelineResult, toolOutputDefaultMaxCharsForLLM)
 							if envelope := agentcore.BuildToolResultEnvelope(pipelineResult, toolOutputDefaultMaxCharsForLLM); envelope.Meta["truncated"] == true {
 								runMetrics.incToolResultTruncated()
@@ -4517,6 +4756,16 @@ agentLoop:
 							fileNames := make([]string, 0, len(dedupedOutputFiles))
 							for _, outputFile := range dedupedOutputFiles {
 								fileNames = append(fileNames, outputFile.FileName)
+								// 研究技能把结构化结果写进沙箱 output/*.json；聊天答复可能被
+								// token 上限截断，这里把完整 JSON 通过共用 Context 交给 runner。
+								if isResearchSkillRun(agent.AgentUsage, getCurrentSkillName()) && isResearchResultFileName(outputFile.FileName) {
+									decoded, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(outputFile.Content))
+									if decodeErr == nil {
+										setResearchResultJSON(c, outputFile.FileName, string(decoded))
+										logger.Infof(ctx, "【技能运行】研究 Agent 已写入交付文件：已接收（技能%s，文件%s，%d字节）",
+											getCurrentSkillName(), outputFile.FileName, len(decoded))
+									}
+								}
 							}
 							if len(skippedNames) > 0 {
 								logger.Debugf(ctx, "【沙盒】跳过重复输出文件: turn=%d, skill=%s, skipped_count=%d, file_names=%v",
@@ -4607,7 +4856,7 @@ agentLoop:
 				}
 
 				// Send tool result step immediately
-				if chatRequest.Stream {
+				if chatRequest.Stream && !suppressGenericToolSteps {
 					skillDisplayName := getCurrentSkillName()
 					if skillDisplayName == "" {
 						skillDisplayName = "工具"
@@ -4632,6 +4881,40 @@ agentLoop:
 					} else {
 						recordProcessStepForHistory(ctx, config.GetEID(c), messageStatus, messageStatus.RequestId, toolResultStep)
 					}
+				} else if chatRequest.Stream && suppressGenericToolSteps && (toolStatus == model.ToolCallStatusFailed || resultExitCode != 0 || err != nil) {
+					// 若知识工具在参数校验或分发层即失败（未进入 runtime 发出步骤），主动补发一条可见的失败步骤，避免静默吞掉失败原因。
+					runtimeEmittedStep := false
+					if preExecutedKnowledge != nil {
+						runtimeEmittedStep = true
+					} else if rt, ok := knowledgeToolRuntime.(*relayKnowledgeToolRuntime); ok && rt != nil && rt.SearchRounds() > knowledgeRoundsBefore {
+						runtimeEmittedStep = true
+					}
+					if !runtimeEmittedStep && messageStatus != nil && messageStatus.StepSender != nil {
+						errDetail := strings.TrimSpace(toolErrorMsg)
+						if errDetail == "" && err != nil {
+							errDetail = err.Error()
+						}
+						if errDetail == "" {
+							errDetail = strings.TrimSpace(output)
+						}
+						if errDetail == "" {
+							errDetail = fmt.Sprintf("工具 %s 执行失败", functionName)
+						}
+						stepCode := STEP_KNOWLEDGE_SEARCH
+						stepTitle := fmt.Sprintf("检索工具 %s 执行失败", functionName)
+						if functionName == "read_document_section" {
+							stepCode = STEP_DOCUMENT_READ
+							stepTitle = "文档精读执行失败"
+						}
+						messageStatus.StepSender.SendEndStep(stepCode, stepTitle, map[string]interface{}{
+							"call_id":       fmt.Sprintf("kb_err_%s", toolCall.Id),
+							"tool_name":     functionName,
+							"hit_count":     0,
+							"error_count":   1,
+							"search_errors": []string{errDetail},
+							"error":         errDetail,
+						})
+					}
 				}
 
 				// Append Tool Message
@@ -4652,7 +4935,7 @@ agentLoop:
 				}
 			}
 
-			if chatRequest.Stream {
+			if chatRequest.Stream && !suppressGenericToolSteps {
 				skillDisplayName := getCurrentSkillName()
 				if skillDisplayName == "" {
 					skillDisplayName = "工具"
@@ -4678,24 +4961,66 @@ agentLoop:
 				})
 			}
 
-			if hint := toolLoopState.ObserveTurn(turnHasReadOnlyTool, turnHasMutatingTool, len(turnOutputFiles) > 0); hint != "" && repeatedToolLoopHint == "" {
-				repeatedToolLoopHint = hint
+			if !isAgenticRAGMode && shouldInjectReadOnlyStreakHint(agent.AgentUsage, getCurrentSkillName()) {
+				if hint := toolLoopState.ObserveTurn(turnHasReadOnlyTool, turnHasMutatingTool, len(turnOutputFiles) > 0); hint != "" && repeatedToolLoopHint == "" {
+					repeatedToolLoopHint = hint
+				}
 			}
+			if isAgenticRAGMode && turnHasKnowledgeTool {
+				knowledgeSearchTurns++
+				if knowledgeSearchTurns >= maxKnowledgeSearchTurns {
+					sourceCount := 0
+					if reg := getRequestSourceRegistryIfPresent(c); reg != nil {
+						sourceCount = reg.Count()
+					}
+					if sourceCount == 0 && !isAgenticOptionalMode {
+						action, payload := evaluateAgenticOutOfRangeAction(agent, messageStatus, agenticAttachmentTypes, 0)
+						if action == "fixed" {
+							if messageStatus != nil && messageStatus.StepSender != nil {
+								messageStatus.StepSender.SendOutOfRangeReply()
+							}
+							handleOutOfRangeReply(c, chatRequest, agent, payload, requestID, relayMode, messageStatus)
+							runFinalizer.Finalize(model.AgentRunStatusCompleted, "", "")
+							return
+						}
+						if action == "continue" && payload != "" && !outOfRangeContinueApplied {
+							outOfRangeContinueApplied = true
+							applyOutOfRangeContinuePrompt(chatRequest, payload)
+							logger.Infof(ctx, "【Agentic检索】无证据触发超纲继续生成模式，已注入兜底提示词")
+						}
+					}
+					finalAnswerOnly = true
+					nextStreamPhase = agentStreamPhaseAnswering
+					chatRequest.Messages = append(chatRequest.Messages, relay_model.Message{
+						Role:    "system",
+						Content: "System Note: 已收集足够轮次的检索资料，请不要再调用检索工具，直接基于已获取的 [Source:x-y] 证据给出完整准确的最终回答；缺少关键条件时指出需核实的事实，避免描述检索过程。",
+					})
+					logger.Infof(ctx, "【Agentic检索】达到检索轮次上限，切换至最终答复阶段：request_id=%s, rounds=%d", requestID, knowledgeSearchTurns)
+				}
+			}
+			hadRetryHint := false
 			if repeatedToolFailureHint != "" {
-				chatRequest.Messages = append(chatRequest.Messages, relay_model.Message{
-					Role:    "system",
-					Content: repeatedToolFailureHint,
-				})
-				logger.Warnf(ctx, "Injected repeated sandbox tool failure hint: %s", repeatedToolFailureHint)
+				hadRetryHint = true
+				if !finalAnswerOnly {
+					chatRequest.Messages = append(chatRequest.Messages, relay_model.Message{
+						Role:    "system",
+						Content: repeatedToolFailureHint,
+					})
+					logger.Warnf(ctx, "Injected repeated sandbox tool failure hint: %s", repeatedToolFailureHint)
+				}
 			}
 			if repeatedToolLoopHint != "" {
-				chatRequest.Messages = append(chatRequest.Messages, relay_model.Message{
-					Role:    "system",
-					Content: repeatedToolLoopHint,
-				})
-				logger.Warnf(ctx, "Injected repeated tool loop hint: %s", repeatedToolLoopHint)
+				hadRetryHint = true
+				if !finalAnswerOnly {
+					chatRequest.Messages = append(chatRequest.Messages, relay_model.Message{
+						Role:    "system",
+						Content: repeatedToolLoopHint,
+					})
+					logger.Warnf(ctx, "Injected repeated tool loop hint: %s", repeatedToolLoopHint)
+				}
+				// 单轮生效，消费后清空，防止后续所有轮次被永久锁定在 planning 阶段或重复注入。
+				repeatedToolLoopHint = ""
 			}
-			nextStreamPhase = turnOutcome.NextStreamPhase()
 			if featureFlags.CompletionPolicy {
 				switch completionOutcome.Mode() {
 				case ToolCompletionTerminal:
@@ -4708,24 +5033,52 @@ agentLoop:
 					logger.Infof(ctx, "【技能运行】Completion Policy: terminal tool result completes run: turn=%d", turnCount)
 				case ToolCompletionFinalize:
 					finalAnswerOnly = true
-					nextStreamPhase = agentStreamPhaseAnswering
 					logger.Infof(ctx, "【技能运行】Completion Policy: tool success requires final answer: turn=%d", turnCount)
 				}
 			}
-			if len(sessionOutputFiles) > 0 {
-				nextStreamPhase = agentStreamPhaseAnswering
-			} else if repeatedToolFailureHint != "" || repeatedToolLoopHint != "" {
-				nextStreamPhase = agentStreamPhasePlanning
-			}
+			nextStreamPhase = resolveNextAgentStreamPhase(turnOutcome, isAgenticRAGMode, finalAnswerOnly, len(sessionOutputFiles) > 0, hadRetryHint)
 			logger.Debugf(ctx, "【技能运行】下一轮流式阶段: turn=%d, skill=%s, next_stream_phase=%s",
 				turnCount, getCurrentSkillName(), nextStreamPhase)
 			if loopStop != nil {
 				break agentLoop
 			}
 		} else {
+			// Agentic 深度轨在正式输出终答前检查超纲策略（基于共享引用注册表是否命中证据）；
+			// WorkAI 按需知识检索模式不强制触发超纲拒答，允许模型按需直接作答或说明检索结果。
+			if isAgenticRAGMode && !isAgenticOptionalMode && !hasAgenticAnswerOutputStarted(c, deltaCollector) {
+				sourceCount := 0
+				if reg := getRequestSourceRegistryIfPresent(c); reg != nil {
+					sourceCount = reg.Count()
+				}
+				if sourceCount == 0 {
+					action, payload := evaluateAgenticOutOfRangeAction(agent, messageStatus, agenticAttachmentTypes, 0)
+					if action == "fixed" {
+						if messageStatus != nil && messageStatus.StepSender != nil {
+							messageStatus.StepSender.SendOutOfRangeReply()
+						}
+						handleOutOfRangeReply(c, chatRequest, agent, payload, requestID, relayMode, messageStatus)
+						runFinalizer.Finalize(model.AgentRunStatusCompleted, "", "")
+						return
+					}
+					if action == "continue" && payload != "" && !outOfRangeContinueApplied {
+						outOfRangeContinueApplied = true
+						applyOutOfRangeContinuePrompt(chatRequest, payload)
+						finalAnswerOnly = true
+						nextStreamPhase = agentStreamPhaseAnswering
+						logger.Infof(ctx, "【Agentic检索】无证据触发超纲继续生成模式，切入最终答复轮次：request_id=%s", requestID)
+						continue
+					}
+				}
+			}
 			// No tool calls -> Final Answer (default DONE behavior)
-			if shouldStartAgentFinalAnswerTurn(nextStreamPhase, finalAnswerOnly) {
-				if !(deltaCollector != nil && deltaCollector.IsPassthrough() && streamComplete && isDiscussionAgentAuthorized(agent)) &&
+			// 研究运行：正文即交付，暂存合法报告作为兜底（不受轮次阶段限制）。
+			captureResearchChatDelivery(ctx, c, agent.AgentUsage, getCurrentSkillName(), contentStr)
+			// Agentic RAG 模式采用“短前缀试探缓冲 + 原地流式提交”，无工具调用时直接交付最终回答，不再多跑一轮重复生成。
+			if !isAgenticRAGMode && !fastRAGAnswerStarted && shouldStartAgentFinalAnswerTurn(nextStreamPhase, finalAnswerOnly) {
+				// 不强推额外轮次：额外轮会把已产出的合法报告改崩成自言自语/畸形 JSON。
+				if shouldForceExtraFinalAnswerTurn(agent.AgentUsage, getCurrentSkillName()) &&
+					!(deltaCollector != nil && deltaCollector.IsPassthrough() && streamComplete && isDiscussionAgentAuthorized(agent)) &&
+					!shouldFinalizeFastRAGAnswer(c, contentStr, choice.FinishReason, streamComplete, len(assistantResponse.ToolCalls) > 0) &&
 					!shouldFinalizeDiscussionPlanningAnswer(c, agent, nextStreamPhase, finalAnswerOnly, contentStr, streamComplete, len(message.ToolCalls) > 0) {
 					appendAgentAssistantMessage(c, chatRequest, message, reasoningStr)
 					finalAnswerOnly = true
@@ -4733,7 +5086,7 @@ agentLoop:
 					logger.Infof(ctx, "【技能运行】Planning 无工具输出需额外最终答复轮次: request_id=%s, turn=%d", requestID, turnCount)
 					continue
 				}
-				logger.Infof(ctx, "【探讨】Planning 首轮回答已有有效引用，直接交付终答: request_id=%s, turn=%d", requestID, turnCount)
+				logger.Infof(ctx, "【技能运行】规划轮无需再次生成，直接交付终答: request_id=%s, turn=%d", requestID, turnCount)
 			}
 			finalAnswerContent := sanitizeFinalAssistantContent(contentStr)
 			currentRunMessages := chatRequest.Messages
@@ -4772,7 +5125,7 @@ agentLoop:
 					passthroughAnswer, _ = sanitizeAndValidateAnswer(c, passthroughAnswer)
 					if strings.TrimSpace(passthroughAnswer) == "" {
 						if collectedAnswer, collectedReasoning := getCollectedStreamResponseContent(c); strings.TrimSpace(collectedAnswer) != "" {
-							passthroughAnswer = collectedAnswer
+							passthroughAnswer, _ = sanitizeAndValidateAnswer(c, collectedAnswer)
 							if strings.TrimSpace(collectedReasoning) != "" && passthroughReasoning == "" {
 								passthroughReasoning = collectedReasoning
 							}
@@ -4790,6 +5143,7 @@ agentLoop:
 
 					// 持久化 message.delta（让 subscribe 也能看到逐段内容）
 					for _, delta := range passthroughDeltas {
+						delta = sanitizeThoughtContent(delta)
 						mirrorAgentRunTimelineEventAsync(c, messageStatus.RequestId, model.AgentRunEventMessageDelta, map[string]interface{}{
 							"choices": []map[string]interface{}{
 								{
@@ -4821,6 +5175,9 @@ agentLoop:
 					// Live completion carries reconciliation metadata only. The durable
 					// AgentRun event below keeps the full snapshot for replay/recovery.
 					msgID := getCurrentMessageID()
+					if chatRequest.EnableProcessSteps {
+						sendReferenceAnalysisStep(c, ctx, messageStatus, passthroughAnswer)
+					}
 					writeLiveMessageCompleted(c, passthroughAnswer)
 
 					if !config.IsSSECompactMode() {
@@ -4836,6 +5193,9 @@ agentLoop:
 					if deltaCollector != nil {
 						finalDeltas = deltaCollector.GetContentDeltas()
 					}
+					if chatRequest.EnableProcessSteps {
+						sendReferenceAnalysisStep(c, ctx, messageStatus, finalAnswerContent)
+					}
 					sendStreamResponse(c, messageStatus.RequestId, requestModel, finalAnswerContent, reasoningStr, getCurrentMessageID(), finalDeltas)
 				}
 			} else {
@@ -4847,19 +5207,12 @@ agentLoop:
 				completionSource = "tool_finalize"
 			}
 			runMetrics.complete(completionSource)
-			// 最终落库兜底：确保 MySQL 主消息包含真正的终态回答 (R8 修复)
+			// 最终落库兜底：确保 MySQL 主消息包含真正的终态回答与引用统计 (R8 修复)
 			finalPersistAnswer := passthroughAnswer
 			if !passthrough || strings.TrimSpace(finalPersistAnswer) == "" {
 				finalPersistAnswer = finalAnswerContent
 			}
-			finalPersistAnswer, _ = sanitizeAndValidateAnswer(c, finalPersistAnswer)
-			if msgID := getCurrentMessageID(); msgID > 0 && strings.TrimSpace(finalPersistAnswer) != "" {
-				if err := model.DB.Model(&model.Message{}).Where("eid = ? AND id = ?", agent.Eid, msgID).Update("answer", finalPersistAnswer).Error; err != nil {
-					logger.Warnf(ctx, "【技能运行】更新主消息最终答案失败: msg_id=%d err=%v", msgID, err)
-				} else {
-					c.Set("agent_loop_final_answer_persisted", true)
-				}
-			}
+			persistAgentFinalAnswerToDB(ctx, c, agent, getCurrentMessageID(), finalPersistAnswer)
 			runFinalizer.Finalize(model.AgentRunStatusCompleted, "", "")
 			return
 		}
@@ -4909,6 +5262,7 @@ agentLoop:
 		runMetrics.fail(failureReason)
 	}
 	fallbackContent := buildAgentHardStopContent(lastVisibleAssistantContent, stopNotice)
+	fallbackContent = persistAgentFinalAnswerToDB(ctx, c, agent, getCurrentMessageID(), fallbackContent)
 	finalRequestID := requestID
 	if messageStatus != nil && messageStatus.RequestId != "" {
 		finalRequestID = messageStatus.RequestId
@@ -4921,6 +5275,9 @@ agentLoop:
 	hardStopRunStatus := agentRunStatusForHardStop(terminalCompletion)
 	if chatRequest.Stream {
 		sendOutputFilesStep(c, ctx, finalRequestID, sessionOutputFiles, messageStatus, true)
+		if chatRequest.EnableProcessSteps {
+			sendReferenceAnalysisStep(c, ctx, messageStatus, fallbackContent)
+		}
 
 		sendStreamResponse(c, finalRequestID, requestModel, fallbackContent, "", getCurrentMessageID(), nil)
 		runFinalizer.Finalize(hardStopRunStatus, stopCode, stopDetail)
@@ -4955,6 +5312,126 @@ agentLoop:
 	}
 	c.Data(200, "application/json; charset=utf-8", injectRequestID(injectOutputFilesToResponse(body, sessionOutputFiles), finalRequestID))
 	runFinalizer.Finalize(hardStopRunStatus, stopCode, stopDetail)
+}
+
+// flattenMessagesForToolFreeFinalAnswer 将多轮工具调用历史（assistant.tool_calls 与 role="tool"）
+// 压平为无工具协议角色的纯文本证据上下文，彻底打破部分模型在 Tools=nil 时仍按上下文惯性续写 tool_calls 的死循环。
+func flattenMessagesForToolFreeFinalAnswer(messages []relay_model.Message) []relay_model.Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	hasToolProtocol := false
+	for _, msg := range messages {
+		if msg.Role == "tool" || len(msg.ToolCalls) > 0 {
+			hasToolProtocol = true
+			break
+		}
+	}
+	if !hasToolProtocol {
+		return messages
+	}
+
+	flattened := make([]relay_model.Message, 0, len(messages))
+	var toolEvidenceParts []string
+	flushToolEvidence := func() {
+		if len(toolEvidenceParts) == 0 {
+			return
+		}
+		var b strings.Builder
+		b.WriteString("以下是通过工具已收集到的企业知识库资料与执行结果（工具阶段已结束，禁止再发起任何工具调用，请直接基于这些资料组织最终回答并保留 [Source:x-y] 引用编号）：\n\n")
+		b.WriteString(strings.Join(toolEvidenceParts, "\n\n---\n\n"))
+		flattened = append(flattened, relay_model.Message{
+			Role:    "user",
+			Content: b.String(),
+		})
+		toolEvidenceParts = nil
+	}
+
+	for _, msg := range messages {
+		switch msg.Role {
+		case "assistant":
+			if len(msg.ToolCalls) > 0 {
+				// 跳过带 tool_calls 的规划外壳，避免模型沿用函数调用格式续写
+				continue
+			}
+			if strings.TrimSpace(msg.StringContent()) == "" {
+				continue
+			}
+			flushToolEvidence()
+			cleanMsg := msg
+			cleanMsg.ToolCalls = nil
+			flattened = append(flattened, cleanMsg)
+		case "tool":
+			content := strings.TrimSpace(extractFlattenedToolResultText(msg.StringContent()))
+			if content == "" {
+				continue
+			}
+			toolLabel := "tool"
+			if msg.Name != nil && strings.TrimSpace(*msg.Name) != "" {
+				toolLabel = strings.TrimSpace(*msg.Name)
+			}
+			toolEvidenceParts = append(toolEvidenceParts, fmt.Sprintf("【工具 %s 返回结果】\n%s", toolLabel, content))
+		default:
+			if msg.Role == "system" && strings.Contains(msg.StringContent(), "最终答复阶段不允许调用工具") {
+				continue
+			}
+			flushToolEvidence()
+			flattened = append(flattened, msg)
+		}
+	}
+	flushToolEvidence()
+	return flattened
+}
+
+func extractFlattenedToolResultText(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+		return trimmed
+	}
+	var envelope struct {
+		Content string `json:"content"`
+		Summary string `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &envelope); err == nil {
+		if strings.TrimSpace(envelope.Content) != "" {
+			return strings.TrimSpace(envelope.Content)
+		}
+		if strings.TrimSpace(envelope.Summary) != "" {
+			return strings.TrimSpace(envelope.Summary)
+		}
+	}
+	return trimmed
+}
+
+func persistAgentFinalAnswerToDB(
+	ctx context.Context,
+	c *gin.Context,
+	agent *model.Agent,
+	msgID int64,
+	answer string,
+) string {
+	cleaned, _ := sanitizeAndValidateAnswer(c, answer)
+	if msgID <= 0 || agent == nil || strings.TrimSpace(cleaned) == "" || model.DB == nil {
+		return cleaned
+	}
+	updates := map[string]interface{}{"answer": cleaned}
+	if msg, err := model.GetMessageByID(agent.Eid, msgID); err == nil && msg != nil {
+		msg.Answer = cleaned
+		_ = SaveRAGStats(ctx, c, msg, cleaned, agent.Eid)
+		if strings.TrimSpace(msg.Answer) != "" {
+			cleaned = msg.Answer
+			updates["answer"] = cleaned
+		}
+		if strings.TrimSpace(msg.RAGStats) != "" {
+			updates["rag_stats"] = msg.RAGStats
+		}
+	}
+	if err := model.DB.Model(&model.Message{}).Where("eid = ? AND id = ?", agent.Eid, msgID).Updates(updates).Error; err != nil {
+		logger.Warnf(ctx, "【技能运行】更新主消息最终答案失败: msg_id=%d err=%v", msgID, err)
+	} else if c != nil {
+		c.Set("agent_loop_final_answer_persisted", true)
+	}
+	return cleaned
 }
 
 func appendAgentRAGContext(messages []relay_model.Message, context string) []relay_model.Message {

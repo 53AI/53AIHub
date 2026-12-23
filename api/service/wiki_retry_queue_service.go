@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/53AI/53AIHub/common"
 	"github.com/53AI/53AIHub/common/utils/hashids"
@@ -33,6 +32,7 @@ type WikiRetryQueueItem struct {
 	Title               string `json:"title"`
 	Type                string `json:"type"`
 	Status              string `json:"status"`
+	FailureCode         string `json:"failure_code,omitempty"`
 	FailureSummary      string `json:"failure_summary"`
 	Time                int64  `json:"time"`
 	RetryCount          int    `json:"retry_count"`
@@ -487,13 +487,11 @@ func wikiRetryQueueItem(job wikiRetryQueueJobRow) (WikiRetryQueueItem, error) {
 	if err != nil {
 		return WikiRetryQueueItem{}, fmt.Errorf("encode wiki job id: %w", err)
 	}
+	failureCode, failureSummary := wikiFailureDisplay(job.Type, job.Status, job.FailureReason)
 	item := WikiRetryQueueItem{
 		ID: jobID, Title: wikiRetryQueueTitle(job), Type: job.Type, Status: job.Status,
-		FailureSummary: wikiRetryQueueFailureSummary(job.FailureReason), Time: job.UpdatedTime,
+		FailureCode: failureCode, FailureSummary: failureSummary, Time: job.UpdatedTime,
 		RetryCount: wikiManualRetryCount(job.StartParameters), RetryEligible: job.Status == model.RagJobStatusFailed,
-	}
-	if job.Status != model.RagJobStatusFailed {
-		item.FailureSummary = ""
 	}
 	if job.Type == "wiki_page_generation" {
 		item.RelatedResourceType = "file"
@@ -564,16 +562,6 @@ func wikiRetryQueueTitle(job wikiRetryQueueJobRow) string {
 		return filepath.Base(job.Title)
 	}
 	return job.Title
-}
-
-func wikiRetryQueueFailureSummary(reason string) string {
-	const maxFailureSummaryRunes = 200
-	reason = strings.TrimSpace(reason)
-	if utf8.RuneCountInString(reason) <= maxFailureSummaryRunes {
-		return reason
-	}
-	runes := []rune(reason)
-	return string(runes[:maxFailureSummaryRunes]) + "…"
 }
 
 func wikiManualRetryCount(startParameters string) int {

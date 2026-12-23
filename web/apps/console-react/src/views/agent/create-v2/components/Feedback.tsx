@@ -1,17 +1,18 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Table, Select, Button, Tag, Spin, Tooltip } from "antd";
-import { SvgIcon, Search } from "@km/shared-components-react";
+import { Table, Select, Button, Tag, Spin, Tooltip, message } from "antd";
+import { SvgIcon, Search, IconAction } from "@km/shared-components-react";
 import feedbackApi from "@/api/modules/feedback";
 import { DateRangeFilter } from "@/components/Filter/date-range";
 import AskerFilter from "@/components/Filter/Asker";
 import FeedbackConfigDialog from "@/views/search/feedback/FeedbackConfigDialog";
 import Detail, { DetailRef } from "@/views/search/components/detail";
 import {
-    SEARCH_TYPE,
-    type FeedbackDisplayItem,
+  SEARCH_TYPE,
+  type FeedbackDisplayItem,
 } from "@/api/modules/feedback/types";
 import { getLastTimeAsDay } from "@km/shared-utils";
 import { useEnterpriseStore } from "@/stores";
+import { useExportTask } from "@/hooks/useExportTask";
 
 interface FeedbackProps {
   agentId?: string | number;
@@ -89,11 +90,38 @@ const WorkAIFeedback: React.FC<FeedbackProps> = ({ agentId, type = 'work_ai' }) 
   const [tableData, setTableData] = useState<FeedbackDisplayItem[]>([]);
   const [tableTotal, setTableTotal] = useState(0);
   const [tableLoading, setTableLoading] = useState(false);
-  const [configList, setConfigList] = useState<any>(null);
+  const [, setConfigList] = useState<any>(null);
   const [isCleared, setIsCleared] = useState(false);
   const [isClearIconAvailable, setIsClearIconAvailable] = useState(false);
   const [askerClearKey, setAskerClearKey] = useState(0);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const { exporting, startExport } = useExportTask();
+
+  // 按当前筛选条件导出全部反馈数据
+  const handleExport = () => {
+    if (!tableTotal) {
+      message.info(t("search-export.no_data"));
+      return;
+    }
+    startExport({
+      type: "feedback",
+      agent_id: String(agentId ?? ""),
+      uid: detailedForm.user_id ?? undefined,
+      filters: {
+        keyword: detailedForm.question || undefined,
+        feedback_type:
+          detailedForm.feedback_type === t("search-record.all")
+            ? undefined
+            : detailedForm.feedback_type,
+        reason:
+          detailedForm.reason === t("search-record.all")
+            ? undefined
+            : detailedForm.reason,
+        start_date: detailedDateValue[0],
+        end_date: detailedDateValue[1],
+      },
+    });
+  };
 
   const openFeedbackConfig = () => {
     feedbackConfigRef.current?.open();
@@ -103,7 +131,6 @@ const WorkAIFeedback: React.FC<FeedbackProps> = ({ agentId, type = 'work_ai' }) 
     if (!agentId || loadingRef.current.status) return;
 
     // 检查是否与上次请求参数相同
-    const dateKey = `${statisticsDateValue[0]}-${statisticsDateValue[1]}`;
     const agentKey = String(agentId);
     if (
       lastRequestRef.current.agentId === agentKey &&
@@ -370,17 +397,16 @@ const WorkAIFeedback: React.FC<FeedbackProps> = ({ agentId, type = 'work_ai' }) 
     {
       title: t("operation"),
       key: "operation",
+      align: "right" as const,
       width: 60,
       render: (_: any, record: FeedbackDisplayItem, index: number) => (
-        <Button
-          type="link"
-          className="invisible group-hover:visible hover:!text-brand"
-          icon={<SvgIcon name="view" />}
-          onClick={(e) => {
-            e.stopPropagation();
-            handleOpenDetail(index);
-          }}
-        />
+        <IconAction
+          variant="row"
+          title={t("action.view")}
+          onClick={() => handleOpenDetail(index)}
+        >
+          <SvgIcon name="view" />
+        </IconAction>
       ),
     },
   ];
@@ -531,6 +557,15 @@ const WorkAIFeedback: React.FC<FeedbackProps> = ({ agentId, type = 'work_ai' }) 
             onClick={handleClear}
           >
             <SvgIcon name="clear" width="16px" />
+          </Button>
+          <Button
+            className="flex-none"
+            icon={<SvgIcon name="download-one" width="16px" />}
+            loading={exporting}
+            disabled={!tableTotal}
+            onClick={handleExport}
+          >
+            {t("search-export.export")}
           </Button>
         </div>
         <Spin spinning={tableLoading}>

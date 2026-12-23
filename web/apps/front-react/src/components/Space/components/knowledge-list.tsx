@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { Spin, Empty, Checkbox, Tooltip } from "antd";
+import { Spin, Empty, Checkbox, Typography } from "antd";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import type { SpaceItem } from "@/api/modules/spaces";
 import type { WikiCategory, WikiPageItem } from "@/api/modules/wiki";
@@ -354,9 +354,7 @@ export function KnowledgeList({
                 <div className="size-5 rounded flex items-center justify-center bg-[#E6EEFF] text-[#4798F5]">
                   <SvgIcon name="database-k" size={14} />
                 </div>
-                <Tooltip title={item.name}>
-                  <span className="flex-1 text-sm truncate">{item.name}</span>
-                </Tooltip>
+                <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm">{item.name}</Typography.Text>
                 {spaceId === item.id && (
                   <RightOutlined className="text-xs text-[#999]" />
                 )}
@@ -459,9 +457,7 @@ export function KnowledgeList({
                   <div className="size-5 rounded flex items-center justify-center bg-[#4798F5] text-white">
                     <SvgIcon name="doc-detail" size={14} />
                   </div>
-                  <Tooltip title={item.title}>
-                    <span className="flex-1 text-sm text-[#1D1E1F] truncate">{item.title}</span>
-                  </Tooltip>
+                  <Typography.Text ellipsis={{ tooltip: item.title }} className="flex-1 text-sm text-[#1D1E1F]">{item.title}</Typography.Text>
                 </div>
               );
             })}

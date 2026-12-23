@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { Button, Spin } from 'antd'
 import { WarningOutlined, ReloadOutlined } from '@ant-design/icons'
 import './EpubViewer.css'
@@ -10,7 +10,6 @@ interface EpubViewerProps {
 export default function EpubViewer({ url }: EpubViewerProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const iframeRef = useRef<HTMLIFrameElement>(null)
 
   useEffect(() => {
     const loadEpub = async () => {

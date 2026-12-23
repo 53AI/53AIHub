@@ -13,7 +13,7 @@
  */
 
 import request from '../../index'
-import { get, post, patch } from '../../config'
+import { del, get, post, patch } from '../../config'
 import { handleError } from '../../errorHandler'
 
 // ============= 子结构 =============
@@ -379,12 +379,49 @@ export interface ActionItem {
   updated_time: number
 }
 
+export interface ActionItemCounts {
+  proposal: number
+  action: number
+  result: number
+  trash: number
+  /** 各阶段未读数：驱动角标红点。后端尚未下发时按 0 处理，不炸整页。 */
+  unread_proposals?: number
+  unread_actions?: number
+  unread_results?: number
+}
+
 export interface ActionItemPage {
   items: ActionItem[]
   total: number
   page: number
   page_size: number
-  counts: { proposal: number; action: number; result: number; trash: number }
+  counts: ActionItemCounts
+}
+
+/** 成果分类（场景）词表项：GET /api/actions/results/categories */
+export interface ActionResultCategory {
+  type: string
+  count: number
+}
+
+/** 成果时间排序：后端白名单只有这两个值，未识别一律回落 created_time */
+export type ActionResultSortBy = 'created_time' | 'updated_time'
+
+export interface ActionResultAssetPage {
+  items: ActionResultAsset[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface ActionResultAssetFilters {
+  /** 场景（opportunity_type）；'all' 或不传 = 全部 */
+  type?: string
+  /** active / archived；不传时后端隐藏 archived（软删除） */
+  status?: string
+  sort_by?: ActionResultSortBy
+  page?: number
+  page_size?: number
 }
 
 export interface ActionItemFilters {
@@ -640,6 +677,97 @@ export async function previewActionArtifact(runId: string, artifactId: string): 
 }
 
 /**
+ * 成果列表（分页 + 服务端筛选 + 服务端排序）。
+ * GET /api/actions/results
+ *
+ * 为什么成果不用统一事项接口 `/api/actions/items`：
+ * 那个接口不支持 `sort_by`（见后端 controller/action_item.go 的 filter），
+ * 而成果需要按「创建时间 / 更新时间」排序。专用接口原生支持
+ * type / status / sort_by / 分页，且已在服务端排除软删（archived）记录。
+ */
+export async function listActionResultAssetPage(
+  filters: ActionResultAssetFilters = {},
+): Promise<ActionResultAssetPage> {
+  return get<ActionResultAssetPage>('/api/actions/results', {
+    params: {
+      ...(filters.type && filters.type !== 'all' ? { type: filters.type } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      sort_by: filters.sort_by ?? 'created_time',
+      page: filters.page ?? 1,
+      page_size: filters.page_size ?? 20,
+    },
+  }).catch(silent)
+}
+
+/**
+ * 成果分类（场景）词表：三阶段共用同一个 opportunity_type 词表。
+ * GET /api/actions/results/categories?stage=proposal|action|result
+ */
+export async function listActionResultCategories(
+  stage: 'proposal' | 'action' | 'result' = 'result',
+): Promise<ActionResultCategory[]> {
+  return get<ActionResultCategory[]>('/api/actions/results/categories', {
+    params: { stage },
+  }).catch(silent)
+}
+
+/**
+ * 事项移入回收站 / 恢复 / 彻底删除。
+ *
+ * 三个阶段的后端契约不同（见 KM-Record http_action_repository），因此由本层
+ * 按 `item.stage` 分派，调用方只传事项本身：
+ * - 提议：`PATCH /api/actions/opportunities/:id` + `{status}` —— 同一个 status
+ *   字段还承载 read / unread / dismissed / restore，属于状态字段复用；
+ * - 行动：`PATCH /api/actions/plans/:id/state` + `{status: trash|restore}`；
+ * - 成果：**没有软删**，DELETE 即不可逆（页面不给成果 tab 批量删除入口，
+ *   这里也不提供 trash/restore，避免调用方误用）。
+ */
+export type TrashableActionItem = ActionItem & { stage: 'proposal' | 'action' }
+
+/** 事项 id 在三阶段对应不同后端主键：提议用 opportunity_id，行动用 plan_id。 */
+function resolveStageId(item: TrashableActionItem): string {
+  return item.stage === 'proposal' ? item.opportunity_id : item.plan_id || item.item_id
+}
+
+/** 移入回收站（可在回收站找回）。成果阶段不支持，调用方需自行排除。 */
+export async function trashActionItem(item: TrashableActionItem): Promise<void> {
+  const id = resolveStageId(item)
+  if (item.stage === 'proposal') {
+    await patch(`/api/actions/opportunities/${id}`, { status: 'dismissed' }).catch(silent)
+    return
+  }
+  await patch(`/api/actions/plans/${id}/state`, { status: 'trash' }).catch(silent)
+}
+
+/** 从回收站恢复。成果阶段不支持。 */
+export async function restoreActionItem(item: TrashableActionItem): Promise<void> {
+  const id = resolveStageId(item)
+  if (item.stage === 'proposal') {
+    await patch(`/api/actions/opportunities/${id}`, { status: 'restore' }).catch(silent)
+    return
+  }
+  await patch(`/api/actions/plans/${id}/state`, { status: 'restore' }).catch(silent)
+}
+
+/**
+ * 彻底删除（不可恢复）。
+ *
+ * 提议若已生成规划或成果，后端会拒绝删除；调用方需按失败逐条提示，
+ * 不能把「部分成功」当成全量成功。
+ */
+export async function deleteActionItem(item: ActionItem): Promise<void> {
+  if (item.stage === 'proposal') {
+    await del(`/api/actions/opportunities/${item.opportunity_id}`).catch(silent)
+    return
+  }
+  if (item.stage === 'action') {
+    await del(`/api/actions/plans/${item.plan_id || item.item_id}`).catch(silent)
+    return
+  }
+  await del(`/api/actions/results/${item.result_asset_id || item.item_id}`).catch(silent)
+}
+
+/**
  * 从 axios 错误中提取后端 message
  */
 export function extractActionErrorMessage(error: any, fallback: string): string {
@@ -670,6 +798,11 @@ const recordingActionApi = {
   refineActionRun,
   downloadActionArtifact,
   previewActionArtifact,
+  listActionResultCategories,
+  listActionResultAssetPage,
+  trashActionItem,
+  restoreActionItem,
+  deleteActionItem,
 }
 
 export default recordingActionApi

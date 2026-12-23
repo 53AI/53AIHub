@@ -51,7 +51,7 @@ export function LibraryFileLayout() {
 
     return () => {
       libraryStore.clearChunks();
-      useLibraryStore.setState({ currentFileId: '' });
+      useLibraryStore.setState({ currentFileId: '', currentFileDetail: null });
     };
   }, [fid, location.pathname]);
 

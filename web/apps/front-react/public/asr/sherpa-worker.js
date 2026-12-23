@@ -139,8 +139,12 @@ var MODEL_CONFIGS = {
 var embeddingExtractor = null
 var cluster = null
 
-/** K 未知时新建说话人的相似度阈值（cnceleb 实测同人 ≥0.995 / 异人 ≤0.695，0.45 落间隙中部） */
-var AUTO_NEW_SPEAKER_SIM = 0.45
+/** K 未知时新建说话人的相似度阈值。
+ *  用真实麦克风连续录音标定的 0.55（与 Flutter sherpa_onnx_asr_engine.dart 对齐）：
+ *  真实会议异人 sim≈0.448~0.465，0.45 会把两人并成一簇（实测主讲+插话/低音量场景），
+ *  0.55 才分得开。旧的 0.45 依据是 cnceleb 跨录音数据集（同人≥0.995），
+ *  与"同一麦克风连续录音"分布不符，不可套用。 */
+var AUTO_NEW_SPEAKER_SIM = 0.55
 /** 中心 EMA 更新系数 */
 var CENTER_EMA = 0.2
 
@@ -228,15 +232,92 @@ function classifySpeaker(audio) {
   }
 }
 
+// ============ 说话人分块（累积语音时长 ≥3s 才定人）============
+// 根因：单句 VAD 语音常 0.65~1.96s，campplus 逐句 embedding 极不稳
+// （真实录音 6 句两两相似度中位仅 0.249），同一人被切成多簇。
+// 按"停顿切轮"也无效：单人思考停顿可达 3.8s。实测拼到 ≥3s 后声纹稳定：
+// 同人块间 sim=0.643 归 1 簇、双人块间 sim=0.448 分 2 簇 —— 起作用的是
+// 语音长度不是停顿。换人只在块边界识别，延迟最多一块（≤3s 语音）。
+// 与 Flutter sherpa_onnx_asr_engine.dart 的分块实现保持一致。
+var MIN_BLOCK_SEC = 3
+var blockSegments = []
+var blockSamples = 0
+
+/** 把一段 VAD 语音缓存进当前块；累积够 3s 才在 closeBlock 定人发射。 */
+function queueSegment(audio, startSec, text, kind) {
+  var endSec = startSec + audio.length / SAMPLE_RATE
+  blockSegments.push({ audio: audio, startSec: startSec, endSec: endSec, text: text, kind: kind })
+  blockSamples += audio.length
+  if (blockSamples >= SAMPLE_RATE * MIN_BLOCK_SEC) closeBlock()
+}
+
+/** 封口当前块：整块 PCM 提一次 embedding → 聚类 → 整块共享 speaker 发射。
+ *  短块（<3s，通常是尾块）声纹不可信：沿用上一 speaker，不聚类。 */
+function closeBlock() {
+  if (!blockSegments.length) return
+  var longEnough = blockSamples >= SAMPLE_RATE * MIN_BLOCK_SEC
+  var speaker = lastSpeaker
+  var similarity = 0
+  if (longEnough) {
+    var total = 0
+    for (var i = 0; i < blockSegments.length; i++) total += blockSegments[i].audio.length
+    var merged = new Float32Array(total)
+    var off = 0
+    for (var i = 0; i < blockSegments.length; i++) {
+      merged.set(blockSegments[i].audio, off)
+      off += blockSegments[i].audio.length
+    }
+    var sp = classifySpeaker(merged)
+    if (sp) {
+      speaker = sp.speaker
+      similarity = sp.similarity
+      lastSpeaker = sp.speaker
+    }
+  }
+  for (var i = 0; i < blockSegments.length; i++) {
+    var seg = blockSegments[i]
+    if (seg.kind === 'native') {
+      post(
+        {
+          type: 'native-sentence',
+          pcm: seg.audio,
+          speaker: speaker,
+          similarity: similarity,
+          startSec: seg.startSec,
+          endSec: seg.endSec,
+        },
+        [seg.audio.buffer],
+      )
+    } else {
+      post({
+        type: 'sentence',
+        speaker: speaker,
+        startSec: seg.startSec,
+        endSec: seg.endSec,
+        text: seg.text,
+        similarity: similarity,
+      })
+    }
+  }
+  blockSegments = []
+  blockSamples = 0
+}
+
 // ============ 运行时状态 ============
 
 var currentModel = null   // 当前配置（MODEL_CONFIGS[key]）
 var recognizer = null
 var stream = null
 var totalSamples = 0
+var vadSyntheticSamples = 0
+// online 档解码时钟：真实音频与 totalSamples 同步推进，flush 注入的 synthetic 静音也推进。
+// 与 totalSamples 分离的原因：synthetic 只用于推动 endpoint 完成尾句，不计入真实录音时长，
+// 但若完全不推进时钟，flush 两次静音会让尾句 endSec 落在 sentenceStartSec 上（零长度），
+// 进而使整个客户端候选 envelope 被服务端判废。
+var onlineDecodeSamples = 0
+var paused = false
 var sessionEpoch = 0
 var busy = false          // offline 档：句推理中（推理期间新段丢弃，POC 简化）
-
 // 流式档状态
 var sentenceStartSec = 0
 var lastPartial = ''
@@ -260,27 +341,102 @@ self.onmessage = function (e) {
     } else if (msg.type === 'reset') {
       resetState()
     } else if (msg.type === 'pcm') {
-      // load 完成前的 pcm 静默丢弃（正常场景：预加载期间录音开始）
-      if (!currentModel) return
-      // native 档无 recognizer/stream（推理在主进程），VAD 就绪即消费
+      if (paused || !currentModel) return
       if (currentModel.type !== 'native' && (!recognizer || !stream)) return
-      if (currentModel.type === 'online') {
-        consumePcmOnline(msg.data)
-      } else {
-        consumePcmOffline(msg.data)
-      }
+      if (currentModel.type === 'online') consumePcmOnline(msg.data, false)
+      else consumePcmOffline(msg.data, false)
+    } else if (msg.type === 'flush') {
+      flushCurrentUtterance()
+    } else if (msg.type === 'pause') {
+      flushCurrentUtterance()
+      paused = true
+    } else if (msg.type === 'resume') {
+      paused = false
     }
   } catch (err) {
     // onmessage 顶层异常静默会吞掉一切线索（worker console 不透传主页面），必须上报
     postStatus('error', '消息处理异常[' + msg.type + ']: ' + (err && err.message ? err.message : String(err)))
   }
 }
+// ============ 模型文件缓存（IndexedDB）============
+// 模型默认从 OSS 拉取（paraformer 232MB），此前每次刷新都裸 fetch 重下。
+// 这里把每个模型文件按「版本|完整URL」缓存进 IndexedDB，刷新后直接读本地。
+// 降级红线：IDB 不可用/配额不足一律静默回退裸 fetch，绝不阻断录音。
+var MODEL_CACHE_VERSION = 1
+var MODEL_DB = 'km-asr-model-cache'
+var MODEL_STORE = 'files'
+var modelDbPromise = null
+var modelInflight = {}
+
+function openModelDb() {
+  if (modelDbPromise) return modelDbPromise
+  modelDbPromise = new Promise(function (resolve, reject) {
+    var req = indexedDB.open(MODEL_DB, 1)
+    req.onupgradeneeded = function () {
+      req.result.createObjectStore(MODEL_STORE)
+    }
+    req.onsuccess = function () { resolve(req.result) }
+    req.onerror = function () { reject(req.error) }
+  })
+  // 打开失败时清掉 promise，下次可重试
+  modelDbPromise.catch(function () { modelDbPromise = null })
+  return modelDbPromise
+}
+
+function idbGet(key) {
+  return openModelDb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var req = db.transaction(MODEL_STORE, 'readonly').objectStore(MODEL_STORE).get(key)
+      req.onsuccess = function () { resolve(req.result || null) }
+      req.onerror = function () { reject(req.error) }
+    })
+  })
+}
+
+function idbPut(key, buf) {
+  return openModelDb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction(MODEL_STORE, 'readwrite')
+      tx.objectStore(MODEL_STORE).put(buf, key)
+      tx.oncomplete = function () { resolve() }
+      tx.onerror = function () { reject(tx.error) }
+      tx.onabort = function () { reject(tx.error) }
+    })
+  })
+}
 
 function fetchModel(base, file) {
-  return fetch(base + '/' + file).then(function (res) {
-    if (!res.ok) throw new Error(file + ' HTTP ' + res.status)
-    return res.arrayBuffer()
+  var url = base + '/' + file
+  // key 带版本+完整 URL：换模型基址(OSS/私有化)或 bump MODEL_CACHE_VERSION 自动失效
+  var key = MODEL_CACHE_VERSION + '|' + url
+  if (modelInflight[key]) return modelInflight[key]
+
+  var fromNetwork = function () {
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error(file + ' HTTP ' + res.status)
+      return res.arrayBuffer()
+    }).then(function (buf) {
+      // 写缓存失败（配额不足等）不阻断，本次仍用 buf
+      return idbPut(key, buf).catch(function () {}).then(function () {
+        return { data: buf, fromCache: false }
+      })
+    })
+  }
+
+  modelInflight[key] = idbGet(key).then(function (cached) {
+    if (cached) return { data: cached, fromCache: true }
+    return fromNetwork()
+  }, function () {
+    // IDB 整体不可用（隐私模式等）：直接走网络
+    return fromNetwork()
+  }).then(function (r) {
+    delete modelInflight[key]
+    return r
+  }, function (e) {
+    delete modelInflight[key]
+    throw e
   })
+  return modelInflight[key]
 }
 
 function loadModels(modelKey, modelsBaseUrl) {
@@ -306,7 +462,7 @@ function loadModels(modelKey, modelsBaseUrl) {
       })
     })
     .then(function (Module) {
-      postStatus('loading', '下载 ' + modelKey + ' 模型…')
+      postStatus('loading', '加载 ' + modelKey + ' 模型…')
       var files = cfg.files.slice()
       // 非流式/native 档：VAD 切句需要 silero 模型
       if (cfg.type === 'offline' || cfg.type === 'native') files.push('silero-vad.onnx')
@@ -314,9 +470,15 @@ function loadModels(modelKey, modelsBaseUrl) {
       var withSpeaker = cfg.type === 'offline' || cfg.type === 'native'
       if (withSpeaker) files.push('wespeaker.onnx')
       return Promise.all(files.map(function (f) { return fetchModel(base, f) }))
-        .then(function (bufs) {
+        .then(function (results) {
+          // 按缓存命中情况打日志：全命中明确标"缓存"，刷新后能直观看到不再重下
+          var cachedCount = results.filter(function (r) { return r.fromCache }).length
+          postStatus('loading', cachedCount === results.length
+            ? '命中缓存：' + modelKey + ' 模型（秒开）'
+            : (cachedCount > 0 ? '部分缓存：' + modelKey + ' 模型' : '下载 ' + modelKey + ' 模型…'))
           for (var i = 0; i < files.length; i++) {
-            Module.FS.writeFile('/' + files[i], new Uint8Array(bufs[i]))
+            // fetchModel 返回 {data, fromCache}，写 FS 用 .data
+            Module.FS.writeFile('/' + files[i], new Uint8Array(results[i].data))
           }
           return Module
         })
@@ -383,10 +545,15 @@ function loadModels(modelKey, modelsBaseUrl) {
 function resetState() {
   sessionEpoch++
   totalSamples = 0
+  vadSyntheticSamples = 0
+  onlineDecodeSamples = 0
+  paused = false
   sentenceStartSec = 0
   lastPartial = ''
   busy = false
   lastSpeaker = 0
+  blockSegments = []
+  blockSamples = 0
   if (cluster) cluster.reset()
   // reset 仅 OnlineRecognizer 有；OfflineRecognizer 每句独立 createStream/free
   // 无需重置（epoch 守卫已丢弃旧会话在途结果）
@@ -396,11 +563,31 @@ function resetState() {
   if (vadModel) vadModel.clear()
 }
 
+// 结束前注入静音，推动 online endpoint / offline VAD 完成最后一句。
+// 注入的静音只推进 VAD 状态，不计入录音时间轴。
+function flushCurrentUtterance() {
+  if (!currentModel) { post({ type: 'flushed' }); return }
+  // 16384 = 32 × 512 samples, so the next real PCM frame starts on a VAD window boundary.
+  var silence = new Float32Array(16384)
+  if (currentModel.type === 'online' && recognizer && stream) {
+    consumePcmOnline(silence, true)
+    consumePcmOnline(silence, true)
+  } else if (vadModel) {
+    consumePcmOffline(silence, true)
+    consumePcmOffline(silence, true)
+    // 静音推动 VAD 吐出尾句后进了分块缓存，必须封口发射，否则尾句被吞。
+    closeBlock()
+  }
+  post({ type: 'flushed' })
+}
 // ============ 流式管线（online：zipformer） ============
 
-function consumePcmOnline(pcm) {
+function consumePcmOnline(pcm, synthetic) {
   var epoch = sessionEpoch
   try {
+    // synthetic 静音在 endpoint 判定前推进解码时钟、但不推进真实录音时长，
+    // 保证 flush 触发的尾句 endSec 严格大于句首，避免零长度候选作废整包。
+    if (synthetic) onlineDecodeSamples += pcm.length
     // JS 版签名：acceptWaveform(sampleRate, samples)（顺序勿反，反了除零）
     stream.acceptWaveform(SAMPLE_RATE, pcm)
     while (recognizer.isReady(stream)) {
@@ -417,26 +604,34 @@ function consumePcmOnline(pcm) {
           type: 'sentence',
           speaker: 0,
           startSec: sentenceStartSec,
-          endSec: totalSamples / SAMPLE_RATE,
+          endSec: onlineDecodeSamples / SAMPLE_RATE,
           text: text,
           similarity: 1.0,
         })
       }
       recognizer.reset(stream)
       lastPartial = ''
-      sentenceStartSec = totalSamples / SAMPLE_RATE
+      sentenceStartSec = onlineDecodeSamples / SAMPLE_RATE
     }
-    totalSamples += pcm.length
+    if (!synthetic) {
+      totalSamples += pcm.length
+      // 解码时钟必须严格单调：pause 会先 flush 注入 synthetic 推进 onlineDecodeSamples，
+      // 若此处把时钟拉回 totalSamples（不含 synthetic）会造成时钟倒退，令下一句
+      // endSec < sentenceStartSec 形成负长度句、被 candidate validator 丢弃。
+      // 真实帧同样用 += 推进，与 synthetic 一起构成单调递增的解码时间轴；
+      // synthetic 注入量很小（每次 flush ~0.68s），带来的轻微时间戳偏移对
+      // 仅作兜底的端侧候选可接受，正式结果仍以服务端 ASR 为准。
+      onlineDecodeSamples += pcm.length
+    }
   } catch (err) {
     postStatus('error', '推理异常：' + (err && err.message ? err.message : String(err)))
   }
 }
-
 // ============ 非流式管线（offline：paraformer / sensevoice） ============
 // sherpa Vad 段级 API：acceptWaveform 喂 PCM，检测到完整语音段（内置开嗓/
 // 闭嗓/padding 状态机）后入队，front() 取 {samples, start} 整段推理。
 
-function consumePcmOffline(pcm) {
+function consumePcmOffline(pcm, synthetic) {
   var epoch = sessionEpoch
   try {
     vadModel.acceptWaveform(pcm)
@@ -450,38 +645,25 @@ function consumePcmOffline(pcm) {
       var seg = vadModel.front()
       vadModel.pop()
       if (seg.samples.length >= SAMPLE_RATE * 0.2 && epoch === sessionEpoch) {
-        transcribeOffline(seg.samples, seg.start / SAMPLE_RATE)
+        // VAD 的绝对 sample offset 包含 flush 注入的静音；扣除后才是录音时间轴。
+        transcribeOffline(seg.samples, Math.max(0, (seg.start - vadSyntheticSamples) / SAMPLE_RATE))
       }
     }
-    totalSamples += pcm.length
+    if (synthetic) vadSyntheticSamples += pcm.length
+    else totalSamples += pcm.length
   } catch (err) {
     postStatus('error', '推理异常：' + (err && err.message ? err.message : String(err)))
   }
 }
-
 var lastDetected = false
 /** 首句推理耗时已上报（store 据此做性能自检，仅首句） */
 var inferReported = false
 
 function transcribeOffline(audio, startSec) {
-  // native-strong 档：VAD/声纹在 worker，推理走 Electron 主进程 IPC。
-  // PCM transferable 回传（零拷贝），主线程串行队列保序。
+  // native-strong 档：不跑 ASR，直接把 VAD 句缓存进分块；累积够 3s 时
+  // 用整块 PCM 提一次 embedding 定 speaker，再把每句 PCM transferable 回传。
   if (currentModel.type === 'native') {
-    var sp = classifySpeaker(audio)
-    var speaker = sp ? sp.speaker : lastSpeaker
-    var similarity = sp ? sp.similarity : 0
-    if (sp) lastSpeaker = sp.speaker
-    post(
-      {
-        type: 'native-sentence',
-        pcm: audio,
-        speaker: speaker,
-        similarity: similarity,
-        startSec: startSec,
-        endSec: startSec + audio.length / SAMPLE_RATE,
-      },
-      [audio.buffer],
-    )
+    queueSegment(audio, startSec, null, 'native')
     return
   }
   if (busy) {
@@ -499,18 +681,8 @@ function transcribeOffline(audio, startSec) {
     var inferSec = (performance.now() - t0) / 1000
     var text = (result.text || '').trim()
     if (text) {
-      // 句级声纹：整句提嵌入 → 增量聚类归属；短句/异常沿用上句标签
-      var sp = classifySpeaker(audio)
-      var speaker = sp ? sp.speaker : lastSpeaker
-      var similarity = sp ? sp.similarity : 0
-      post({
-        type: 'sentence',
-        speaker: speaker,
-        startSec: startSec,
-        endSec: startSec + audio.length / SAMPLE_RATE,
-        text: text,
-        similarity: similarity,
-      })
+      // 定 speaker 推迟到整块封口：本句只缓存，避免逐句 embedding 不稳。
+      queueSegment(audio, startSec, text, 'sentence')
     }
     console.info('[sherpa] 句推理 ' + inferSec.toFixed(1) + 's（' + (audio.length / SAMPLE_RATE).toFixed(1) + 's 音频）')
     if (!inferReported) {

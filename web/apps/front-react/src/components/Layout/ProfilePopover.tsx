@@ -43,6 +43,7 @@ export function ProfilePopover({
   const [version, setVersion] = useState("");
   const [upgradeVisible, setUpgradeVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsMenu, setSettingsMenu] = useState("mcp");
   const [messageCenterOpen, setMessageCenterOpen] = useState(false);
 
   const validateUpgrade = async () => {
@@ -94,8 +95,14 @@ export function ProfilePopover({
   useEffect(() => {
     validateUpgrade();
     eventBus.on(EVENT_NAMES.LOGIN_SUCCESS, validateUpgrade);
+    const openSettings = (menu?: string) => {
+      setSettingsMenu(typeof menu === "string" ? menu : "mcp");
+      setSettingsOpen(true);
+    };
+    eventBus.on(EVENT_NAMES.OPEN_GENERAL_SETTINGS, openSettings);
     return () => {
       eventBus.off(EVENT_NAMES.LOGIN_SUCCESS, validateUpgrade);
+      eventBus.off(EVENT_NAMES.OPEN_GENERAL_SETTINGS, openSettings);
     };
   }, []);
 
@@ -181,6 +188,7 @@ export function ProfilePopover({
         <div
           onClick={() => {
             setOpen(false);
+            setSettingsMenu("mcp");
             setSettingsOpen(true);
           }}
           className="h-8 px-3 flex items-center gap-2 rounded cursor-pointer hover:bg-[#ECEDEE] text-[#1D1E1F]"
@@ -278,6 +286,7 @@ export function ProfilePopover({
       <GeneralSettingsModal
         open={settingsOpen}
         onCancel={() => setSettingsOpen(false)}
+        defaultMenu={settingsMenu}
       />
     </>
   );

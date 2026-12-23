@@ -477,6 +477,7 @@ func BindTranscriptSpeakerToContact(ctx context.Context, in BindTranscriptSpeake
 	} else {
 		newJSON = newMD
 	}
+	speakerContext := buildRecordingSpeakerProfiles(ctx, in.Eid, in.FileID, newJSON, in.UserID)
 
 	// 7. 事务更新双源；待切片基准与转写同事务落地
 	baselineCreated := false
@@ -553,6 +554,18 @@ func BindTranscriptSpeakerToContact(ctx context.Context, in BindTranscriptSpeake
 			}
 		}
 
+		var minutes model.RecordingFileSummary
+		if err := tx.Where("file_id = ? AND template_id = ?", in.FileID, 0).First(&minutes).Error; err == nil {
+			if updated, changed := patchMeetingParticipantNames(string(minutes.SummaryContent), speakerContext, targetSpeaker, contact.CanonicalName); changed {
+				minutes.SummaryContent = model.LongText(updated)
+				if err := tx.Save(&minutes).Error; err != nil {
+					return err
+				}
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("保存转写失败: %w", err)
@@ -568,6 +581,9 @@ func BindTranscriptSpeakerToContact(ctx context.Context, in BindTranscriptSpeake
 	if err := SyncFileSpeakerSnapshots(ctx, in.Eid, in.FileID, newMD); err != nil {
 		logger.Warnf(ctx, "【人员绑定】保存发言人快照失败，列表参会人员将延后补齐: fileID=%d err=%v", in.FileID, err)
 	}
+
+	// 回填纪要中该发言方标签为实名；锚点保留，支持后续二次绑定。
+	backfillMinutesSpeakerRealName(ctx, in.FileID, targetSpeaker, contact.CanonicalName)
 
 	// 接口直接返回带最新人员信息（包含头像在名称前）的转写响应文本
 	respMD := newMD

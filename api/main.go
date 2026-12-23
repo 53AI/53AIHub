@@ -10,10 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/53AI/53AIHub/controller"
-
 	"github.com/53AI/53AIHub/common"
-	"github.com/53AI/53AIHub/common/keystone"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/common/utils/jwt"
 	"github.com/53AI/53AIHub/config"
@@ -23,6 +20,8 @@ import (
 	"github.com/53AI/53AIHub/service"
 	hub_openai "github.com/53AI/53AIHub/service/hub_adaptor/openai"
 	"github.com/53AI/53AIHub/service/image_asset"
+	"github.com/53AI/53AIHub/service/normalize"
+	researchsvc "github.com/53AI/53AIHub/service/research"
 	"github.com/53AI/53AIHub/service/sms"
 	"github.com/53AI/53AIHub/service/sonicnote"
 	"github.com/53AI/53AIHub/service/tools"
@@ -51,23 +50,6 @@ func main() {
 	if err := jwt.ValidateSecretKey(); err != nil {
 		fmt.Fprintf(os.Stderr, "启动失败：JWT_SECRET 未配置或强度不足（至少 %d 字节，可用 openssl rand -hex 32 生成）：%v\n", jwt.MinSecretLength, err)
 		os.Exit(1)
-	}
-
-	// 初始化 Keystone 上报客户端
-	keystoneCfg := keystone.LoadConfig()
-	keystoneCfg.Endpoint = config.KEYSTONE_ENDPOINT
-	keystoneCfg.IntegrationKey = config.KEYSTONE_INTEGRATION_KEY
-	keystoneCfg.Secret = config.KEYSTONE_SECRET
-	keystoneCfg.ProductKey = config.KEYSTONE_PRODUCT_KEY
-	keystoneCfg.ServiceKey = config.KEYSTONE_SERVICE_KEY
-	keystoneCfg.EnvironmentKey = config.KEYSTONE_ENVIRONMENT_KEY
-	keystoneCfg.Enabled = config.KEYSTONE_ENABLED
-	keystoneClient := keystoneCfg.ToClient()
-	keystone.GlobalClient = keystoneClient
-	if keystoneClient != nil {
-		logger.SysLogf("Keystone 上报客户端已初始化: endpoint=%s product=%s service=%s", config.KEYSTONE_ENDPOINT, config.KEYSTONE_PRODUCT_KEY, config.KEYSTONE_SERVICE_KEY)
-	} else {
-		logger.SysLogf("Keystone 上报客户端未启用 (设置 KEYSTONE_ENABLED=true 和 KEYSTONE_ENDPOINT/KEYSTONE_SECRET)")
 	}
 	model.InitDB()
 	// 预置业务领域在启动时落库，避免读接口（GET /cognition-domains）承担写库职责
@@ -110,14 +92,18 @@ func main() {
 	service.StartRecordingResidualCleanupWorker(appCtx)
 	service.StartRecordingFinalizeWorker(appCtx)
 	service.StartSpeakerBaselineClipWorker(appCtx)
+	// 兜底回收「记录已软删但切片文件还在」的对象存储泄漏（删人员 / 删录音
+	// 之外的漏网：历史数据、存储抖动、进程被杀）。见 PurgeDeletedSpeakerBaselineFiles。
+	service.StartSpeakerBaselinePurgeWorker(appCtx)
 	service.InitLibraryFileCountCacheInvalidator()
 	service.InitLibraryCacheInvalidator()
 	service.InitCapabilitySnapshotCache()
 	service.InitCapabilityWikiCache()
+	service.InitWikiDocumentQueueStatsCache()
 	middleware.InitUserAccessTokenCache()
 	common.InitUserCaches()
-	// 启动全局统计定时推送（推送到 Keystone）
-	controller.StartGlobalStatsPushWorker(appCtx, 5*time.Minute)
+	service.StartStorageSnapshotWorker(appCtx)
+	service.StartChatTempReconcileWorker(appCtx)
 
 	// 检查并执行数据迁移
 	// needMigration, err := model.CheckMigrationNeeded()
@@ -164,6 +150,7 @@ func main() {
 	service.InitAutoChunkingService(model.DB)
 	logger.SysLogf("auto chunking service initialized successfully")
 
+	skillManagerReady := false
 	// 初始化 Skill Manager
 	if err := skill.GetManager().Init("data/skills"); err != nil {
 		logger.SysWarn(fmt.Sprintf("Failed to initialize Skill Manager: %v", err))
@@ -171,8 +158,8 @@ func main() {
 		logger.SysLogf("Skill Manager initialized successfully")
 		// 预热技能环境变量缓存
 		go service.WarmupSkillEnvVarCache(context.Background())
+		skillManagerReady = true
 	}
-
 	// 初始化图片资源服务
 	image_asset.InitImageAssetService()
 
@@ -192,6 +179,7 @@ func main() {
 
 	// 初始化RAG任务引擎
 	service.InitRAGJobEngine()
+	normalize.Start(appCtx)
 
 	// 初始化并注入Embedding队列（使用懒启动消费者）
 	if common.RedisEnabled {
@@ -277,14 +265,25 @@ func main() {
 	router.SetRouter(server, buildFS)
 	logger.SysLogf("mcp server mounted on http://localhost:%s/mcp", config.SERVER_PORT)
 
+	if skillManagerReady {
+		researchsvc.StartScheduler(appCtx)
+		logger.SysLog("持续研究调度器已启动")
+		researchsvc.StartIMAPListener(appCtx)
+		logger.SysLog("邮箱回信监听已启动")
+	}
+	scheduleSchemaMigrateAfterBoot()
+
+	// 启动异步导出任务 worker（问答数据/反馈数据），不依赖 Redis/RAG
+	stopExportWorker := service.StartExportWorker()
+
 	// 使用优雅关闭
-	if err := runServerWithGracefulShutdown(server, config.SERVER_PORT); err != nil {
+	if err := runServerWithGracefulShutdown(server, config.SERVER_PORT, stopExportWorker); err != nil {
 		logger.FatalLog("failed to start HTTP server: " + err.Error())
 	}
 }
 
 // runServerWithGracefulShutdown 启动服务器并支持优雅关闭
-func runServerWithGracefulShutdown(server *gin.Engine, port string) error {
+func runServerWithGracefulShutdown(server *gin.Engine, port string, stopExportWorker func()) error {
 	// 创建 HTTP server
 	httpServer := &http.Server{
 		Addr:    ":" + port,
@@ -318,11 +317,14 @@ func runServerWithGracefulShutdown(server *gin.Engine, port string) error {
 		logger.SysLogf("关闭沙盒运行时失败: %v", err)
 	}
 
-	// 优雅关闭 HTTP server
+	// 优雅关闭 HTTP server：先停止接收请求并排空在途请求，避免关闭 worker 期间仍有新导出任务创建。
 	if err := httpServer.Shutdown(ctx); err != nil {
 		logger.SysLogf("服务器强制关闭: %v", err)
 		return err
 	}
+
+	// HTTP 层已排空，再停止导出 worker：等待在途任务并将本实例 processing 任务重置为 pending。
+	stopExportWorker()
 
 	logger.SysLogf("服务器已优雅关闭")
 	return nil

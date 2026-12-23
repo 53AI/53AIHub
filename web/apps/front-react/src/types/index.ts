@@ -350,24 +350,6 @@ interface RawUserInfo {
   [key: string]: any
 }
 
-// Window extensions
-interface Window {
-  $t: (key: string, options?: any) => string
-  $vars: {
-    includeKm: boolean
-    isOpLocalEnv: boolean
-    isPrivatePremEnv: boolean
-  }
-  $getPublicPath: (path: string) => string
-  $chat53ai?: {
-    $win: (data: any) => void
-  }
-  electron?: boolean
-  isWorkEnv?: boolean
-  isDevEnv?: boolean
-  isRcEnv?: boolean
-}
-
 // Re-export from individual type files
 export * from './agent'
 export * from './conversation'

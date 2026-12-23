@@ -290,8 +290,8 @@ func (s *DocconvDocumentStrategy) Process(content []byte, filename string, fileS
 
 // ProcessWithUploadFile 使用 docconv 处理文档
 func (s *DocconvDocumentStrategy) ProcessWithUploadFile(fileID int64, content []byte, filename string, fileSize int64, eid, userID int64, uploadFile *model.UploadFile, parseType string) (*DocumentProcessResult, error) {
-	// 构造 sourceURL，使用 PreviewKey
-	sourceURL := uploadFile.GetPreviewOrOssDownloadUrl()
+	// 解析优先使用入库压缩后的变体，变体缺失时自动回退原件。
+	sourceURL := uploadFile.ParseSourceURL()
 
 	logger.Infof(nil, "📁 [DOC_STRATEGY] DocconvDocumentStrategy 开始处理文件 - filename: %s, eid: %d, userID: %d, size: %d bytes",
 		filename, eid, userID, fileSize)

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
-import { Button, Form, Input, Modal, message } from 'antd'
-import { UploadImage } from '@/components/Upload/image'
+import { useEffect } from 'react'
+import { Form, Input, Modal, message } from 'antd'
+import PresetIconPicker from '@/components/PresetIconPicker'
 import recordingApi from '@/api/modules/recording'
 import type { RecordingCognitionDomain } from '@/api/modules/recording/types'
 import { DEFAULT_DOMAIN_LOGO } from '../constants'
@@ -17,7 +17,6 @@ interface DomainEditorModalProps {
 export function DomainEditorModal({ open, initial, onClose }: DomainEditorModalProps) {
   const { domainRegistry, refreshAfterMutation } = useCognitionContext()
   const [form] = Form.useForm<DomainCreateDraft>()
-  const logoRef = useRef<{ trigger: () => void }>(null)
 
   // 打开时重置或按编辑目标回填；新建/编辑都保证 logo 展示默认图而非空
   useEffect(() => {
@@ -79,17 +78,9 @@ export function DomainEditorModal({ open, initial, onClose }: DomainEditorModalP
       <Form form={form} layout="vertical" className="mt-4">
         <div className="flex gap-4">
           {/* 领域图标 */}
-          <div className="flex flex-col items-center gap-2">
-            <Form.Item name="logo" className="!mb-0">
-              <UploadImage ref={logoRef} className="!size-[72px]" />
-            </Form.Item>
-            <Button
-              className="w-[72px] text-xs"
-              onClick={() => logoRef.current?.trigger()}
-            >
-              更换图标
-            </Button>
-          </div>
+          <Form.Item name="logo" className="!mb-0">
+            <PresetIconPicker defaultIconUrl={DEFAULT_DOMAIN_LOGO} className="!size-[72px] rounded-lg" />
+          </Form.Item>
           {/* 领域名称 */}
           <div className="flex-1">
             <Form.Item

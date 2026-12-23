@@ -370,6 +370,11 @@ func (s *RerankService) calculateTextScore(content, query string) float64 {
 	// 计算查询词在内容中的出现次数
 	count := strings.Count(contentLower, queryLower)
 	if count == 0 {
+		for _, code := range common.ExtractStandardCodes(query) {
+			count += code.CountMatchesInText(content)
+		}
+	}
+	if count == 0 {
 		return 0.0
 	}
 

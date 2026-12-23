@@ -1,6 +1,5 @@
 import service from '../../config'
 import { handleError } from '../../error-handler'
-import { NAVIGATION_INIT_DATA } from '@/constants/navigation'
 
 import type {
   NavigationListParams,
@@ -28,10 +27,10 @@ export const navigationApi = {
   },
 
   /**
-   * 初始化导航数据
+   * 初始化默认导航（清单由后端企业初始化统一维护）
    */
   init() {
-    return service.post('/api/navigations/init', [...NAVIGATION_INIT_DATA()]).catch(handleError)
+    return service.post('/api/navigations/init').catch(handleError)
   },
 
   /**

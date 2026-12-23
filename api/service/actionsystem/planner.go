@@ -101,9 +101,9 @@ func BuildActionPlan(opportunity ActionOpportunity, input DetectionInput) Action
 		plan.Risks = []Risk{{Order: 1, Description: "制度草案可能被误认为正式制度。", Mitigation: "产物明确标记为评审稿，禁止自动发布或替用户承诺。"}}
 	default:
 		plan.ExecutionSteps = []ExecutionStep{
-			{Order: 1, Title: "整理会议结论", Description: "提取已确认事实、待确认问题和行动目标。"},
-			{Order: 2, Title: "形成行动方案", Description: "给出步骤、交付物、验收标准和风险。"},
-			{Order: 3, Title: "生成评审文档", Description: "输出可供用户确认和后续执行的行动摘要。"},
+			{Order: 1, Title: "明确成果使用场景", Description: "结合当前具体客户、事项或项目，识别实际使用者和业务障碍；未知身份、缺失事实标为待确认。"},
+			{Order: 2, Title: "准备可直接使用的内容", Description: "围绕目标对象、当前障碍与已有事实形成可实际使用的方案或材料，说明约束和待确认项。"},
+			{Order: 3, Title: "交付实际所需的业务成果", Description: "按行动建议中的主交付物格式与使用场景形成可直接使用的分析、表格、演示或文档，并对照用户确认的验收标准检查。"},
 		}
 		plan.AcceptanceCriteria = []AcceptanceCriterion{
 			{Order: 1, Description: "交付物已生成并可打开。"},
@@ -111,5 +111,6 @@ func BuildActionPlan(opportunity ActionOpportunity, input DetectionInput) Action
 		}
 		plan.Risks = []Risk{{Order: 1, Description: "会议建议可能尚未获得人工确认。", Mitigation: "将建议和事实分开，并保留用户确认环节。"}}
 	}
+	applyCommunicationPlaybook(opportunity, &plan)
 	return plan
 }

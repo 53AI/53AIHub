@@ -1,13 +1,18 @@
 import { Search, SvgIcon, SafeImage, IconAction } from "@km/shared-components-react";
-import { Table, Typography } from "antd";
+import { Button, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { spacesApi } from "@/api/modules/spaces";
 import { transformSpaceList } from "@/api/modules/spaces/transform";
 import type { SpaceDisplayItem } from "@/api/modules/spaces/types";
-import { useListState } from "@/hooks";
+import { VERSION_MODULE } from "@/constants/enterprise";
+import { useListState, useVersion } from "@/hooks";
 import { t } from "@/locales";
+import { confirmDeleteSpace } from "./space-delete";
+import InfoSaveDialog, {
+	type InfoSaveDialogRef,
+} from "./components/InfoSaveDialog";
 import SpaceSettingDrawer, {
 	type SpaceSettingDrawerRef,
 } from "./components/SpaceSettingDrawer";
@@ -25,7 +30,9 @@ export function SpacePage() {
 	const [loading, setLoading] = useState(false);
 	const [tableData, setTableData] = useState<SpaceDisplayItem[]>([]);
 	const [total, setTotal] = useState(0);
+	const infoSaveDialogRef = useRef<InfoSaveDialogRef>(null);
 	const settingDrawerRef = useRef<SpaceSettingDrawerRef>(null);
+	const createBtnRef = useRef<HTMLButtonElement>(null);
 	const deepLinkOpenedRef = useRef(false);
 	const [searchParams, setSearchParams] = useSearchParams();
 
@@ -42,6 +49,12 @@ export function SpacePage() {
 		defaultUrlState,
 		{ enableUrlSync: true, urlPrefix: "space_" },
 	);
+
+	const { guard: guardSpaceVersion } = useVersion({
+		module: VERSION_MODULE.SPACE_COUNT,
+		count: total,
+		content: t("version.knowledge_limit"),
+	});
 
 	// Load data
 	const loadData = useCallback(async () => {
@@ -63,10 +76,35 @@ export function SpacePage() {
 		}
 	}, [stateRef]);
 
+	const refresh = useCallback(
+		(reset: boolean = true) => {
+			if (reset) {
+				updateState({ page: 1 });
+			}
+			loadData();
+		},
+		[updateState, loadData],
+	);
+
+	// Handle add
+	const handleAdd = useCallback(() => {
+		if (guardSpaceVersion()) {
+			infoSaveDialogRef.current?.open();
+		}
+	}, [guardSpaceVersion]);
+
 	// Handle view
 	const handleView = useCallback((item: SpaceDisplayItem) => {
 		settingDrawerRef.current?.open(item);
 	}, []);
+
+	// Handle delete
+	const handleDelete = useCallback(
+		(item: SpaceDisplayItem) => {
+			confirmDeleteSpace(item, () => refresh(false));
+		},
+		[refresh],
+	);
 
 	// Table columns
 	const columns: ColumnsType<SpaceDisplayItem> = useMemo(
@@ -145,22 +183,43 @@ export function SpacePage() {
 			{
 				title: t("operation"),
 				key: "operation",
-				width: 100,
+				width: 170,
 				align: "right",
-				render: (_, record) => (
-					<div className="flex items-center justify-end gap-1">
-						<IconAction
-							variant="row"
-							title={t("space.setting.title")}
-							onClick={() => handleView(record)}
-						>
-							<SvgIcon name="setting" />
-						</IconAction>
-					</div>
-				),
+				render: (_, record) => {
+					const isSystemSpace = record.is_default;
+					const hasLibraries = record.library_count > 0;
+
+					const deleteDisabled = isSystemSpace || hasLibraries;
+					const deleteTitle = isSystemSpace
+						? t("space.system_space_delete_tip")
+						: hasLibraries
+							? t("space.delete_tip", { total: record.library_count })
+							: t("action_delete");
+
+					return (
+						<div className="flex items-center justify-end gap-1">
+							<IconAction
+								variant="row"
+								title={t("space.setting.title")}
+								onClick={() => handleView(record)}
+							>
+								<SvgIcon name="setting" />
+							</IconAction>
+							<IconAction
+								variant="row"
+								title={deleteTitle}
+								danger
+								disabled={deleteDisabled}
+								onClick={() => handleDelete(record)}
+							>
+								<SvgIcon name="delete" />
+							</IconAction>
+						</div>
+					);
+				},
 			},
 		],
-		[t, handleView],
+		[t, handleView, handleDelete],
 	);
 
 	// 监听 URL 状态变化，重新加载数据
@@ -198,6 +257,11 @@ export function SpacePage() {
 						placeholder={t("space.search_placeholder")}
 					/>
 				</div>
+				<div className="flex items-center gap-3">
+					<Button ref={createBtnRef} type="primary" onClick={handleAdd}>
+						{t("action_add")}
+					</Button>
+				</div>
 			</div>
 
 			{/* Table */}
@@ -211,7 +275,6 @@ export function SpacePage() {
 						current: state.page,
 						pageSize: state.pageSize,
 						total,
-						showSizeChanger: true,
 						showTotal: (total) => t("table_footer_text", { total }),
 						onChange: (page, pageSize) => {
 							if (pageSize !== state.pageSize) {
@@ -230,7 +293,13 @@ export function SpacePage() {
 			</div>
 
 			{/* Setting Drawer */}
-			<SpaceSettingDrawer ref={settingDrawerRef} />
+			<SpaceSettingDrawer
+				ref={settingDrawerRef}
+				onDeleted={() => refresh(true)}
+			/>
+
+			{/* Create/Edit Dialog */}
+			<InfoSaveDialog ref={infoSaveDialogRef} onRefresh={refresh} />
 		</div>
 	);
 }

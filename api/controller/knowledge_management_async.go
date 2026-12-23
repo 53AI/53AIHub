@@ -26,6 +26,7 @@ type knowledgeChunkPostSaveTask struct {
 }
 
 var enqueueRetrievalChunksByFile = rag.EnqueueRetrievalChunksByFile
+var notifyRAGChunkChange = rag.NotifyRAGChunkChange
 
 var scheduleKnowledgeChunkPostSave = func(task knowledgeChunkPostSaveTask) {
 	go func(task knowledgeChunkPostSaveTask) {
@@ -227,6 +228,8 @@ func processKnowledgeChunkPostSave(ctx context.Context, task knowledgeChunkPostS
 	if len(oldVectorIDs) > 0 {
 		rag.CleanupVectorsAsync(task.EID, task.LibraryID, oldVectorIDs)
 	}
+
+	notifyRAGChunkChange(ctx, task.EID, task.FileID, "knowledge_chunk_post_save")
 
 	if err := enqueueRetrievalChunksByFile(task.EID, task.FileID, task.LibraryID); err != nil {
 		return fmt.Errorf("入队检索块失败: %v", err)

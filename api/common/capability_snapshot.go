@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
-	"github.com/53AI/53AIHub/common/utils/helper"
 	"github.com/53AI/53AIHub/model"
 	"gorm.io/gorm"
 )
@@ -107,23 +106,22 @@ func (r *permissionResolver) hasEditCorpusScopeFromSnapshots(ctx context.Context
 			continue
 		}
 		activeFiles++
-		// 链推导：与 loadFileChain + resolveFilePermission:539-565 对齐。
-		// DB 行的父链自底向上 [self...root]；此处 chainFiles 自顶向下构造后反向遍历，等价。
+		// 链推导：与 loadFileChain + resolveFilePermission 对齐，按「当前文件 → 根」排序。
 		levels := splitCapabilityPathLevels(file.Path)
-		chainFiles := make([]*model.CapabilityFileNode, 0, len(levels))
-		for _, levelPath := range levels {
-			if node, ok := byPath[levelPath]; ok {
-				chainFiles = append(chainFiles, node)
+		chainIDs := make([]int64, 0, len(levels))
+		for j := len(levels) - 1; j >= 0; j-- {
+			if node, ok := byPath[levels[j]]; ok {
+				chainIDs = append(chainIDs, node.ID)
 			}
 		}
-		// 快照缺行（库行/中间目录无 File 记录）：与 562-564 对齐，走库级 fallback。
 		foundInTree := false
-		for _, n := range chainFiles {
-			if n.ID == file.ID {
+		for _, id := range chainIDs {
+			if id == file.ID {
 				foundInTree = true
 				break
 			}
 		}
+		// 快照缺行（库行/中间目录无 File 记录）：与 resolveFilePermission 对齐，走库级 fallback。
 		if !foundInTree {
 			fb, err := getLibraryFallback()
 			if err != nil {
@@ -136,72 +134,28 @@ func (r *permissionResolver) hasEditCorpusScopeFromSnapshots(ctx context.Context
 			}
 			continue
 		}
-		// 与 563-630 逐行对齐：level 越小（离文件越近）越赢；同级内 user(1) > group(2) > library_user(3) > company(4)。
-		// 注意：不是全局 user 优先——近级的 company 会压过远级的 user；library_user 无需库 MANAGE 门槛，直接取值。
-		matched := false
-		for idx := len(chainFiles) - 1; idx >= 0 && !matched; idx-- {
-			chainNode := chainFiles[idx]
-			rows := filePermsByID[chainNode.ID]
-			var currentUserPermission *int
-			var currentGroupPermission *int
-			var currentLibraryUserPermission *int
-			var currentCompanyPermission *int
-			for _, row := range rows {
-				if row.SubjectType == model.SUBJECT_TYPE_USER && row.SubjectID == r.userID && currentUserPermission == nil {
-					value := row.Permission
-					currentUserPermission = &value
-				} else if len(r.groupIDs) > 0 && row.SubjectType == model.SUBJECT_TYPE_GROUP &&
-					helper.Int64InArray(row.SubjectID, r.groupIDs) {
-					if currentGroupPermission == nil || row.Permission > *currentGroupPermission {
-						value := row.Permission
-						currentGroupPermission = &value
-					}
-				} else if row.SubjectType == model.SUBJECT_TYPE_LIBRARY_USER && currentLibraryUserPermission == nil {
-					value := row.Permission
-					currentLibraryUserPermission = &value
-				} else if row.SubjectType == model.SUBJECT_TYPE_COMPANY_ALL && currentCompanyPermission == nil {
-					value := row.Permission
-					currentCompanyPermission = &value
-				}
-			}
-			var decidedPerm int
-			var decidedVia string
-			switch {
-			case currentUserPermission != nil:
-				decidedPerm, decidedVia = *currentUserPermission, "user"
-			case currentGroupPermission != nil:
-				decidedPerm, decidedVia = *currentGroupPermission, "group"
-			case currentLibraryUserPermission != nil:
-				decidedPerm, decidedVia = *currentLibraryUserPermission, "library_role"
-			case currentCompanyPermission != nil:
-				decidedPerm, decidedVia = *currentCompanyPermission, "company"
-			default:
-				continue
-			}
-			matched = true
-			if decidedPerm >= model.PERMISSION_EDIT_ALL {
+		decision, matched := r.decideFilePermissionFromChain(chainIDs, filePermsByID)
+		if matched {
+			if decision.Permission >= model.PERMISSION_EDIT_ALL {
 				logger.Infof(ctx, "【语料权限】用户%d（企业%d）请求知识库%d的语料编辑权限：有（%s，权限%d（%s），命中路径%s，文件%s）",
-					r.userID, eid, libraryID, capabilityViaName(decidedVia), decidedPerm, capabilityPermName(decidedPerm), chainNode.Path, file.Path)
+					r.userID, eid, libraryID, capabilityViaName(decision.Via), decision.Permission, capabilityPermName(decision.Permission), decision.Path, file.Path)
 				return true, nil
 			}
+			continue
 		}
-		if !matched {
-			// 与 554-561、632-637 对齐：链上无任何匹配行走库级 fallback。
-			fb, err := getLibraryFallback()
-			if err != nil {
-				return false, err
-			}
-			if fb >= model.PERMISSION_EDIT_ALL {
-				logger.Infof(ctx, "【语料权限】用户%d（企业%d）请求知识库%d的语料编辑权限：有（库级兜底授权，权限%d（%s），文件%s）",
-					r.userID, eid, libraryID, fb, capabilityPermName(fb), file.Path)
-				return true, nil
-			}
+		// 与 resolveFilePermission 对齐：链上无任何匹配行走库级 fallback。
+		fb, err := getLibraryFallback()
+		if err != nil {
+			return false, err
+		}
+		if fb >= model.PERMISSION_EDIT_ALL {
+			logger.Infof(ctx, "【语料权限】用户%d（企业%d）请求知识库%d的语料编辑权限：有（库级兜底授权，权限%d（%s），文件%s）",
+				r.userID, eid, libraryID, fb, capabilityPermName(fb), file.Path)
+			return true, nil
 		}
 	}
 	if activeFiles == 0 {
 		// 空库兜底：库下没有任何有效文件时，文件级权限无从谈起，库级权限直接决定。
-		// 与 resolveFilePermission 的库级 fallback 语义一致（链上无匹配行走库级权限）；
-		// 创建人/库级 MANAGE 持有人在空库上同样可管理语料（可上传新文件），不能返回 false 挡住语料 Tab。
 		fb, err := getLibraryFallback()
 		if err != nil {
 			return false, err

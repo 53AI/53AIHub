@@ -12,6 +12,7 @@ export const RESPONSE_CODE = {
   FORBIDDEN_ERROR: 9,
   AGENT_ERROR: 10,
   TOKEN_EXPIRED_ERROR: 11,
+  FEATURE_NOT_AVAILABLE_ERROR: 15,
 
   VERIFICATION_CODE_ERROR: -14,
 
@@ -27,6 +28,9 @@ export const RESPONSE_STATUS = {
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
+  // 请求体过大。nginx 的 client_max_body_size 先于应用层拦下，返回的是
+  // HTML 而不是业务信封，因此拿不到 code/message，只能靠状态码识别。
+  REQUEST_ENTITY_TOO_LARGE: 413,
   INTERNAL_SERVER_ERROR: 500,
   BAD_GATEWAY: 502,
   SERVICE_UNAVAILABLE: 503,
@@ -52,6 +56,7 @@ export const RESPONSE_CODE_MESSAGE_MAP = new Map([
   [RESPONSE_CODE.FORBIDDEN_ERROR, 'response_code.forbidden_error'],
   [RESPONSE_CODE.AGENT_ERROR, 'response_code.agent_error'],
   [RESPONSE_CODE.TOKEN_EXPIRED_ERROR, 'response_code.token_expired_error'],
+  [RESPONSE_CODE.FEATURE_NOT_AVAILABLE_ERROR, 'response_code.feature_not_available'],
   [RESPONSE_CODE.VERIFICATION_CODE_ERROR, 'response_code.verification_code_error'],
 ])
 
@@ -61,6 +66,7 @@ export const ERROR_MESSAGES = new Map([
   [RESPONSE_STATUS.UNAUTHORIZED, 'response_status.401'],
   [RESPONSE_STATUS.FORBIDDEN, 'response_status.403'],
   [RESPONSE_STATUS.NOT_FOUND, 'response_status.404'],
+  [RESPONSE_STATUS.REQUEST_ENTITY_TOO_LARGE, 'response_status.413'],
   [RESPONSE_STATUS.INTERNAL_SERVER_ERROR, 'response_status.500'],
   [RESPONSE_STATUS.BAD_GATEWAY, 'response_status.502'],
   [RESPONSE_STATUS.SERVICE_UNAVAILABLE, 'response_status.503'],

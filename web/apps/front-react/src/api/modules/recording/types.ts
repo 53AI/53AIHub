@@ -13,6 +13,7 @@ export type RecordingJobStatus =
   | 'completed'    // 已完成
   | 'failed'       // 失败
   | 'interrupted'  // 已中断
+  | 'stopped'      // 已停止，等待定稿
 
 /** 状态切换动作 */
 export type RecordingStateAction =
@@ -81,6 +82,18 @@ export interface MissingSegmentsResponse {
   job_id: string
   missing_count: number
   missing_segments: number[] | null
+}
+
+/** 客户端 ASR 备用候选；时间单位毫秒，不包含本地声纹向量。 */
+export type ClientTranscriptSentence = {
+  begin_time: number
+  end_time: number
+  text: string
+  speaker_id: number
+}
+
+export type ClientTranscriptPayload = {
+  transcripts: Array<{ sentences: ClientTranscriptSentence[] }>
 }
 
 /** 结束录音响应 */
@@ -493,11 +506,28 @@ export interface RecordingMemoryEntityRelation {
 }
 
 
+export type RecordingMemoryAssociatedItem = {
+  id: string | number
+  relation_id?: string | number
+  type: RecordingMemoryEntityType
+  type_label: string
+  title: string
+  summary: string
+  relation_types?: string[]
+  relation_labels?: string[]
+  /** false = 会议 AI 自动抽取关系，仅展示不可从编辑页移除。 */
+  editable?: boolean
+  /** 自动关系最近一场可访问的来源会议。 */
+  source_file?: string
+  file_id?: string | number
+}
+
 export interface RecordingMemoryEntityDetail extends RecordingMemoryEntityItem {
   attributes: Record<string, string>
   aliases: string[]
   first_mentioned_at: number
   facts: RecordingMemoryEntityFact[]
+  associated_memories?: RecordingMemoryAssociatedItem[]
   relations: RecordingMemoryEntityRelation[]
 }
 
@@ -618,6 +648,7 @@ export interface UpdateRecordingMemoryEntityRequest {
   attributes?: Record<string, string>
   facts?: Array<{ id?: string | number; related_entity_id: string }>
   deleted_fact_ids?: Array<string | number>
+  relations?: Array<{ relation_type: string; related_entity_ids: string[] }>
 }
 
 
@@ -627,6 +658,7 @@ export interface CreateRecordingMemoryEntityRequest {
   summary?: string
   attributes?: Record<string, string>
   facts?: Array<{ related_entity_id: string }>
+  relations?: Array<{ relation_type: string; related_entity_ids: string[] }>
 }
 
 /**
@@ -981,6 +1013,42 @@ export interface RecordingMemoryV2Evaluation {
 }
 
 // ============= 转写导出 =============
+
+/**
+ * 转写发言人绑定统计（与 KM-Record SpeakerStats 同源）。
+ * 由后端 `/transcription` 接口计算下发：说话人是否「已确认」靠转写行内的
+ * `<!--contact:{"id":...}-->` 隐藏注释判定，而 `/transcription/export`
+ * 会把它剥干净，所以统计只能从 `/transcription` 拿。
+ */
+export interface TranscriptSpeakerStats {
+  /** 识别到的发言人总数 */
+  total: number
+  /** 已关联人员人数 */
+  confirmed: number
+  /** 待关联人数 */
+  unconfirmed: number
+  /** 后端预格式化文案，如「识别到4位发言人 2人已确认·2人待关联」 */
+  summary: string
+}
+
+/**
+ * 转写详情响应（`GET /transcription`，与 KM-Record 同源）。
+ * 与 export 的区别：`content` **保留**隐藏注释，并额外下发 `speaker_stats`。
+ */
+export interface TranscriptionResponse {
+  file_id: string
+  file_name: string
+  /** 转写 Markdown，保留 `<!--contact:...-->` 隐藏注释 */
+  content: string
+  speaker_stats?: TranscriptSpeakerStats
+  /**
+   * 转写来源：server_asr=服务端正式转写；
+   * client_provisional=端侧临时候选（服务端 ASR 尚未接管）；
+   * client_fallback=服务端 ASR 失败后的端侧兜底正式结果。
+   * 用于 UI 把临时候选标注为「本地候选、服务端转写待完成」。
+   */
+  transcription_source?: string
+}
 
 /**
  * 转写导出响应（后端把 DashScope 转写 JSON 渲染为 Markdown 直接返回，

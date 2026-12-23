@@ -143,11 +143,6 @@ export const AgentListDrawer = forwardRef<
     [filterForm, loadSubscriptionList, loadAllTotal, subscriptionList],
   );
 
-  const refresh = useCallback(() => {
-    setFilterForm((prev) => ({ ...prev, offset: 0 }));
-    return loadListData({ offset: 0 });
-  }, [loadListData]);
-
   const open = useCallback(
     async (options: { data?: Record<string, any>; type?: number } = {}) => {
       const { data = {}, type = PROVIDER_VALUES.DIFY } = options;
@@ -316,10 +311,10 @@ export const AgentListDrawer = forwardRef<
       title: t("operation"),
       key: "operation",
       width: 120,
-      align: "left" as const,
+      align: "right" as const,
       fixed: "end" as const,
       render: (_: any, row: AgentData) => (
-        <div className="flex gap-2 opacity-0 group-hover:opacity-100">
+        <div className="flex justify-end gap-2">
           <IconAction
             variant="row"
             title={t("action.edit")}
@@ -377,7 +372,6 @@ export const AgentListDrawer = forwardRef<
           current: filterForm.offset + 1,
           pageSize: filterForm.limit,
           total: tableTotal,
-          showSizeChanger: true,
           showTotal: (total) => t("table_footer_text", { total }),
           onChange: (page, pageSize) => {
             const newOffset = (page - 1) * pageSize;

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/53AI/53AIHub/model"
 	"golang.org/x/net/html"
@@ -343,130 +344,44 @@ func (s *ChunkerService) parseQAContentFromText(content string) []QA_pair {
 
 // chunkLongQA 对过长的QA对进行分块处理
 func (s *ChunkerService) chunkLongQA(qa QA_pair, maxLength int) []DocumentChunk {
-	var chunks []DocumentChunk
-
-	// 构造完整内容
 	fullContent := "问题：" + qa.Question + "\n回答：" + qa.Answer
-
-	// 如果整体不超长，直接作为一个块
-	if len(fullContent) <= maxLength {
-		tokenCount, _ := s.tokenizer.CountTokens(fullContent)
-		chunk := DocumentChunk{
-			Index:       0,
-			Type:        "knowledge",
-			Content:     fullContent,
-			StartPos:    0,
-			EndPos:      len(fullContent),
-			TokenCount:  tokenCount,
-			ContentHash: "",
-		}
-		return []DocumentChunk{chunk}
+	parts := []string{fullContent}
+	if maxLength > 0 && len(fullContent) > maxLength {
+		parts = append(s.splitTextByLength("问题："+qa.Question, maxLength), s.splitTextByLength("回答："+qa.Answer, maxLength)...)
 	}
-
-	// 超长情况处理 - 简单按最大长度分割
-	// 这里我们尝试保持问题完整，答案可以分割
-	questionPart := "问题：" + qa.Question
-	answerPart := "回答：" + qa.Answer
-
-	// 跟踪当前位置
-	currentPos := 0
-
-	// 如果问题本身就超长了，需要分割问题
-	if len(questionPart) > maxLength {
-		// 分割问题部分
-		questionChunks := s.splitTextByLength(questionPart, maxLength)
-		for _, qChunk := range questionChunks {
-			tokenCount, _ := s.tokenizer.CountTokens(qChunk)
-			chunk := DocumentChunk{
-				Index:       0,
-				Type:        "knowledge",
-				Content:     qChunk,
-				StartPos:    currentPos,
-				EndPos:      currentPos + len(qChunk),
-				TokenCount:  tokenCount,
-				ContentHash: "",
-			}
-			chunks = append(chunks, chunk)
-			currentPos += len(qChunk) + 1 // +1 for newline
+	chunks := make([]DocumentChunk, 0, len(parts))
+	offset := 0
+	for _, part := range parts {
+		tokens, _ := s.tokenizer.CountTokens(part)
+		start := strings.Index(fullContent[offset:], part)
+		if start >= 0 {
+			offset += start
 		}
-	} else {
-		// 问题不超长，直接添加
-		tokenCount, _ := s.tokenizer.CountTokens(questionPart)
-		chunk := DocumentChunk{
-			Index:       0,
-			Type:        "knowledge",
-			Content:     questionPart,
-			StartPos:    currentPos,
-			EndPos:      currentPos + len(questionPart),
-			TokenCount:  tokenCount,
-			ContentHash: "",
-		}
-		chunks = append(chunks, chunk)
-		currentPos += len(questionPart) + 1 // +1 for newline
+		chunks = append(chunks, DocumentChunk{Type: "knowledge", Content: part, StartPos: offset, EndPos: offset + len(part), TokenCount: tokens})
+		offset += len(part)
 	}
-
-	// 分割答案部分
-	if len(answerPart) > maxLength {
-		answerChunks := s.splitTextByLength(answerPart, maxLength)
-		for _, aChunk := range answerChunks {
-			tokenCount, _ := s.tokenizer.CountTokens(aChunk)
-			chunk := DocumentChunk{
-				Index:       0,
-				Type:        "knowledge",
-				Content:     aChunk,
-				StartPos:    currentPos,
-				EndPos:      currentPos + len(aChunk),
-				TokenCount:  tokenCount,
-				ContentHash: "",
-			}
-			chunks = append(chunks, chunk)
-			currentPos += len(aChunk) + 1 // +1 for newline
-		}
-	} else if len(questionPart) <= maxLength {
-		// 如果问题和答案都能放入一个块中
-		tokenCount, _ := s.tokenizer.CountTokens(fullContent)
-		chunk := DocumentChunk{
-			Index:       0,
-			Type:        "knowledge",
-			Content:     fullContent,
-			StartPos:    0,
-			EndPos:      len(fullContent),
-			TokenCount:  tokenCount,
-			ContentHash: "",
-		}
-		// 清空之前添加的部分，因为我们现在要把整个QA对作为一个块
-		chunks = []DocumentChunk{chunk}
-	}
-
 	return chunks
 }
 
-// splitTextByLength 按指定长度分割文本
 func (s *ChunkerService) splitTextByLength(text string, maxLength int) []string {
+	if maxLength <= 0 || len(text) <= maxLength {
+		return []string{text}
+	}
 	var chunks []string
-
-	if maxLength <= 0 {
-		return []string{text}
-	}
-
-	// 如果文本本身就不超过最大长度，直接返回
-	if len(text) <= maxLength {
-		return []string{text}
-	}
-
-	// 分割文本
-	for len(text) > 0 {
-		if len(text) <= maxLength {
-			chunks = append(chunks, text)
-			break
+	for len(text) > maxLength {
+		end := maxLength
+		for end > 0 && !utf8.RuneStart(text[end]) {
+			end--
 		}
-
-		// 取最大长度的片段
-		chunk := text[:maxLength]
-		chunks = append(chunks, chunk)
-		text = text[maxLength:]
+		if end == 0 {
+			_, end = utf8.DecodeRuneInString(text)
+		}
+		chunks = append(chunks, text[:end])
+		text = text[end:]
 	}
-
+	if text != "" {
+		chunks = append(chunks, text)
+	}
 	return chunks
 }
 
@@ -532,9 +447,21 @@ func (s *ChunkerService) parseMarkdownTable(content string) []TableRow {
 		return s.parseHTMLTable(trimmed)
 	}
 
-	// Markdown 管道符表格（| 格式）
-	if strings.Contains(trimmed, "|") {
-		return s.parsePipeTable(trimmed)
+	lines := strings.Split(trimmed, "\n")
+	var pipeRows []TableRow
+	for i := 1; i < len(lines); i++ {
+		if !strings.Contains(lines[i-1], "|") || !s.isSeparatorLine(lines[i]) {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && strings.Contains(lines[end], "|") {
+			end++
+		}
+		pipeRows = append(pipeRows, s.parsePipeTable(strings.Join(lines[i-1:end], "\n"))...)
+		i = end - 1
+	}
+	if len(pipeRows) > 0 {
+		return pipeRows
 	}
 
 	// 兜底：使用 extractTableBlocks 从内容中提取表格片段

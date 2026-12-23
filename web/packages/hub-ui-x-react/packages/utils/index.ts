@@ -1,4 +1,4 @@
-export const formatFileSize = (size) => {
+export const formatFileSize = (size: number) => {
   if (size < 1024) {
     return size + 'B';
   } else if (size < 1024 * 1024) {

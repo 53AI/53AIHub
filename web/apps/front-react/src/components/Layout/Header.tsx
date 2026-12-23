@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Tooltip } from "antd";
 import { LeftOutlined } from "@ant-design/icons";
@@ -55,12 +55,6 @@ export function Header({
 }: LayoutHeaderProps) {
   const navigate = useNavigate();
   const enterpriseStore = useEnterpriseStore();
-  const upgradeRef = useRef<{
-    open: () => void;
-    close: () => void;
-    validateUpgrade: () => Promise<boolean>;
-  }>(null);
-
   useEffect(() => {
     // 初始化获取企业信息
     enterpriseStore.loadInfo();

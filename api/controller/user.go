@@ -604,7 +604,6 @@ func EnterpriseUsers(c *gin.Context) {
 // @Security BearerAuth
 // @Param id path int true "User ID"
 // @Success 200 {object} model.CommonResponse "Success"
-// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{id} [delete]
 func DeleteEnterpriseUser(c *gin.Context) {
 	user_id, err := strconv.Atoi(c.Param("id"))
@@ -618,9 +617,9 @@ func DeleteEnterpriseUser(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
-		} else {
-			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+			return
 		}
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}
 	if user.Eid != eid {
@@ -667,7 +666,6 @@ func DeleteEnterpriseUser(c *gin.Context) {
 // @Param id path int true "User ID"
 // @Param user body EnterpriseAddUserRequest true "User Data"
 // @Success 200 {object} model.CommonResponse "Success"
-// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{id} [put]
 func UpdateEnterpriseUser(c *gin.Context) {
 	user_id, err := strconv.Atoi(c.Param("id"))
@@ -682,9 +680,26 @@ func UpdateEnterpriseUser(c *gin.Context) {
 		return
 	}
 
-	user, err := model.GetUserByID(int64(user_id))
+	eid := config.GetEID(c)
+	callerID := config.GetUserId(c)
+	isAdmin := model.IsAdmin(config.GetUserRole(c))
+
+	user, err := model.GetUserByIDAndEid(eid, int64(user_id))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, model.NotFound.ToResponse(err))
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(err))
+			return
+		}
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+
+	if !isAdmin && callerID != int64(user_id) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
+	}
+	if !isAdmin && (userRequest.GroupId != user.GroupId || userRequest.ExpiredTime != user.ExpiredTime) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
 	}
 	if user.Eid != config.GetEID(c) {
@@ -695,7 +710,6 @@ func UpdateEnterpriseUser(c *gin.Context) {
 	fieldMap := map[string]string{
 		"Nickname":    "姓名",
 		"Avatar":      "头像",
-		"Password":    "密码",
 		"GroupId":     "分组ID",
 		"ExpiredTime": "过期时间",
 	}
@@ -953,6 +967,7 @@ func SetUserAsAdmin(c *gin.Context) {
 		return
 	}
 
+	// 纵深防御：即使路由误挂到普通用户组，也不允许非管理员改角色
 	callerRole := config.GetUserRole(c)
 	if !model.IsAdmin(callerRole) {
 		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
@@ -993,6 +1008,7 @@ func SetUserAsAdmin(c *gin.Context) {
 			continue
 		}
 
+		// 不许改写创建者/超管（否则 10000 会被写成 10 造成降级），也不许操作角色高于自己的账号
 		if user.Role >= model.RoleCreatorUser || user.Role > callerRole {
 			response.Failed = append(response.Failed, userID)
 			continue
@@ -1066,6 +1082,13 @@ func UnsetUserAsAdmin(c *gin.Context) {
 		return
 	}
 
+	// 纵深防御：即使路由误挂到普通用户组，也不允许非管理员改角色
+	callerRole := config.GetUserRole(c)
+	if !model.IsAdmin(callerRole) {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
+		return
+	}
+
 	var batchRequest BatchSetAdminRequest
 	if err := c.ShouldBindJSON(&batchRequest); err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
@@ -1101,6 +1124,12 @@ func UnsetUserAsAdmin(c *gin.Context) {
 
 		// Check if user belongs to current enterprise
 		if user.Eid != eid {
+			response.Failed = append(response.Failed, userID)
+			continue
+		}
+
+		// 不许改写创建者/超管，也不许操作角色高于自己的账号
+		if user.Role >= model.RoleCreatorUser || user.Role > callerRole {
 			response.Failed = append(response.Failed, userID)
 			continue
 		}
@@ -1384,6 +1413,7 @@ func GetInternalUsers(c *gin.Context) {
 	// 调用服务层获取内部用户列表
 	userService := service.UserService{}
 	result, err := userService.GetInternalUsersWithPagination(
+		c.Request.Context(),
 		eid,
 		req.Keyword,
 		req.Status,
@@ -1413,7 +1443,6 @@ func GetInternalUsers(c *gin.Context) {
 // @Param id path int true "User ID"
 // @Param status body UpdateUserStatusRequest true "Status information"
 // @Success 200 {object} model.CommonResponse{data=model.User} "Success"
-// @Failure 403 {object} model.CommonResponse "Forbidden"
 // @Router /api/users/{id}/status [patch]
 func UpdateUserStatus(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -1633,7 +1662,7 @@ func UpdateInternalUser(c *gin.Context) {
 
 		// Delete removed department relationships
 		if len(deptToDelete) > 0 {
-			if err := tx.Where("eid = ? AND did IN ?", eid, deptToDelete).Delete(&model.MemberDepartmentRelation{}).Error; err != nil {
+			if err := tx.Where("eid = ? AND bid = ? AND did IN ?", eid, bindvalue.ID, deptToDelete).Delete(&model.MemberDepartmentRelation{}).Error; err != nil {
 				tx.Rollback()
 				c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 				return
@@ -1812,12 +1841,12 @@ func ResetPassword(c *gin.Context) {
 		code, err = common.RedisGet(redisKey)
 	} else {
 		var vc model.VerificationCode
-		err = model.DB.Where("target = ? AND type = ? AND code = ?", req.Email, model.VerificationCodeTypeEmail, req.VerifyCode).First(&vc).Error
+		err = model.DB.Where("target = ? AND type = ? AND code = ? AND expires_at > ?", req.Email, model.VerificationCodeTypeEmail, req.VerifyCode, time.Now().UnixMilli()).First(&vc).Error
 		if err == nil {
 			code = vc.Code
 		}
 	}
-	if err != nil || code != req.VerifyCode {
+	if err != nil || req.VerifyCode == "" || code != req.VerifyCode {
 		c.JSON(http.StatusBadRequest, model.InvalidVerificationCodeError.ToResponse(model.InvalidVerificationCode))
 		return
 	}
@@ -1852,8 +1881,32 @@ func ResetPassword(c *gin.Context) {
 	user.Password = hashedPassword
 	user.Salt = salt
 	user.PasswordUpdatedAt = time.Now().UnixMilli()
-	err = model.DB.Save(&user).Error
-	if err != nil {
+	tx := model.DB.Begin()
+	if tx.Error != nil {
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(tx.Error))
+		return
+	}
+	if isMobile {
+		ok, consumeErr := common.RedisCompareAndDelCaseInsensitive(fmt.Sprintf("Api:CheckVerificationCode:%s", req.Mobile), req.VerifyCode)
+		if consumeErr != nil || !ok {
+			tx.Rollback()
+			c.JSON(http.StatusBadRequest, model.InvalidVerificationCodeError.ToResponse(model.InvalidVerificationCode))
+			return
+		}
+	} else {
+		result := tx.Where("target = ? AND type = ? AND code = ? AND expires_at > ?", req.Email, model.VerificationCodeTypeEmail, req.VerifyCode, time.Now().UnixMilli()).Delete(&model.VerificationCode{})
+		if result.Error != nil || result.RowsAffected != 1 {
+			tx.Rollback()
+			c.JSON(http.StatusBadRequest, model.InvalidVerificationCodeError.ToResponse(model.InvalidVerificationCode))
+			return
+		}
+	}
+	if err := tx.Save(&user).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
+		return
+	}
+	if err := tx.Commit().Error; err != nil {
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}
@@ -1870,7 +1923,7 @@ type UpdateUserMobileRequest struct {
 
 // UpdateUserMobile 绑定、更新用户手机号
 // @Summary 绑定、更新用户手机号
-// @Description 普通用户只能通过原手机号和新手机号验证码更新自己的手机号。
+// @Description 通过原手机号和新手机号验证码验证后更新绑定的手机号
 // @Tags User
 // @Accept json
 // @Produce json
@@ -1880,7 +1933,6 @@ type UpdateUserMobileRequest struct {
 // @Success 200 {object} model.CommonResponse{data=model.User} "更新成功"
 // @Failure 400 {object} model.CommonResponse "参数错误"
 // @Failure 401 {object} model.CommonResponse "验证码无效"
-// @Failure 403 {object} model.CommonResponse "只能修改当前登录用户的手机号"
 // @Failure 409 {object} model.CommonResponse "手机号已被绑定"
 // @Router /api/users/{id}/mobile [patch]
 func UpdateUserMobile(c *gin.Context) {
@@ -1890,6 +1942,8 @@ func UpdateUserMobile(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(err))
 		return
 	}
+
+	// 只允许修改当前登录用户自己的手机号，避免换绑他人登录标识后接管账号
 	if config.GetUserId(c) != id {
 		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return
@@ -2052,6 +2106,7 @@ func SetUserToDefaultSubscription(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(err))
 		return
 	}
+
 	if user.Eid != config.GetEID(c) {
 		c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 		return

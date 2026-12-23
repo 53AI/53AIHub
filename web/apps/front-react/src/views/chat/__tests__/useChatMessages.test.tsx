@@ -903,6 +903,53 @@ describe("useChatMessages loading states", () => {
     ]);
   });
 
+  it("loads type:image items from historical userContent as uploaded files", async () => {
+    const loadMessagesApi = vi.fn().mockResolvedValue({
+      data: {
+        messages: [
+          {
+            id: "with-image",
+            message: JSON.stringify([
+              {
+                role: "user",
+                content: JSON.stringify([
+                  { content: "这个图片上写了什么", type: "text" },
+                  {
+                    content: "file_id:QXjXgA",
+                    file_id: "QXjXgA",
+                    filename: "image.png",
+                    library_id: "",
+                    mime_type: "image/png",
+                    size: 26075,
+                    type: "image",
+                    url: "https://kmapitest.53ai.com/api/preview/560a9419dca87eb80d3663d59d900657.png",
+                  },
+                ]),
+              },
+            ]),
+            answer: "这是一张截图。",
+            process_records: [],
+          },
+        ],
+      },
+    });
+    const { result } = renderHook(() => useChatMessages({ limit: 20 }));
+
+    await act(async () => {
+      await result.current.loadMessageList("conversation-a", loadMessagesApi);
+    });
+
+    expect(result.current.state.messageList[0].uploaded_files).toEqual([
+      expect.objectContaining({
+        id: "QXjXgA",
+        file_id: "QXjXgA",
+        filename: "image.png",
+        mime_type: "image/png",
+        url: "https://kmapitest.53ai.com/api/preview/560a9419dca87eb80d3663d59d900657.png",
+      }),
+    ]);
+  });
+
   it("merges output files from realtime process.step chunks without duplicates", () => {
     const message: any = {
       id: "streaming",

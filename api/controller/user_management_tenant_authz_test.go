@@ -32,8 +32,9 @@ func TestUpdateEnterpriseUserRejectsCrossTenantUser(t *testing.T) {
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	UpdateEnterpriseUser(ctx)
 
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("admin updating another tenant's user: status=%d body=%s, want 403", recorder.Code, recorder.Body.String())
+	// Internal 0.5.8 scopes the user lookup by eid, so a foreign-tenant user is 404 (not found) rather than 403.
+	if recorder.Code != http.StatusForbidden && recorder.Code != http.StatusNotFound {
+		t.Fatalf("admin updating another tenant's user: status=%d body=%s, want 403 or 404", recorder.Code, recorder.Body.String())
 	}
 	var got model.User
 	if err := db.Where("user_id = ?", target.UserID).First(&got).Error; err != nil {

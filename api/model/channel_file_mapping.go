@@ -46,7 +46,8 @@ func UpdateChannelFileMapping(channelFileMapping *ChannelFileMapping) error {
 	return DB.Save(channelFileMapping).Error
 }
 
-func (obj *ObjectStringContent) GetUploadFile() *UploadFile {
+// GetUploadFile 解析消息里的 file_id，只允许读取同一企业的上传文件。
+func (obj *ObjectStringContent) GetUploadFile(eid int64) *UploadFile {
 	if obj.Type != "file" && obj.Type != "image" {
 		return nil
 	}
@@ -64,9 +65,9 @@ func (obj *ObjectStringContent) GetUploadFile() *UploadFile {
 		fileId = decodedID
 	}
 
-	file, err := GetUploadFileByID(fileId)
+	file, err := GetUploadFileByIDAndEid(fileId, eid)
 	if err != nil {
-		logger.SysLogf("get upload file failed: file not found, raw=%s, file_id=%d, err=%v", content, fileId, err)
+		logger.SysLogf("获取上传文件失败：file_id=%d 不属于企业 %d 或不存在，raw=%s，err=%v", fileId, eid, content, err)
 		return nil
 	}
 

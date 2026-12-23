@@ -10,6 +10,7 @@ import { WikiPermissionFrame } from "@/components/KMPermission/wiki-frame";
 interface RightContentProps {
   activeTab: ActiveTab;
   selectedItemId: string;
+  canViewStats: boolean;
 }
 
 /**
@@ -21,6 +22,7 @@ interface RightContentProps {
 const RightContent: React.FC<RightContentProps> = ({
   activeTab,
   selectedItemId,
+  canViewStats,
 }) => {
   // 通过 slug 在已加载的页面列表中查到真实 pageId（详情视图需要）
   const currentPage = useWikiStore((state) =>
@@ -34,7 +36,7 @@ const RightContent: React.FC<RightContentProps> = ({
     return <LogsView />;
   }
   if (activeTab === "queue") {
-    return <QueueView />;
+    return <QueueView canViewStats={canViewStats} />;
   }
 
   // 使用 key 确保选中项变化时组件重新挂载

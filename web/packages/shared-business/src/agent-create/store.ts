@@ -1,18 +1,19 @@
 import { create } from 'zustand'
+import { AGENT_TYPES } from './constants'
 import type {
   AgentFormData,
-  Settings,
   CustomConfig,
-  GroupOption,
   FieldItem,
-  RelateAgent,
   FileParseConfig,
-  ImageParseConfig,
-  SuggestedQuestion,
+  GroupOption,
   IAgentCreateAdapter,
+  ImageParseConfig,
+  KnowledgeScopeSetting,
+  RelateAgent,
+  Settings,
+  SuggestedQuestion
 } from './types'
 import { getInitialFormData, getInitialState } from './types'
-import { AGENT_TYPES } from './constants'
 
 // ==================== Store 状态接口 ====================
 
@@ -73,6 +74,7 @@ interface AgentFormStoreActions {
   addRelateAgent: (agent: RelateAgent) => void
   removeRelateAgent: (agentId: string | number) => void
   updateRelateAgent: (agentId: string | number, updates: Partial<RelateAgent>) => void
+  updateKnowledgeScopeSetting: (config: KnowledgeScopeSetting) => void
 
   // CustomConfig 更新
   updateCustomConfig: (updates: Partial<CustomConfig>) => void
@@ -109,9 +111,10 @@ export const useAgentFormStore = create<AgentFormStore>((set, get) => ({
   setInitializing: (initializing) => set({ initializing }),
   setAgentId: (agent_id: string | number) => set({ agent_id }),
   setAgentType: (agent_type) => set({ agent_type }),
-  setFormData: (data) => set((state) => ({
-    form_data: { ...state.form_data, ...data },
-  })),
+  setFormData: (data) =>
+    set((state) => ({
+      form_data: { ...state.form_data, ...data }
+    })),
   setAgentData: (agent_data) => set({ agent_data }),
   setGroupOptions: (group_options) => set({ group_options }),
   setSupportImage: (support_image) => set({ support_image }),
@@ -119,117 +122,139 @@ export const useAgentFormStore = create<AgentFormStore>((set, get) => ({
   setAdapter: (adapter) => set({ adapter }),
 
   // 重置
-  reset: () => set({
-    ...getInitialState(),
-    adapter: get().adapter, // 保留 adapter
-  }),
+  reset: () =>
+    set({
+      ...getInitialState(),
+      adapter: get().adapter // 保留 adapter
+    }),
 
   // 表单字段更新
-  updateField: (key, value) => set((state) => ({
-    form_data: { ...state.form_data, [key]: value },
-  })),
-  updateFields: (updates) => set((state) => ({
-    form_data: { ...state.form_data, ...updates },
-  })),
+  updateField: (key, value) =>
+    set((state) => ({
+      form_data: { ...state.form_data, [key]: value }
+    })),
+  updateFields: (updates) =>
+    set((state) => ({
+      form_data: { ...state.form_data, ...updates }
+    })),
 
   // Settings 更新
-  updateSettings: (updates) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: { ...state.form_data.settings, ...updates },
-    },
-  })),
-  updateOpeningStatement: (opening_statement) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: { ...state.form_data.settings, opening_statement },
-    },
-  })),
-  updateSuggestedQuestions: (suggested_questions) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: { ...state.form_data.settings, suggested_questions },
-    },
-  })),
-  updateFileParse: (config) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: {
-        ...state.form_data.settings,
-        file_parse: { ...state.form_data.settings.file_parse, ...config },
-      },
-    },
-  })),
-  updateImageParse: (config) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: {
-        ...state.form_data.settings,
-        image_parse: { ...state.form_data.settings.image_parse, ...config },
-      },
-    },
-  })),
+  updateSettings: (updates) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, ...updates }
+      }
+    })),
+  updateOpeningStatement: (opening_statement) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, opening_statement }
+      }
+    })),
+  updateSuggestedQuestions: (suggested_questions) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, suggested_questions }
+      }
+    })),
+  updateFileParse: (config) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: {
+          ...state.form_data.settings,
+          file_parse: { ...state.form_data.settings.file_parse, ...config }
+        }
+      }
+    })),
+  updateImageParse: (config) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: {
+          ...state.form_data.settings,
+          image_parse: { ...state.form_data.settings.image_parse, ...config }
+        }
+      }
+    })),
 
   // 字段管理
-  updateInputFields: (input_fields) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: { ...state.form_data.settings, input_fields },
-    },
-  })),
-  updateOutputFields: (output_fields) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: { ...state.form_data.settings, output_fields },
-    },
-  })),
+  updateInputFields: (input_fields) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, input_fields }
+      }
+    })),
+  updateOutputFields: (output_fields) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, output_fields }
+      }
+    })),
 
   // 关联应用管理
-  updateRelateAgents: (relate_agents) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: { ...state.form_data.settings, relate_agents },
-    },
-  })),
-  addRelateAgent: (agent) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: {
-        ...state.form_data.settings,
-        relate_agents: [...state.form_data.settings.relate_agents, agent],
-      },
-    },
-  })),
-  removeRelateAgent: (agentId) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: {
-        ...state.form_data.settings,
-        relate_agents: state.form_data.settings.relate_agents.filter(
-          (a) => a.agent_id !== agentId
-        ),
-      },
-    },
-  })),
-  updateRelateAgent: (agentId, updates) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      settings: {
-        ...state.form_data.settings,
-        relate_agents: state.form_data.settings.relate_agents.map((a) =>
-          a.agent_id === agentId ? { ...a, ...updates } : a
-        ),
-      },
-    },
-  })),
+  updateRelateAgents: (relate_agents) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, relate_agents }
+      }
+    })),
+  updateKnowledgeScopeSetting: (knowledge_scope_setting) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: { ...state.form_data.settings, knowledge_scope_setting }
+      }
+    })),
+  addRelateAgent: (agent) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: {
+          ...state.form_data.settings,
+          relate_agents: [...state.form_data.settings.relate_agents, agent]
+        }
+      }
+    })),
+  removeRelateAgent: (agentId) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: {
+          ...state.form_data.settings,
+          relate_agents: state.form_data.settings.relate_agents.filter(
+            (a) => a.agent_id !== agentId
+          )
+        }
+      }
+    })),
+  updateRelateAgent: (agentId, updates) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        settings: {
+          ...state.form_data.settings,
+          relate_agents: state.form_data.settings.relate_agents.map((a) =>
+            a.agent_id === agentId ? { ...a, ...updates } : a
+          )
+        }
+      }
+    })),
 
   // CustomConfig 更新
-  updateCustomConfig: (updates) => set((state) => ({
-    form_data: {
-      ...state.form_data,
-      custom_config: { ...state.form_data.custom_config, ...updates },
-    },
-  })),
+  updateCustomConfig: (updates) =>
+    set((state) => ({
+      form_data: {
+        ...state.form_data,
+        custom_config: { ...state.form_data.custom_config, ...updates }
+      }
+    })),
 
   // 适配器驱动的 API 方法
   loadDetailData: async () => {
@@ -255,12 +280,12 @@ export const useAgentFormStore = create<AgentFormStore>((set, get) => ({
       if (agent_type !== AGENT_TYPES.PROMPT) {
         supportImage = true
       }
-      
+
       set({
         agent_data: data,
         form_data: { ...getInitialFormData(), ...data },
         agent_type,
-        support_image: supportImage,
+        support_image: supportImage
       })
 
       // 通知适配器数据已加载（如需同步到本地 store）
@@ -285,12 +310,12 @@ export const useAgentFormStore = create<AgentFormStore>((set, get) => ({
     try {
       const result = await adapter.save({
         ...dataToSave,
-        agent_id: agent_id || undefined,
+        agent_id: agent_id || undefined
       })
 
       set({
         agent_data: result,
-        agent_id: result.agent_id,
+        agent_id: result.agent_id
       })
 
       if (!options.hideToast) {
@@ -325,14 +350,15 @@ export const useAgentFormStore = create<AgentFormStore>((set, get) => ({
   },
 
   getSupportFile: () => {
-    return get().agent_type !== 'prompt'
+    return true
   },
 
   // 修改追踪
-  setInitialFormData: (data) => set({
-    initial_form_data: JSON.parse(JSON.stringify(data)),
-    is_dirty: false,
-  }),
+  setInitialFormData: (data) =>
+    set({
+      initial_form_data: JSON.parse(JSON.stringify(data)),
+      is_dirty: false
+    }),
 
   setIsDirty: (dirty) => set({ is_dirty: dirty }),
 
@@ -343,10 +369,11 @@ export const useAgentFormStore = create<AgentFormStore>((set, get) => ({
     return JSON.stringify(initial_form_data) !== JSON.stringify(form_data)
   },
 
-  resetDirty: () => set({
-    initial_form_data: null,
-    is_dirty: false,
-  }),
+  resetDirty: () =>
+    set({
+      initial_form_data: null,
+      is_dirty: false
+    })
 }))
 
 export default useAgentFormStore

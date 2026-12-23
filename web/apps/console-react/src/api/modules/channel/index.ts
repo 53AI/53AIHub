@@ -203,6 +203,29 @@ const getModelTypeName = (model_type: ModelUseType) => {
   }
 }
 
+/**
+ * 修正存量渠道 config 的能力字段：显式 chat_completions 却带 web_search 是历史脏数据，
+ * 若目录声明该模型支持 responses + web_search，则按目录能力纠正，避免旧 config 盖住目录能力。
+ */
+export const resolveModelSearchCapabilities = (
+  modelConfig?: { upstream_api_format?: string; enabled_tools?: string[] },
+  catalogModel?: { upstream_api_format?: string; enabled_tools?: string[] },
+): { upstream_api_format?: string; enabled_tools?: string[] } => {
+  const upstream = modelConfig?.upstream_api_format ?? catalogModel?.upstream_api_format ?? 'chat_completions';
+  const tools = modelConfig?.enabled_tools ?? catalogModel?.enabled_tools ?? [];
+  const catalogSupportsSearch =
+    catalogModel?.upstream_api_format === 'responses' &&
+    (catalogModel?.enabled_tools ?? []).includes('web_search');
+  if (
+    modelConfig?.upstream_api_format === 'chat_completions' &&
+    tools.includes('web_search') &&
+    catalogSupportsSearch
+  ) {
+    return { upstream_api_format: 'responses', enabled_tools: tools };
+  }
+  return { upstream_api_format: upstream, enabled_tools: tools };
+};
+
 export const transformChannelData = (data: RawChannelItem): ChannelItem => {
   const channelStore = useChannelStore.getState()
   const model = (channelStore as any).modelConfigListCopy().find((item: any) => item.channel_type === data.type) ||
@@ -229,7 +252,9 @@ export const transformChannelData = (data: RawChannelItem): ChannelItem => {
     const modelConfig = isConfigArray
       ? config.find((c: any) => c.model_id === value)
       : config
-    
+
+    const searchCapabilities = resolveModelSearchCapabilities(modelConfig, catalogModel)
+
     return {
       value,
       modelType: model_type,
@@ -245,8 +270,8 @@ export const transformChannelData = (data: RawChannelItem): ChannelItem => {
       text_generation: modelConfig?.text_generation || custom_config.text_generation?.includes(value) || false,
       max_tokens: modelConfig?.max_tokens || custom_config.max_tokens?.[value],
       context_length: modelConfig?.context_length || custom_config.context_length?.[value],
-      enabled_tools: modelConfig?.enabled_tools ?? catalogModel?.enabled_tools ?? [],
-      upstream_api_format: modelConfig?.upstream_api_format ?? catalogModel?.upstream_api_format ?? 'chat_completions',
+      enabled_tools: searchCapabilities.enabled_tools,
+      upstream_api_format: searchCapabilities.upstream_api_format,
     }
   })
 

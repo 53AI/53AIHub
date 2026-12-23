@@ -1,8 +1,8 @@
-import axios, { type AxiosRequestConfig, type AxiosResponse, type AxiosProgressEvent } from 'axios'
+import axios, { type AxiosProgressEvent, type AxiosRequestConfig, type AxiosResponse } from 'axios'
+import { api_host } from '@/utils/config'
+import { isDomainNotBoundResponse, notifyDomainNotBound } from '@/utils/domain-not-bound'
 import { RESPONSE_CODE, RESPONSE_STATUS } from './code'
 import { generateIbosSignParams, generateSignParams } from './signature'
-
-import { api_host } from '@/utils/config'
 
 interface RetryConfig {
   retry: number
@@ -22,13 +22,13 @@ declare module 'axios' {
 }
 
 export const service = axios.create({
-  baseURL: api_host,
+  baseURL: api_host
 })
 
 const defaultRetryConfig: RetryConfig = {
   count: 1,
   retry: 3,
-  retryDelay: 1000,
+  retryDelay: 1000
 }
 
 // 解析流式响应
@@ -61,7 +61,7 @@ const parseStreamResponse = (
             return JSON.parse(chunk)
           }
           return null
-        } catch (error) {
+        } catch (_error) {
           return null
         }
       })
@@ -86,7 +86,7 @@ const parseStreamResponse = (
 }
 
 service.interceptors.request.use(
-  config => {
+  (config) => {
     config.params = config.params || {}
 
     const access_token = config.params.access_token || localStorage.getItem('access_token') || ''
@@ -98,8 +98,8 @@ service.interceptors.request.use(
         status: RESPONSE_STATUS.SUCCESS,
         data: {
           code: RESPONSE_CODE.UNAUTHORIZED_INTERCEPTED,
-          message: 'Authentication required',
-        },
+          message: 'Authentication required'
+        }
       }
       return Promise.reject(error)
     }
@@ -114,7 +114,7 @@ service.interceptors.request.use(
 
     config.retryConfig = {
       ...defaultRetryConfig,
-      ...(config.retryConfig || {}),
+      ...(config.retryConfig || {})
     }
 
     // 处理流式响应
@@ -127,13 +127,14 @@ service.interceptors.request.use(
 
     return config
   },
-  error => {
+  (error) => {
     return Promise.reject(error.response)
-  },
+  }
 )
 
 service.interceptors.response.use(
   (response: AxiosResponse): AxiosResponse => {
+    if (isDomainNotBoundResponse(response.data)) notifyDomainNotBound()
     // 流式响应直接返回，不需要处理响应体
     if ((response.config as any).isStream) {
       return response
@@ -141,7 +142,8 @@ service.interceptors.response.use(
     if ([200, 201, 204].includes(response.status)) return response.data
     throw new Error(response.status.toString())
   },
-  async error => {
+  async (error) => {
+    if (isDomainNotBoundResponse(error.response?.data)) notifyDomainNotBound()
     const { config } = error
     if (!config || !config.retryConfig) return Promise.reject(error)
 
@@ -158,25 +160,33 @@ service.interceptors.response.use(
     if (count >= retry) return Promise.reject(error)
 
     config.retryConfig.count = count + 1
-    await new Promise(resolve => setTimeout(resolve, retryDelay))
+    await new Promise((resolve) => setTimeout(resolve, retryDelay))
 
     return service(config)
-  },
+  }
 )
 
 function request<T = unknown>(config: AxiosRequestConfig): Promise<T> {
-  return service(config).then(res => res.data)
+  return service(config).then((res) => res.data)
 }
 
 export const get = <T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> => {
   return request({ ...config, method: 'get', url })
 }
 
-export const post = <T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
+export const post = <T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig
+): Promise<T> => {
   return request({ ...config, method: 'post', url, data })
 }
 
-export const put = <T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
+export const put = <T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig
+): Promise<T> => {
   return request({ ...config, method: 'put', url, data })
 }
 
@@ -184,9 +194,12 @@ export const del = <T = unknown>(url: string, config?: AxiosRequestConfig): Prom
   return request({ ...config, method: 'delete', url })
 }
 
-export const patch = <T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
+export const patch = <T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig
+): Promise<T> => {
   return request({ ...config, method: 'patch', url, data })
 }
 
 export default service
-

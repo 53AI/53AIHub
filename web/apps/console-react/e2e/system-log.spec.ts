@@ -29,7 +29,7 @@ test.describe('System Log 系统日志模块', () => {
   // ========== 筛选流程 ==========
   test('筛选流程 - 操作类型筛选', async ({ page }) => {
     // 获取筛选前的数据状态
-    const initialTotal = await page.locator('.ant-pagination-total-text').textContent()
+    await page.locator('.ant-pagination-total-text').textContent()
 
     const actionSelect = page.getByPlaceholder(t['system_log.log_action'])
     if (await actionSelect.isVisible({ timeout: 3000 }).catch(() => false)) {

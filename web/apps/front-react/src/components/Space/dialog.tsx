@@ -1,5 +1,5 @@
 import { useState, forwardRef, useCallback, useImperativeHandle } from "react";
-import { Modal, Button, Popover, message } from "antd";
+import { Modal, Button, Popover, message, Typography } from "antd";
 import { DownOutlined, CloseOutlined, CloseCircleFilled } from "@ant-design/icons";
 import { spacesApi, type SpaceItem } from "@/api/modules/spaces";
 import { librariesApi, type LibraryItem } from "@/api/modules/libraries";
@@ -224,7 +224,7 @@ export const SpaceDialog = forwardRef<SpaceDialogRef, SpaceDialogProps>(
           params.parent_path = parentPath
         }
         const list = await cache.getOrFetch(`files_all_${libraryId}_${!parentPath || parentPath === '/' ? 'root' : parentPath}`, () => {
-          return filesApi.all(params)
+          return filesApi.all({ ...params, fields: 'light' })
         })
 
         if (list.length === 0) {
@@ -446,7 +446,7 @@ export const SpaceDialog = forwardRef<SpaceDialogRef, SpaceDialogProps>(
               onClick={(e) => e.stopPropagation()}
             >
               <SafeImage src={item.icon} kind="space" className="size-4" alt="" />
-              <span className="flex-1 text-sm text-[#1D1E1F] truncate">{item.name}</span>
+              <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm text-[#1D1E1F]">{item.name}</Typography.Text>
               <CloseCircleFilled
                 className="block md:hidden md:group-hover:block"
                 onClick={(e) => {
@@ -463,7 +463,7 @@ export const SpaceDialog = forwardRef<SpaceDialogRef, SpaceDialogProps>(
               onClick={(e) => e.stopPropagation()}
             >
               <SafeImage src={item.icon} kind="knowledge" className="size-4" alt="" />
-              <span className="flex-1 text-sm text-[#1D1E1F] truncate">{item.name}</span>
+              <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm text-[#1D1E1F]">{item.name}</Typography.Text>
               <CloseCircleFilled
                 className="block md:hidden md:group-hover:block"
                 onClick={(e) => {
@@ -480,7 +480,7 @@ export const SpaceDialog = forwardRef<SpaceDialogRef, SpaceDialogProps>(
               onClick={(e) => e.stopPropagation()}
             >
               <SafeImage src={item.icon} className="size-4" alt="" />
-              <span className="flex-1 text-sm text-[#1D1E1F] truncate">{item.name}</span>
+              <Typography.Text ellipsis={{ tooltip: item.name }} className="flex-1 text-sm text-[#1D1E1F]">{item.name}</Typography.Text>
               <CloseCircleFilled
                 className="block md:hidden md:group-hover:block"
                 onClick={(e) => {

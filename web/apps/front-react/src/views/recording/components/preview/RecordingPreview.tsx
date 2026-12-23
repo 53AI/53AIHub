@@ -4,6 +4,7 @@ import { Divider, Spin, message, Popover, Tooltip, Button } from 'antd'
 import { LeftOutlined, QrcodeOutlined } from '@ant-design/icons'
 import { QRCodeSVG } from 'qrcode.react'
 import { LibraryHeader } from '@/views/library/components/header'
+import { ExpandSidebarButton } from '@/components/Layout/ExpandSidebarButton'
 import { MoreDropdown } from '@/components/MoreDropdown'
 import type { MenuItem } from '@/components/MoreDropdown'
 import { FullscreenToggle } from '@/components/FullscreenToggle'
@@ -81,7 +82,7 @@ export interface RecordingPreviewProps {
   /**
    * Flutter 面板写操作上报事件（父路由从 mutation 消息构造）：
    * - create（添加总结模块）→ 重拉 fileSummaries，sum-* tab / 导出菜单 / 分享 chip 同步；
-   * - update（关联发言人重写转写）→ 重拉转写 markdown，转写列表同步。
+   * - update（关联发言人）→ 重拉转写与纪要，转写列表和参与者信息同步。
    * 单独传事件对象而不是让父级直接调 ref：预览页内部要校验 fileId 与当前
    * 文件一致才重拉，避免预览页已切到别的文件时误刷；seq 保证同一文件
    * 连续变更（如连续关联多个发言人）也会重新触发。
@@ -109,12 +110,7 @@ export function RecordingPreview({
   panelMutation,
 }: RecordingPreviewProps) {
 
-  const {
-    handleClick: handleInlineClick,
-    handleBlur: handleInlineBlur,
-    handleKeydown: handleInlineKeydown,
-    handlePaste: handleInlinePaste,
-  } = useInlineEditLite()
+  useInlineEditLite()
 
   const isFolder = file.isfolder ?? false
 
@@ -219,7 +215,7 @@ export function RecordingPreview({
   // 不清 files 数组：录音文件可能需要继续展示在知识库视图里。
   useEffect(() => {
     return () => {
-      useLibraryStore.setState({ currentFileId: '' })
+      useLibraryStore.setState({ currentFileId: '', currentFileDetail: null })
     }
   }, [])
 
@@ -238,35 +234,6 @@ export function RecordingPreview({
     // 父级 ref 已经是同一个 div 实例，effect 重跑就同步最新 DOM 引用。
     setAssistantSiderContainer(assistantSiderRef?.current ?? null)
   }, [assistantVisible, assistantSiderRef])
-
-  // 标题内联重命名：useInlineEditLite 对文件强制 .md 结尾，
-  // 录音文件（.m4a 等）应保留音频后缀、去掉强制的 .md，避免变成 .m4a.md 双后缀。
-  const handleClickTitle = (e: React.MouseEvent<HTMLElement>) => {
-    if (!onRename) return
-    const rawData = file.rawData as { path?: string } | undefined
-    const originalPath = rawData?.path || ''
-    handleInlineClick(e, {
-      file: { id: file.id, name: file.name, file_ext: file.file_ext || '' },
-      isFile: !isFolder,
-      permission: PERMISSION_TYPE.edit_knowledge,
-      onRename: async (id, newName) => {
-        const fixedName = AUDIO_DOUBLE_EXT_REGEX.test(newName)
-          ? newName.replace(/\.md$/i, '')
-          : newName
-        try {
-          await onRename(id, buildRenamePath(originalPath, fixedName))
-        } catch (e: any) {
-          const msg = e?.response?.data?.message || e?.message || ''
-          const displayMsg = msg.includes('目标路径已存在') ? '已有相同文件名' : (msg || '重命名失败')
-          message.error(displayMsg)
-          throw e // 让 useInlineEditLite 恢复原文本
-        }
-      },
-      onSave: () => {
-        onCommand?.('rename-save')
-      },
-    })
-  }
 
   const menuItems = [
     {
@@ -587,6 +554,7 @@ export function RecordingPreview({
       return () => clearTimeout(timer)
     } else {
       audioViewRef.current?.refreshTranscript()
+      audioViewRef.current?.refreshSummaries()
     }
   }, [panelMutation, file.id, refreshActionCounts])
 
@@ -622,8 +590,15 @@ export function RecordingPreview({
 
   return (
     <div className="relative flex flex-col bg-white h-full">
+      {/* showSiderButton={false}：LibraryHeader 自带的那个按钮 toggle 的是
+          libraryStore 的左栏，而本页左栏是 RecordingFileSidebar，它由
+          ResponsiveSidebar 的边缘箭头负责开合。这里再放一个会变成"两个长得一样的
+          展开按钮、指向两个不同侧栏"。主菜单入口由下方的 ExpandSidebarButton 提供。 */}
       <LibraryHeader showBack={false} className='h-[52px]' showBorder={false} showSiderButton={false} footer={headerFooter}>
-        <div className="flex-1">
+        <div className="flex-1 flex items-center gap-2">
+          {/* 应用主菜单入口（SidebarContext）：移动端抽屉 / 桌面端折叠。
+              组件内部自行判断显隐，展开态返回 null，不占位。 */}
+          <ExpandSidebarButton />
           <p className="text-xs text-[#9A9A9A] px-1">
             {/* {t('common.recently_edit')}： */}
             {file.updated_time}

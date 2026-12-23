@@ -85,14 +85,20 @@ type WikiCategoryListResponse struct {
 	Total int64                `json:"total"`
 }
 
+type WikiCategoryVisibleListResponse struct {
+	Items        []service.WikiCategorySummary `json:"items"`
+	Total        int64                         `json:"total"`
+	CanViewStats bool                          `json:"can_view_stats"`
+}
+
 // ListVisible 获取前台可展示的 Wiki 分类摘要，并追加虚拟“其他”分类。
 // @Summary 获取前台 Wiki 分类列表
 // @Tags Wiki Category
 // @Produce json
 // @Security BearerAuth
 // @Param space_id query string true "空间ID（hashID 或原始 int64）"
-// @Param library_id query string false "知识库ID（hashID 或原始 int64），用于统计分类页面数"
-// @Success 200 {object} model.CommonResponse{data=object{items=[]service.WikiCategorySummary,total=int64}}
+// @Param library_id query string false "知识库ID（hashID 或原始 int64），用于筛选分类页面数"
+// @Success 200 {object} model.CommonResponse{data=controller.WikiCategoryVisibleListResponse}
 // @Failure 400 {object} model.CommonResponse
 // @Failure 401 {object} model.CommonResponse
 // @Router /api/wiki/categories [get]
@@ -115,12 +121,14 @@ func (c *WikiCategoryController) ListVisible(ctx *gin.Context) {
 	if !requireWikiSpacePermission(ctx, eid, config.GetUserId(ctx), spaceID, model.PERMISSION_PUBLIC_ONLY, "无权限查看该空间的 Wiki 分类") {
 		return
 	}
-	items, err := c.svc.ListVisible(ctx, eid, spaceID, libraryID, config.GetUserId(ctx))
+	response, err := c.svc.ListVisible(ctx, eid, spaceID, libraryID, config.GetUserId(ctx), common.IsAdmin(ctx))
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(err))
 		return
 	}
-	ctx.JSON(http.StatusOK, model.Success.ToResponseWithRequestID(gin.H{"items": items, "total": len(items)}, ctx.GetString(helper.RequestIdKey)))
+	ctx.JSON(http.StatusOK, model.Success.ToResponseWithRequestID(WikiCategoryVisibleListResponse{
+		Items: response.Items, Total: int64(len(response.Items)), CanViewStats: response.CanViewStats,
+	}, ctx.GetString(helper.RequestIdKey)))
 }
 
 type wikiCategoryBody struct {

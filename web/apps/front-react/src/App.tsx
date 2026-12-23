@@ -50,6 +50,8 @@ export function App() {
     const search = new URLSearchParams(window.location.search)
     if (search.get('login_way') === 'wechat_login') {
       // Handle WeChat login - will be implemented in LoginModal
+    } else if (search.get('from_origin') === 'wecom_login') {
+      // Handle Wecom login - will be implemented in LoginModal
     }
   }, [])
 

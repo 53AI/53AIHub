@@ -12,9 +12,19 @@ import (
 	"github.com/53AI/53AIHub/common/logger"
 )
 
-const (
-	defaultLLMJSONPreviewChars = 512
-)
+// llmJSONOptions 控制 LLM JSON 解析行为。
+type llmJSONOptions struct {
+	allowUnknownFields bool
+}
+
+// LLMJSONOption 是 ParseLLMJSONInto 的可选配置。
+type LLMJSONOption func(*llmJSONOptions)
+
+// WithAllowUnknownFields 让解析忽略目标结构之外的字段。
+// 仅用于模型输出字段不完全受控的场景（如研究报告），默认仍严格拒绝未知字段。
+func WithAllowUnknownFields() LLMJSONOption {
+	return func(o *llmJSONOptions) { o.allowUnknownFields = true }
+}
 
 // IsTruncationError 判断 LLM JSON 解析错误是否为响应截断（unexpected EOF）。
 // 当 LLM 返回的 JSON 被截断时，json.Decoder.Decode 返回 io.ErrUnexpectedEOF。
@@ -30,12 +40,18 @@ func IsTruncationError(err error) bool {
 // 1. 收集候选 JSON（代码块内容、平衡括号片段、原始内容）
 // 2. 逐个候选做严格 JSON 解码
 // 3. 任一成功即返回；全部失败则返回统一错误
-func ParseLLMJSONInto(ctx context.Context, content string, target any) error {
+func ParseLLMJSONInto(ctx context.Context, content string, target any, opts ...LLMJSONOption) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if target == nil {
 		return fmt.Errorf("LLM JSON 解析目标不能为空")
+	}
+	var options llmJSONOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
 	}
 
 	content = strings.TrimSpace(content)
@@ -51,15 +67,15 @@ func ParseLLMJSONInto(ctx context.Context, content string, target any) error {
 	var lastErr error
 	var truncationErr error
 	for idx, candidate := range candidates {
-		if err := strictDecodeJSON(candidate, target); err != nil {
+		if err := strictDecodeJSON(candidate, target, options.allowUnknownFields); err != nil {
 			lastErr = err
 			if IsTruncationError(err) && truncationErr == nil {
 				truncationErr = err
 			}
-			logger.Debugf(ctx, "【工具执行】LLM JSON 候选解析失败: 候选序号=%d, 候选长度=%d, 错误=%v, 片段=%s",
-				idx+1, len([]rune(candidate)), err, previewText(candidate, defaultLLMJSONPreviewChars))
+			logger.Debugf(ctx, "【工具执行】LLM JSON 候选解析失败：已拒绝（候选序号%d，候选长度%d，错误%s）",
+				idx+1, len([]rune(candidate)), err)
 			if repaired, changed := repairLLMJSONStringLiterals(candidate); changed {
-				if repairErr := strictDecodeJSON(repaired, target); repairErr == nil {
+				if repairErr := strictDecodeJSON(repaired, target, options.allowUnknownFields); repairErr == nil {
 					logger.Debugf(ctx, "【工具执行】LLM JSON 候选经字符串字面量修复后解析成功: 候选序号=%d, 候选长度=%d",
 						idx+1, len([]rune(repaired)))
 					return nil
@@ -68,12 +84,12 @@ func ParseLLMJSONInto(ctx context.Context, content string, target any) error {
 					if IsTruncationError(repairErr) && truncationErr == nil {
 						truncationErr = repairErr
 					}
-					logger.Debugf(ctx, "【工具执行】LLM JSON 候选修复后仍解析失败: 候选序号=%d, 错误=%v, 片段=%s",
-						idx+1, repairErr, previewText(repaired, defaultLLMJSONPreviewChars))
+					logger.Debugf(ctx, "【工具执行】LLM JSON 候选修复后仍解析失败：已拒绝（候选序号%d，错误%s）",
+						idx+1, repairErr)
 				}
 			}
 			if normalized, changed := normalizeLLMJSONCandidate(candidate, target); changed {
-				if normalizeErr := strictDecodeJSON(normalized, target); normalizeErr == nil {
+				if normalizeErr := strictDecodeJSON(normalized, target, options.allowUnknownFields); normalizeErr == nil {
 					logger.Debugf(ctx, "【工具执行】LLM JSON 候选经安全类型兼容后解析成功: 候选序号=%d, 候选长度=%d",
 						idx+1, len([]rune(normalized)))
 					return nil
@@ -212,12 +228,19 @@ func ParseLLMJSON[T any](ctx context.Context, content string) (T, error) {
 	return result, err
 }
 
-func strictDecodeJSON(candidate string, target any) error {
+func strictDecodeJSON(candidate string, target any, allowUnknownFields bool) error {
+	value := reflect.ValueOf(target)
+	if value.Kind() != reflect.Pointer || value.IsNil() {
+		return fmt.Errorf("JSON target must be a non-nil pointer")
+	}
+	temporary := reflect.New(value.Elem().Type())
 	decoder := json.NewDecoder(strings.NewReader(candidate))
-	decoder.DisallowUnknownFields()
+	if !allowUnknownFields {
+		decoder.DisallowUnknownFields()
+	}
 	decoder.UseNumber()
 
-	if err := decoder.Decode(target); err != nil {
+	if err := decoder.Decode(temporary.Interface()); err != nil {
 		return err
 	}
 
@@ -230,6 +253,7 @@ func strictDecodeJSON(candidate string, target any) error {
 		return err
 	}
 
+	value.Elem().Set(temporary.Elem())
 	return nil
 }
 
@@ -331,16 +355,23 @@ func extractLLMJSONCandidates(content string) []string {
 		candidates = append(candidates, candidate)
 	}
 
-	for _, block := range extractCodeFenceContents(content) {
-		addCandidate(block)
-		if segment := findFirstBalancedJSONSegment(block); segment != "" {
-			addCandidate(segment)
+	addSegments := func(text string) {
+		runes := []rune(text)
+		for i := 0; i < len(runes); i++ {
+			if runes[i] != '{' && runes[i] != '[' {
+				continue
+			}
+			if end, ok := scanBalancedJSONSegment(runes, i); ok {
+				addCandidate(string(runes[i:end]))
+				i = end - 1
+			}
 		}
 	}
-
-	if segment := findFirstBalancedJSONSegment(content); segment != "" {
-		addCandidate(segment)
+	for _, block := range extractCodeFenceContents(content) {
+		addCandidate(block)
+		addSegments(block)
 	}
+	addSegments(content)
 
 	addCandidate(content)
 
@@ -462,17 +493,4 @@ func scanBalancedJSONSegment(runes []rune, start int) (int, bool) {
 	}
 
 	return 0, false
-}
-
-func previewText(content string, limit int) string {
-	if limit <= 0 {
-		limit = defaultLLMJSONPreviewChars
-	}
-
-	runes := []rune(strings.TrimSpace(content))
-	if len(runes) <= limit {
-		return string(runes)
-	}
-
-	return string(runes[:limit]) + "..."
 }

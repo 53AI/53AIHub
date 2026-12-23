@@ -594,6 +594,7 @@ func GetRecordingMissingSegments(c *gin.Context) {
 // @Produce json
 // @Security BearerAuth
 // @Param job_id path int true "录音任务ID"
+// @Param request body service.ClientTranscriptPayload false "可选的客户端 ASR 转写回退内容"
 // @Success 200 {object} model.CommonResponse{data=controller.RecordingJobResponse}
 // @Failure 400 {object} model.CommonResponse
 // @Failure 500 {object} model.CommonResponse
@@ -605,8 +606,24 @@ func FinalizeRecordingJob(c *gin.Context) {
 	if !ok {
 		return
 	}
+
+	var payload service.ClientTranscriptPayload
+	if c.Request.ContentLength != 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
+		if bindErr := c.ShouldBindJSON(&payload); bindErr != nil && !errors.Is(bindErr, io.EOF) {
+			// 客户端转写只是可选回退候选；格式/体积异常不能阻断原始录音 finalize。
+			logger.SysWarnf("【录音】忽略无效客户端转写请求体，继续 finalize: eid=%d user_id=%d job_id=%d err=%v", eid, userID, jobID, bindErr)
+			payload = service.ClientTranscriptPayload{}
+		}
+	}
+	clientTranscriptJSON, normalizeErr := service.NormalizeClientTranscriptPayload(payload)
+	if normalizeErr != nil {
+		logger.SysWarnf("【录音】忽略无效客户端转写候选，继续 finalize: eid=%d user_id=%d job_id=%d err=%v", eid, userID, jobID, normalizeErr)
+		clientTranscriptJSON = ""
+	}
+
 	svc := service.NewRecordingService(eid)
-	job, err := svc.RequestFinalize(c.Request.Context(), userID, jobID)
+	job, err := svc.RequestFinalize(c.Request.Context(), userID, jobID, clientTranscriptJSON)
 	if err != nil {
 		logger.SysErrorf("【录音】结束录音任务失败: eid=%d user_id=%d job_id=%d err=%v", eid, userID, jobID, err)
 		if errors.Is(err, service.ErrFFmpegNotAvailable) {
@@ -618,7 +635,6 @@ func FinalizeRecordingJob(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, model.Success.ToResponse(RecordingJobResponse{Job: job.PublicView()}))
 }
-
 func parseInt64Param(c *gin.Context, key string) (int64, bool) {
 	if decoded, ok := middleware.GetDecodedID(c, key); ok {
 		return decoded, true
@@ -790,7 +806,11 @@ func UserGetFileSummaryDetail(c *gin.Context) {
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
 		return
 	}
-	if _, err := model.GetFileByID(eid, summary.FileID); err != nil {
+	if _, err := service.GetViewableRecordingFile(c.Request.Context(), eid, config.GetUserId(c), summary.FileID); err != nil {
+		if errors.Is(err, service.ErrRecordingFileForbidden) {
+			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权查看该会议纪要"))
+			return
+		}
 		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
 		return
 	}
@@ -821,7 +841,11 @@ func UserDeleteFileSummary(c *gin.Context) {
 	}
 
 	svc := service.NewRecordingAdminService(eid)
-	if err := svc.DeleteFileSummary(c, summaryID); err != nil {
+	if err := svc.DeleteFileSummary(c, config.GetUserId(c), summaryID); err != nil {
+		if errors.Is(err, service.ErrRecordingFileForbidden) {
+			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权删除该会议纪要"))
+			return
+		}
 		logger.SysErrorf("【录音】删除总结失败: eid=%d summary_id=%d err=%v", eid, summaryID, err)
 		c.JSON(http.StatusInternalServerError, model.SystemError.ToErrorResponse(err))
 		return
@@ -1168,7 +1192,8 @@ func GetFileTranscription(c *gin.Context) {
 	}
 	eid := config.GetEID(c)
 
-	if _, err := service.GetViewableRecordingFile(c.Request.Context(), eid, config.GetUserId(c), fileID); err != nil {
+	viewFile, err := service.GetViewableRecordingFile(c.Request.Context(), eid, config.GetUserId(c), fileID)
+	if err != nil {
 		if errors.Is(err, service.ErrRecordingFileForbidden) {
 			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权查看该录音文件"))
 			return
@@ -1191,11 +1216,19 @@ func GetFileTranscription(c *gin.Context) {
 
 	stats := service.CalculateTranscriptSpeakerStats(md)
 
+	// 下发转写来源，供前端/移动端把端侧临时候选（client_provisional/client_fallback）
+	// 标注为「本地候选、服务端转写待完成」，不误导成正式识别结果。
+	transcriptionSource := ""
+	if viewFile != nil {
+		transcriptionSource = model.ParseFileTranscriptionSource(viewFile.CleaningRuleInfo)
+	}
+
 	c.JSON(http.StatusOK, model.Success.ToResponse(map[string]interface{}{
-		"file_id":       fileID,
-		"content":       md,
-		"file_name":     fileName,
-		"speaker_stats": stats,
+		"file_id":              fileID,
+		"content":              md,
+		"file_name":            fileName,
+		"speaker_stats":        stats,
+		"transcription_source": transcriptionSource,
 	}))
 }
 
@@ -1303,6 +1336,9 @@ func BindTranscriptSpeaker(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("转写已变更，请刷新后重选片段"))
 		case errors.Is(err, service.ErrSpeakerBaselineRangeInvalid):
 			c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse(service.ErrSpeakerBaselineRangeInvalid.Error()))
+		case errors.Is(err, service.ErrSpeakerBaselineSilentClip):
+			// 用户框选的区间基本是静音：这是可纠正的输入问题，不是系统故障。
+			c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse(service.ErrSpeakerBaselineSilentClip.Error()))
 		case errors.Is(err, service.ErrSpeakerBaselineAudioMissing):
 			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("原音频不可用，无法生成基准片段"))
 		case errors.Is(err, gorm.ErrRecordNotFound):
@@ -1367,6 +1403,87 @@ func ListSpeakerBaselines(c *gin.Context) {
 	}))
 }
 
+// CreateSpeakerBaseline godoc
+// @Summary 手动录制一条人员声音基准
+// @Description 把一段用户跟着固定文案录下的音频直接存成该人员的声音基准（同步提纯 + 去前后静音 + 编码，不依赖任何录音）。不需要新增表字段：这类基准以 file_id=0 标识。
+// @Tags 录音
+// @Accept multipart/form-data
+// @Produce json
+// @Security BearerAuth
+// @Param contact_id formData string true "人员ID（HashID）"
+// @Param transcript_text formData string false "用户当时跟读的文案快照"
+// @Param audio formData file true "录音文件（wav 等）"
+// @Success 200 {object} model.CommonResponse{data=service.SpeakerBaselineItem}
+// @Router /api/recordings/speaker-baselines [post]
+func CreateSpeakerBaseline(c *gin.Context) {
+	contactID, err := hashids.TryParseID(strings.TrimSpace(c.PostForm("contact_id")))
+	if err != nil || contactID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("contact_id 不能为空"))
+		return
+	}
+	fileHeader, err := c.FormFile("audio")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("请提供录音文件"))
+		return
+	}
+	// 15 秒 16k 单声道 wav ≈ 480KB，留 8MB 给直接打接口的其它格式。
+	// 太小会在解 multipart 时就失败，不便于用户看清原因。
+	if fileHeader.Size <= 0 || fileHeader.Size > 8<<20 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("录音文件为空或过大"))
+		return
+	}
+	file, err := fileHeader.Open()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("读取录音文件失败"))
+		return
+	}
+	defer file.Close()
+	audioBytes, err := io.ReadAll(io.LimitReader(file, 8<<20))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("读取录音文件失败"))
+		return
+	}
+
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+	item, err := service.CreateManualSpeakerBaseline(c.Request.Context(), service.CreateManualSpeakerBaselineInput{
+		Eid:            eid,
+		UserID:         userID,
+		ContactID:      contactID,
+		AudioBytes:     audioBytes,
+		TranscriptText: c.PostForm("transcript_text"),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrRecordingContactNotFound):
+			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("人员不存在或已删除"))
+		case errors.Is(err, service.ErrSpeakerBaselineManualAudioInvalid),
+			errors.Is(err, service.ErrSpeakerBaselineManualTooLong),
+			errors.Is(err, service.ErrSpeakerBaselineManualTooShort),
+			errors.Is(err, service.ErrSpeakerBaselineManualTooFewWords),
+			errors.Is(err, service.ErrSpeakerBaselineSilentClip):
+			// 都是「用户录的东西不能用」，是可纠正的输入问题，不是故障。
+			c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse(err.Error()))
+		case errors.Is(err, service.ErrSpeakerBaselineManualQuotaExceeded):
+			// 配额满了也是可纠正的（删一条再录），用 409 而不是 400：
+			// 请求本身没问题，是当前资源状态不允许。code 用 ParamError 与
+			// 项目里其它 409 场景（action_runtime.go）保持一致。
+			c.JSON(http.StatusConflict, model.ParamError.ToNewErrorResponse(err.Error()))
+		case errors.Is(err, service.ErrFFmpegNotAvailable),
+			errors.Is(err, service.ErrSpeakerBaselineStorageUnavailable),
+			errors.Is(err, service.ErrSpeakerBaselineTimeout):
+			logger.SysErrorf("【基准片段】用户%d（企业%d）手动录制人员%d的样本：暂不可用（%v）", userID, eid, contactID, err)
+			c.JSON(http.StatusServiceUnavailable, model.SystemError.ToNewErrorResponse("语音处理服务暂不可用，请稍后重试"))
+		default:
+			logger.SysErrorf("【基准片段】用户%d（企业%d）手动录制人员%d的样本：失败（%v）", userID, eid, contactID, err)
+			c.JSON(http.StatusInternalServerError, model.SystemError.ToErrorResponse(err))
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, model.Success.ToResponse(item))
+}
+
 // DeleteSpeakerBaseline godoc
 // @Summary 删除语音基准片段
 // @Description 软删基准片段并清理切片音频
@@ -1386,6 +1503,9 @@ func DeleteSpeakerBaseline(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrSpeakerBaselineNotFound):
 			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("基准片段不存在"))
+		case errors.Is(err, service.ErrSpeakerBaselineManualNotOwner):
+			// 看得见但不能删：说清原因，别让他以为功能坏了。
+			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse(err.Error()))
 		case errors.Is(err, service.ErrRecordingFileForbidden):
 			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权操作该基准片段"))
 		default:
@@ -1412,13 +1532,31 @@ func PlaySpeakerBaselineAudio(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("基准片段ID不合法"))
 		return
 	}
-	data, mime, err := service.OpenSpeakerBaselineAudio(c.Request.Context(), config.GetEID(c), config.GetUserId(c), baselineID)
+	// 端侧声纹库要的是模型能吃的采样格式，不是播放格式；两者共用同一套权限校验。
+	pcm16k := strings.EqualFold(strings.TrimSpace(c.Query("format")), "pcm16k")
+
+	startedAt := time.Now()
+	var (
+		data []byte
+		mime string
+	)
+	if pcm16k {
+		data, mime, err = service.OpenSpeakerBaselinePCM(c.Request.Context(), config.GetEID(c), config.GetUserId(c), baselineID)
+	} else {
+		data, mime, err = service.OpenSpeakerBaselineAudio(c.Request.Context(), config.GetEID(c), config.GetUserId(c), baselineID)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrSpeakerBaselineNotFound), errors.Is(err, service.ErrSpeakerBaselineAudioMissing):
 			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("基准片段音频不存在"))
 		case errors.Is(err, service.ErrRecordingFileForbidden):
 			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权播放该基准片段"))
+		case errors.Is(err, service.ErrSpeakerBaselinePCMUnavailable), errors.Is(err, service.ErrSpeakerBaselineSoundUnknown), errors.Is(err, service.ErrFFmpegNotAvailable), errors.Is(err, service.ErrSpeakerBaselineTimeout), errors.Is(err, service.ErrSpeakerBaselineBusy):
+			// 切片在、但转不出可用的 PCM（或转码/排队超时）：对端来说等价于
+			// 「还没准备好」，让他过一会儿再试。用 404 而不是 5xx 是因为
+			// 端侧同步按「这条暂时取不到，跳过」处理，不该触发重试风暴。
+			logger.SysErrorf("【基准片段】用户%d（企业%d）取基准%s的 PCM：失败（%v）", config.GetUserId(c), config.GetEID(c), c.Param("baseline_id"), err)
+			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("基准片段暂不可用"))
 		default:
 			logger.SysErrorf("【基准片段】用户%d（企业%d）播放基准%s：失败（%v）", config.GetUserId(c), config.GetEID(c), c.Param("baseline_id"), err)
 			c.JSON(http.StatusInternalServerError, model.SystemError.ToErrorResponse(err))
@@ -1426,10 +1564,110 @@ func PlaySpeakerBaselineAudio(c *gin.Context) {
 		return
 	}
 
+	if pcm16k {
+		// 转码是秒级操作，端侧同步会连续拉几十条：没有成功日志就无法判断
+		// 「慢」和「失败」哪个在拖时间（失败日志只有出错时才打）。
+		logger.SysLogf("【基准片段】用户%d（企业%d）取基准%d的 PCM：成功（%d 字节，耗时%s）",
+			config.GetUserId(c), config.GetEID(c), baselineID, len(data), time.Since(startedAt).Round(time.Millisecond))
+	}
 	c.Header("Content-Type", mime)
 	c.Header("Content-Disposition", "inline")
 	c.Header("Cache-Control", "private, max-age=3600")
 	http.ServeContent(c.Writer, c.Request, "", time.Time{}, bytes.NewReader(data))
+}
+
+// ListSpeakerBaselineRegistry godoc
+// @Summary 声纹库增量同步：列出已完成的语音基准
+// @Description 按游标翻页给出本企业已切片完成的基准（不按人员过滤），供端侧声纹库增量拉取。
+// @Tags 录音
+// @Produce json
+// @Security BearerAuth
+// @Param cursor query string false "游标（上一页返回的 next_cursor）；不传从头开始"
+// @Param limit query int false "每页条数，默认 50，最大 100；越界值静默收敛到默认值"
+// @Success 200 {object} model.CommonResponse{data=service.SpeakerBaselineRegistryPage}
+// @Failure 401 {object} model.CommonResponse "未登录或 token 失效"
+// @Failure 500 {object} model.CommonResponse "查询失败"
+// @Router /api/recordings/speaker-baseline-registry [get]
+func ListSpeakerBaselineRegistry(c *gin.Context) {
+	limit := 50
+	if v := strings.TrimSpace(c.Query("limit")); v != "" {
+		if n, perr := strconv.Atoi(v); perr == nil && n > 0 && n <= 100 {
+			limit = n
+		}
+	}
+	cursor := service.DecodeSpeakerBaselineRegistryCursor(strings.TrimSpace(c.Query("cursor")))
+
+	page, err := service.ListSpeakerBaselineRegistry(c.Request.Context(), config.GetEID(c), config.GetUserId(c), cursor, limit)
+	if err != nil {
+		logger.SysErrorf("【声纹库】用户%d（企业%d）拉基准注册表：失败（%v）", config.GetUserId(c), config.GetEID(c), err)
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToErrorResponse(err))
+		return
+	}
+	c.JSON(http.StatusOK, model.Success.ToResponse(page))
+}
+
+// GetTranscriptSegmentAudio godoc
+// @Summary 取转写某一段的音频（16k 单声道 wav）
+// @Description 上传后自动认人用：按云端转写的段号切出该段音频，供端侧算声纹向量。段号与 bind-speaker 的 segments[].index 同源。
+// @Tags 录音
+// @Produce audio/wav
+// @Security BearerAuth
+// @Param file_id path string true "文件ID（HashID）"
+// @Param segment_index path int true "段号（1 基，与转写渲染的段落一致）"
+// @Success 200 {file} binary
+// @Router /api/recordings/files/{file_id}/transcription/segments/{segment_index}/audio [get]
+func GetTranscriptSegmentAudio(c *gin.Context) {
+	fileID, err := hashids.TryParseID(c.Param("file_id"))
+	if err != nil || fileID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("文件ID不合法"))
+		return
+	}
+	segmentIndex, err := strconv.Atoi(strings.TrimSpace(c.Param("segment_index")))
+	if err != nil || segmentIndex <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("段号不合法"))
+		return
+	}
+
+	res, err := service.OpenTranscriptSegmentPCM(
+		c.Request.Context(), config.GetEID(c), config.GetUserId(c), fileID, segmentIndex,
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrSpeakerBaselineSegmentInvalid):
+			c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse(service.ErrSpeakerBaselineSegmentInvalid.Error()))
+		case errors.Is(err, service.ErrSpeakerBaselineSegmentTooShort):
+			// 太短不是错误：端侧据此跳过这段即可，用 404 语义上更贴近
+			// 「这段没有可用的声音样本」，且不会让端侧把它当成需要重试的故障。
+			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse(service.ErrSpeakerBaselineSegmentTooShort.Error()))
+		case errors.Is(err, service.ErrRecordingTranscriptEmpty):
+			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("转写尚未完成"))
+		case errors.Is(err, service.ErrSpeakerBaselineAudioMissing):
+			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("原音频不可用"))
+		case errors.Is(err, service.ErrRecordingFileForbidden):
+			c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权访问该录音"))
+		case errors.Is(err, service.ErrSpeakerBaselinePCMUnavailable),
+			errors.Is(err, service.ErrSpeakerBaselineSoundUnknown),
+			errors.Is(err, service.ErrFFmpegNotAvailable),
+			errors.Is(err, service.ErrSpeakerBaselineTimeout):
+			logger.SysErrorf("【段音频】用户%d（企业%d）取文件%d第%d段音频：失败（%v）",
+				config.GetUserId(c), config.GetEID(c), fileID, segmentIndex, err)
+			c.JSON(http.StatusNotFound, model.NotFound.ToNewErrorResponse("该段音频暂不可用"))
+		default:
+			logger.SysErrorf("【段音频】用户%d（企业%d）取文件%d第%d段音频：失败（%v）",
+				config.GetUserId(c), config.GetEID(c), fileID, segmentIndex, err)
+			c.JSON(http.StatusInternalServerError, model.SystemError.ToErrorResponse(err))
+		}
+		return
+	}
+
+	// 只回音频字节。段号 / 说话人标签 / 区间**不放响应头**：
+	// 端侧本来就有完整转写（段号与标签都来自它自己解析的那份），
+	// 再回一遍是冗余，而且中文标签要 URL 编码、客户端还得记得解码，
+	// 多一个容易用错的约定。需要这些元信息请直接查转写接口。
+	c.Header("Content-Type", res.Mime)
+	c.Header("Content-Disposition", "inline")
+	c.Header("Cache-Control", "private, max-age=3600")
+	http.ServeContent(c.Writer, c.Request, "", time.Time{}, bytes.NewReader(res.Data))
 }
 
 // speakerSegmentsOf 拼接选中段号用于日志（全文替换记为 all）。

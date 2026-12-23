@@ -505,25 +505,14 @@ func (s *wikiSpaceReadService) GetPage(ctx context.Context, req WikiSpacePageReq
 		return nil, ErrWikiSpacePageNotFound
 	}
 	if len(pages) > 1 {
-		// 若所有命中页面均为 index 类型且无 library_id，按 library sort 取第一条
-		allIndex := true
-		for _, p := range pages {
-			if p.PageType != model.WikiPageTypeIndex {
-				allIndex = false
-				break
+		// 同一 slug 在多个来源库中存在时，按 library sort、ID 排序取第一条，避免读取侧 400。
+		sort.SliceStable(pages, func(i, j int) bool {
+			li, lj := spaceCtx.byID[pages[i].LibraryID], spaceCtx.byID[pages[j].LibraryID]
+			if li.Sort != lj.Sort {
+				return li.Sort < lj.Sort
 			}
-		}
-		if allIndex {
-			sort.SliceStable(pages, func(i, j int) bool {
-				li, lj := spaceCtx.byID[pages[i].LibraryID], spaceCtx.byID[pages[j].LibraryID]
-				if li.Sort != lj.Sort {
-					return li.Sort < lj.Sort
-				}
-				return li.ID < lj.ID
-			})
-		} else {
-			return nil, ErrWikiSpaceDuplicateSlug
-		}
+			return li.ID < lj.ID
+		})
 	}
 	page := pages[0]
 	lib, ok := spaceCtx.byID[page.LibraryID]
@@ -758,9 +747,7 @@ func (s *wikiSpaceReadService) GetGraph(ctx context.Context, req WikiSpaceGraphR
 		if len(matches) == 0 {
 			return nil, ErrWikiSpacePageNotFound
 		}
-		if len(matches) > 1 {
-			return nil, ErrWikiSpaceDuplicateSlug
-		}
+		// 同一 slug 在多个来源库中存在时取排序最前的页面（pages 已按 Sort、ID 排序）。
 		centerID := matches[0].ID
 		selected := bfsWikiGraphPages(centerID, adjacency, depth)
 		for id := range selected {
@@ -1225,12 +1212,43 @@ func (s *wikiSpaceReadService) resolveVisibleSpaceLibraries(ctx context.Context,
 }
 
 func (s *wikiSpaceReadService) GetStats(ctx context.Context, req WikiSpaceBaseRequest) (*WikiSpaceStatsResponse, error) {
-	spaceCtx, err := s.resolveVisibleSpaceLibraries(ctx, req)
+	if s == nil || s.db == nil || req.Eid <= 0 || req.UserID <= 0 || req.SpaceID <= 0 {
+		return nil, fmt.Errorf("eid, user_id and space_id are required")
+	}
+	space, err := model.GetSpaceByID(req.Eid, req.SpaceID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrWikiSpaceNotFound
+		}
+		return nil, err
+	}
+	if !req.IsAdmin {
+		spacePermission, err := common.GetWikiSpaceReadPermission(req.Eid, req.SpaceID, req.UserID, ctx)
+		if err != nil {
+			return nil, err
+		}
+		if spacePermission < model.PERMISSION_PUBLIC_ONLY {
+			return nil, ErrWikiSpaceForbidden
+		}
+	}
+	allowed, libraries, err := WikiSpaceStatsAccess(ctx, s.db, req.Eid, req.SpaceID, req.UserID, req.IsAdmin)
 	if err != nil {
 		return nil, err
 	}
+	if !allowed {
+		return nil, ErrWikiSpaceForbidden
+	}
+	spaceCtx := &wikiSpaceLibrariesContext{
+		space: space, libraries: libraries, refs: buildWikiSpaceLibraryRefs(libraries),
+		ids: make([]int64, 0, len(libraries)), byID: make(map[int64]model.Library, len(libraries)),
+	}
+	for _, library := range libraries {
+		spaceCtx.ids = append(spaceCtx.ids, library.ID)
+		spaceCtx.byID[library.ID] = library
+	}
+	spaceCtx.refs = buildWikiSpaceLibraryRefs(libraries)
 
-	wikiCounts, err := s.countVisibleWikiPagesByTypes(ctx, req)
+	visibility, err := resolveWikiSpaceVisibility(ctx, s.db, req.Eid, req.SpaceID, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -1245,15 +1263,15 @@ func (s *wikiSpaceReadService) GetStats(ctx context.Context, req WikiSpaceBaseRe
 	if err != nil {
 		return nil, err
 	}
-	wikiCategories, err := NewWikiCategoryService(s.db).ListVisible(ctx, req.Eid, req.SpaceID, 0, req.UserID)
+	wikiCategories, err := listWikiCategorySummaries(ctx, s.db, req.Eid, req.SpaceID, visibility)
 	if err != nil {
 		return nil, err
 	}
 
 	return &WikiSpaceStatsResponse{
-		WikiSummaryCount: wikiCounts[model.WikiPageTypeSummary],
-		WikiEntityCount:  wikiCounts[model.WikiPageTypeEntity],
-		WikiConceptCount: wikiCounts[model.WikiPageTypeConcept],
+		WikiSummaryCount: visibility.TypeCounts[model.WikiPageTypeSummary],
+		WikiEntityCount:  visibility.TypeCounts[model.WikiPageTypeEntity],
+		WikiConceptCount: visibility.TypeCounts[model.WikiPageTypeConcept],
 		MonthNewDocs:     monthNewDocs,
 		TotalDocs:        totalDocs,
 		WikiCompiledDocs: wikiCompiledDocs,
@@ -1261,37 +1279,31 @@ func (s *wikiSpaceReadService) GetStats(ctx context.Context, req WikiSpaceBaseRe
 	}, nil
 }
 
-// countVisibleWikiPagesByTypes 统计当前用户可见的 Wiki 页面按类型分布（与列表接口同口径，
-// 含 Source 交集+快照缓存）。userID<=0 时全量计数（兼容匿名/管理）。
-func (s *wikiSpaceReadService) countVisibleWikiPagesByTypes(ctx context.Context, req WikiSpaceBaseRequest) (map[string]int64, error) {
-	result := make(map[string]int64)
-	var pages []model.WikiPage
-	if err := s.db.WithContext(ctx).Model(&model.WikiPage{}).
-		Select("id, page_type").
-		Where("eid = ? AND space_id = ? AND status = ?", req.Eid, req.SpaceID, model.WikiPageStatusActive).
-		Find(&pages).Error; err != nil {
-		return nil, err
+// WikiSpaceStatsAccess requires effective manage permission on every active library in the space.
+func WikiSpaceStatsAccess(ctx context.Context, db *gorm.DB, eid, spaceID, userID int64, isAdmin bool) (bool, []model.Library, error) {
+	var libraries []model.Library
+	if err := db.WithContext(ctx).Where("eid = ? AND space_id = ? AND status = ?", eid, spaceID, model.LIBRARY_STATUS_ACTIVE).Find(&libraries).Error; err != nil {
+		return false, nil, err
 	}
-	if len(pages) == 0 || req.UserID <= 0 {
-		for _, p := range pages {
-			result[p.PageType]++
+	if len(libraries) == 0 {
+		return false, nil, nil
+	}
+	if !isAdmin {
+		if userID <= 0 {
+			return false, nil, nil
 		}
-		return result, nil
-	}
-	pageIDs := make([]int64, 0, len(pages))
-	for _, p := range pages {
-		pageIDs = append(pageIDs, p.ID)
-	}
-	permissions, err := batchGetWikiPermissions(req.Eid, model.RESOURCE_TYPE_WIKI_PAGE, pageIDs, req.UserID, ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range pages {
-		if permissions[p.ID] >= model.PERMISSION_VIEW_ONLY {
-			result[p.PageType]++
+		for i := range libraries {
+			permission, err := common.GetUserPermission(eid, model.RESOURCE_TYPE_LIBRARY, libraries[i].ID, userID, ctx)
+			if err != nil {
+				return false, nil, err
+			}
+			if permission < model.PERMISSION_MANAGE {
+				return false, nil, nil
+			}
+			libraries[i].Permission = permission
 		}
 	}
-	return result, nil
+	return true, libraries, nil
 }
 
 func (s *wikiSpaceReadService) countSuccessfulWikiCompiledDocs(ctx context.Context, eid int64, libraryIDs []int64) (int64, error) {

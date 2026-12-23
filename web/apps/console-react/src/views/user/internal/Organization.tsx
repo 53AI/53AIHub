@@ -6,8 +6,10 @@ import {
 } from "../components/DepartmentTree";
 import { UserMember, MemberRef } from "./Member";
 import { getRootDepartmentData } from "@/api/modules/department";
+import { useSso } from "@/hooks/useSso";
 
 export function UserOrganization() {
+  const { syncValue, loadSyncSetting } = useSso();
   const memberRef = useRef<MemberRef>(null);
   const departmentTreeRef = useRef<DepartmentTreeRef>(null);
 
@@ -25,6 +27,7 @@ export function UserOrganization() {
   useEffect(() => {
     const init = async () => {
       setLoading(true);
+      await loadSyncSetting();
       const rootData = await getRootDepartmentData();
       setOrganizationData({
         name: rootData.name,
@@ -49,7 +52,7 @@ export function UserOrganization() {
           {!loading && (
             <DepartmentTree
               ref={departmentTreeRef}
-              syncFrom="0"
+              syncFrom={syncValue.value}
               onNodeClick={handleNodeClick}
             />
           )}
@@ -60,7 +63,7 @@ export function UserOrganization() {
           {!loading && (
             <UserMember
               ref={memberRef}
-              syncFrom="0"
+              syncFrom={syncValue.value}
               department={organizationData}
               filterParams={{ keyword: organizationData.nickname }}
             />

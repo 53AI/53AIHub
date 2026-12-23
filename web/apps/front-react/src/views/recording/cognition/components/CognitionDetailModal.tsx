@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Modal, Select } from 'antd'
+import { Button, Modal, Select, Typography } from 'antd'
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons'
 import { getSimpleDateFormatString } from '@km/shared-utils'
 import { buildUrl } from '@/utils/router'
@@ -115,7 +115,7 @@ export function CognitionDetailModal({ open, target, scopeLabel, onClose, onEdit
         <div className="space-y-5">
           <section>
             <div className="flex items-center gap-2">
-              <div className="flex-1 text-base font-medium text-[#1D1E1F] truncate">{display.title}</div>
+              <Typography.Text ellipsis={{ tooltip: display.title }} className="!block flex-1 text-base font-medium text-[#1D1E1F]">{display.title}</Typography.Text>
               {lifecycleLabel(display.source_type)}
             </div>
             <div className="mt-2 flex items-center gap-2">

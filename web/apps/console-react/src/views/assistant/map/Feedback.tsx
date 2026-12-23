@@ -249,6 +249,7 @@ export default function Feedback({ agentId }: FeedbackProps) {
     },
     {
       title: t("operation"),
+      align: "right" as const,
       width: 60,
       render: (_: any, __: any, index: number) => (
         <IconAction

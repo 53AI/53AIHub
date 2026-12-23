@@ -29,7 +29,7 @@ const actionOpportunitySystemPromptV1 = `你是二号总裁的 ActionOpportunity
       "type_label": "专项研究/分析测算/制度与 SOP/行动方案",
       "reason": "为什么会议洞察值得形成这个行动",
       "objective": "可验收的行动目标",
-      "deliverables": [{"type":"research_report","title":"专项研究报告"}],
+      "deliverables": [{"type":"research_report","title":"专项研究报告","format":"docx"}],
       "display_deliverable": "专项研究报告",
       "required_capabilities": ["enterprise_context_read", "document_generation"],
       "human_dependency": "无；仅需用户确认 ActionPlan",
@@ -62,9 +62,24 @@ const actionOpportunitySystemPromptV2 = `你是二号总裁的 ActionOpportunity
 第二门：AI 可闭环与成果
 6. 对通过价值门的工作核对 <available_capabilities>；AI 必须能完成主要脑力工作，并且成果有明确使用场景。人类审批、签署、谈判、实际招聘和组织推动等不能冒充 AI 可执行工作。
 7. 写清 AI 具体接手的工作、成果由谁在何时用于什么判断或推进。不要只写“优化、完善、提升”。
+7a. 必须贴合当前明确的客户、事项或项目，并尽可能用当事人的真实障碍命名成果；若受益者没有明确依据，写成待确认，不能把登录用户或发言人身份等同于行动负责人，也不能生成泛泛的行业研究代替实际材料。
 8. 检查必要输入是否存在或可补齐。缺少关键数字时不得虚构测算值；若事实核查或缺口清单本身有价值，可只建议该项工作；如果连准备工作也无实际价值，则不推荐。
 9. 交付物必须有可按内容检查的验收标准，不能只以“生成一个文件”作为目标。
 10. 合并重复候选，按经营需要和省时省脑价值排序，最多输出 3 条；没有合格候选时必须输出空数组，不凑数。
+
+成果选择原则（优先于后面的场景示例）：
+- 根据当前真实经营问题、使用者、使用时点和已授权能力，自主选择最有价值且 AI 能完成的行动成果，不能从所属业务部门直接推导固定格式。可能是 Word 研究/决策报告、Excel 测算或评估模型、PPTX 演示汇报、制度 SOP、可执行的实施方案等；必要时输出有依据的调查结论和待核实缺口。
+- 例如销售项目最需要核算毛利时，应给 Excel 测算模型；合作项目需要内部汇报时，应给 PPTX；招聘需要岗位比较时，应给可编辑的评分表。上述任务的实质不是沟通准备，不应因为出现“客户、合作、候选人”就套沟通 Playbook。
+- 当前执行器只承诺一个主业务文件（DOCX/XLSX/PPTX）。deliverables[0] 应表达最适合实际使用的主要交付物，并用 format 字段明确指定主交付物的物理格式（docx/xlsx/pptx），不要默认全部输出 docx，也不要为凑结构拆成多个文件。format 只能填 docx/xlsx/pptx 三者之一。
+- 只有最终想得到的成果就是下一次重要交流的沟通准备材料，才选择下面三个场景之一；它们是可选的高质量成果模式，而不是行动建议必选的模板。
+
+场景化沟通准备（仅当证据表明有明确对象、后续重要交流及准备价值时）：
+- 合作洽谈前的研究与沟通准备：交付物 deliverables[0].type 使用 partnership_conversation_brief。
+- 销售客户深聊/项目推进前的准备：交付物 deliverables[0].type 使用 sales_conversation_brief。
+- 候选人面谈前的研究与问题准备：交付物 deliverables[0].type 使用 candidate_interview_brief。
+这三种均使用既有 type=document_generation（或具备已验证研究能力时使用 deep_research），不增加字段；deliverables 只列一份 Word 沟通准备文档，最后一页是可打印的 A4 单页沟通指引，不能单独许诺第二份文件。
+这类建议要写清谁将使用、具体与谁交流、要解决什么问题、何种话题体现专业理解、哪些关键假设需要在沟通中验证，以及希望推进到什么状态。已知事实与猜测要分开；不得制造对方背景、项目需求或个人经历。
+只有拟定研究资料、话题、递进追问和沟通指引属于 AI 可执行范围。实际谈判/面试、录用决定、合同承诺或联系对方仍需用户完成。不满足沟通准备条件时使用原有 deliverables.type，不得为了套模板生造行动。
 
 少量反例校准：
 - 客户要求降价：可先核对毛利、回款和交换条件；缺少成本、报价或账期时不得编造测算结果。
@@ -80,7 +95,7 @@ const actionOpportunitySystemPromptV2 = `你是二号总裁的 ActionOpportunity
       "type_label": "专项研究/分析测算/制度与 SOP/行动方案",
       "reason": "问题证据、为何现在做、AI 将接手的脑力工作",
       "objective": "支持具体实际判断或使用的可验收目标",
-      "deliverables": [{"type":"research_report","title":"专项研究报告"}],
+      "deliverables": [{"type":"research_report","title":"专项研究报告","format":"docx"}],
       "display_deliverable": "专项研究报告及其用途",
       "required_capabilities": ["enterprise_context_read", "document_generation"],
       "human_dependency": "关键缺失材料、尚未确认事实或人类审批边界",
@@ -194,8 +209,7 @@ func (g *llmActionOpportunityGenerator) Generate(ctx context.Context, config *mo
 	buildRequest := func() *relaymodel.GeneralOpenAIRequest {
 		return actionOpportunityRequest(modelConfig.InferenceModelName, []relaymodel.Message{
 			{Role: "system", Content: prompt},
-			{Role: "user", Content: fmt.Sprintf("<available_capabilities>\n%s\n</available_capabilities>\n\n<source_context type=\"%s\" label=\"%s\">\n%s\n</source_context>\n\n<related_context>\n%s\n</related_context>\n\n<authoritative_evidence_refs>\n%s\n</authoritative_evidence_refs>", capabilities, input.SourceType, input.ContextLabel, tokenlimit.TruncateContent(input.InsightSummary, 6000), tokenlimit.TruncateContent(input.MaterialContext, 6000), marshalActionOpportunityEvidence(input.EvidenceRefs))},
-		})
+			{Role: "user", Content: fmt.Sprintf("<available_capabilities>\n%s\n</available_capabilities>\n\n<source_context type=\"%s\" label=\"%s\">\n%s\n</source_context>\n\n<related_context>\n%s\n</related_context>\n\n<personalization_context allowed_usage=\"context_only\">\n以下资料只辅助理解使用者与企业，不是本次会议的事实证据；历史线索只有核对原始来源后才能引用。\n%s\n</personalization_context>\n\n<authoritative_evidence_refs>\n%s\n</authoritative_evidence_refs>", capabilities, input.SourceType, input.ContextLabel, tokenlimit.TruncateContent(input.InsightSummary, 6000), tokenlimit.TruncateContent(input.MaterialContext, 6000), tokenlimit.TruncateContent(input.ContextOnly, 4500), marshalActionOpportunityEvidence(input.EvidenceRefs))}})
 	}
 
 	raw, err := caller(ctx, &modelConfig, buildRequest)
@@ -254,6 +268,11 @@ func actionOpportunityPayloads(payload actionOpportunityPayloadEnvelope, input a
 		if err != nil {
 			return nil, fmt.Errorf("opportunity %d: %w", index+1, err)
 		}
+		// validate 已保证 format 必填且合法；这里把别名归一到权威枚举。
+		for i := range item.Deliverables {
+			format, _ := actionsystem.ParseDeliverableFormat(string(item.Deliverables[i].Format))
+			item.Deliverables[i].Format = format
+		}
 		result = append(result, actionsystem.ActionOpportunity{
 			Title:                strings.TrimSpace(item.Title),
 			Type:                 item.Type,
@@ -288,6 +307,15 @@ func validateActionOpportunityPayload(item actionOpportunityPayload) error {
 	for _, deliverable := range item.Deliverables {
 		if strings.TrimSpace(deliverable.Type) == "" || strings.TrimSpace(deliverable.Title) == "" {
 			return fmt.Errorf("deliverable is incomplete")
+		}
+		// format 必填且必须是受支持格式（含别名）。缺格式不得流到 Planner 靠文本猜，
+		// 由上层 repair 机制重生成；仍缺则 fail-closed。
+		raw := strings.TrimSpace(string(deliverable.Format))
+		if raw == "" {
+			return fmt.Errorf("deliverable format is missing")
+		}
+		if _, ok := actionsystem.ParseDeliverableFormat(raw); !ok {
+			return fmt.Errorf("deliverable format %q is unsupported", raw)
 		}
 	}
 	if len(item.RequiredCapabilities) == 0 || len(item.RequiredCapabilities) > 8 {

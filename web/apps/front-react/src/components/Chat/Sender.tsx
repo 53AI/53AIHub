@@ -1,13 +1,5 @@
-import {
-  useState,
-  useRef,
-  useEffect,
-  useCallback,
-  forwardRef,
-  useImperativeHandle,
-  useMemo,
-} from "react";
-import { Button, Tooltip, message, Input } from "antd";
+import { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle, useMemo } from "react";
+import { Button, Tooltip, message, Input, Typography } from "antd";
 import {
   CloseOutlined, RightOutlined,
   SearchOutlined,
@@ -297,7 +289,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
     const [knowledgeSearchResults, setKnowledgeSearchResults] = useState<
       DocItem[]
     >([]);
-    const [skillSearchResults, setSkillSearchResults] = useState<SkillItem[]>(
+    const [skillSearchResults] = useState<SkillItem[]>(
       [],
     );
 
@@ -602,13 +594,6 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
       },
       [removeChar, moveCursorTo, moveCursorToElementEnd],
     );
-
-    const transformMentionInputToText = useCallback((el: HTMLElement) => {
-      if (!el) return null;
-      const text = document.createTextNode(el.textContent || "");
-      el.replaceWith(text);
-      return text;
-    }, []);
 
     const getPuretext = useCallback((node: Node): string => {
       if (!node) return "";
@@ -1020,37 +1005,6 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
         setMentionLinkModel((prev) => ({ ...prev }));
       }
     }, [links]);
-
-    const removeOutsideLastLink = useCallback(() => {
-      if (links.length <= 0) return;
-      setMentionLinkModel((prev) => ({ ...prev, collapsed: false }));
-      const lastLink = links[links.length - 1];
-      if (!lastLink.ui?.active) {
-        lastLink.ui = { ...lastLink.ui, active: true };
-        setMentionLinkModel((prev) => ({ ...prev }));
-        return;
-      }
-      setMentionLinkModel((prev) => ({
-        ...prev,
-        links: prev.links.slice(0, -1),
-      }));
-      setTimeout(() => {
-        setMentionLinkModel((prev) => {
-          if (prev.links.length <= 0) return prev;
-          const newLinks = [...prev.links];
-          const newLast = newLinks[newLinks.length - 1];
-          if (newLast) {
-            newLast.ui = { ...newLast.ui, active: true };
-          }
-          return { ...prev, links: newLinks };
-        });
-      }, 0);
-    }, [links]);
-
-    const debouncedRemoveOutsideLastLink = useDebounceFn(
-      removeOutsideLastLink,
-      30,
-    );
 
     const addLink = useCallback(
       async (data: any) => {
@@ -1754,7 +1708,9 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
     const clearSkillTags = useCallback(() => {
       if (editorRef.current) {
         const skillTags = editorRef.current.querySelectorAll(".skill-tag");
-        skillTags.forEach((tag) => tag.remove());
+        skillTags.forEach((tag) => {
+          tag.remove();
+        });
         togglePlaceHolder();
         emitInputImmediately();
       }
@@ -1822,7 +1778,9 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
       (skill: SkillItem) => {
         const existingSkills =
           editorRef.current?.querySelectorAll(".skill-tag");
-        existingSkills?.forEach((tag) => tag.remove());
+        existingSkills?.forEach((tag) => {
+          tag.remove();
+        });
 
         // 删除 mention-input 和 skill-input 元素
         const mentionInput = editorRef.current?.querySelector(
@@ -2130,7 +2088,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
                     : f,
                 ),
               );
-            } catch (err: any) {
+            } catch (_err: any) {
               message.error(`上传文件 ${uploadFile.name} 失败`);
               setUploadFileList((prev) => prev.filter((f) => f !== uploadFile));
             }
@@ -2263,7 +2221,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
                 className="max-w-40 h-7 px-2 rounded-lg cursor-pointer text-[#4F5052] bg-[#F8F9FA] hover:bg-[#E1E2E3] inline-flex items-center gap-1 relative group"
               >
                 <FileOutlined style={{ fontSize: 14 }} />
-                <p className="text-sm truncate">{file.name}</p>
+                <Typography.Text ellipsis={{ tooltip: file.name }} className="!block text-sm">{file.name}</Typography.Text>
                 <div
                   className="absolute -top-1 -right-1 size-4 border rounded-full bg-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                   onClick={(e) => {
@@ -2302,7 +2260,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
                     <SafeImage src={link.icon} className="size-4" alt="" />
                   </div>
                   <OverflowTooltip>
-                    <span className="truncate">{link.name}</span>
+                    <Typography.Text ellipsis={{ tooltip: link.name }}>{link.name}</Typography.Text>
                   </OverflowTooltip>
                   <div
                     className="group-hover:flex hidden absolute top-1/2 right-0 -translate-y-1/2 size-4 border rounded-full bg-white items-center justify-center"

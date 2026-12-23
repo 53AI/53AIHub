@@ -21,3 +21,36 @@
   border: none !important;
   box-shadow: none !important;
 }
+
+/* 基础信息区：启用容器查询。
+   查看语料流水线时右侧面板(420px)会挤压内容区，视口断点(md/lg)感知不到内容区
+   实际变窄，固定 4 列卡片会被挤成很窄的一条。改按内容区实际宽度 1→2→4 列自适应。 */
+.metadata-container {
+  container-type: inline-size;
+}
+
+.metadata-basic-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+/* 原本跨 2 列的「文档来源 / 文件ID」卡片，窄栅格下退化为单列 */
+.metadata-span-2 {
+  grid-column: span 1;
+}
+
+@container (min-width: 32rem) {
+  .metadata-basic-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metadata-span-2 {
+    grid-column: span 2;
+  }
+}
+
+@container (min-width: 48rem) {
+  .metadata-basic-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

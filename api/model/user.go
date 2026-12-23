@@ -211,6 +211,15 @@ func GetUserByIDAndEid(eid, userID int64) (*User, error) {
 	return &user, nil
 }
 
+// GetUserByIDAndEidWithContext is the request-context-aware variant used by new service code.
+func GetUserByIDAndEidWithContext(ctx context.Context, eid, userID int64) (*User, error) {
+	var user User
+	err := DB.WithContext(ctx).Where("user_id = ? AND eid = ?", userID, eid).First(&user).Error
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
 func GetUserMapByIDs(userIDs []int64) (map[int64]*User, error) {
 	userMap := make(map[int64]*User)
 	users, err := GetUsersByIDs(userIDs)
@@ -225,10 +234,12 @@ func GetUserMapByIDs(userIDs []int64) (map[int64]*User, error) {
 	return userMap, nil
 }
 
-func BatchLoadUserInfo(users []*User, from int) {
+// BatchLoadUserInfo 批量补全用户信息。ctx 必须透传到每个 user 的 N+1 查询，
+// 否则列表接口里的 DB 会脱离请求 span，沦为孤立 span 被追踪丢弃。
+func BatchLoadUserInfo(ctx context.Context, users []*User, from int) {
 	for _, user := range users {
 		if user != nil {
-			user.LoadUserInfo(from)
+			user.LoadUserInfo(from, ctx)
 		}
 	}
 }
@@ -564,14 +575,14 @@ func IsUserExistsByAccount(eid int64, account string) (bool, error) {
 }
 
 // LoadDepartments 加载用户关联的部门信息
-// LoadDepartments 加载用户关联的部门信息
-func (u *User) LoadDepartments(from int) error {
+// lazy: variadic-ctx 渐进迁移天花板；老调用点不传 ctx 保持兼容，请求路径务必传 ctx。
+func (u *User) LoadDepartments(from int, ctxs ...context.Context) error {
 	var departments []Department
 
 	// 1. 获取当前数据库兼容的列名引用字符串
 	// MySQL 返回: `from`
 	// PGSQL 返回: "from"
-	qFrom := DB.Statement.Quote("from")
+	qFrom := dbWithOptionalCtx(ctxs...).Statement.Quote("from")
 
 	// 2. 使用 fmt.Sprintf 动态构建 JOIN 语句，替换掉硬编码的符号
 	// 注意：这里的 %s 会被替换为 qFrom
@@ -580,7 +591,7 @@ func (u *User) LoadDepartments(from int) error {
 		qFrom, qFrom,
 	)
 
-	err := DB.Table("departments").
+	err := dbWithOptionalCtx(ctxs...).Table("departments").
 		Joins("JOIN member_department_relations ON departments.did = member_department_relations.did AND member_department_relations.eid = departments.eid").
 		Joins(joinBindings). // 使用动态构建的 join 语句
 		Where("member_bindings.mid = ? AND departments.eid = ?", u.UserID, u.Eid).
@@ -599,12 +610,13 @@ func (u *User) LoadDepartments(from int) error {
 	return err
 }
 
-func (u *User) LoadMemberBindings(from int) error {
+// lazy: variadic-ctx 渐进迁移天花板；老调用点不传 ctx 保持兼容，请求路径务必传 ctx。
+func (u *User) LoadMemberBindings(from int, ctxs ...context.Context) error {
 	var memberBindings []MemberBinding
 	if u.UserID == 0 {
 		return nil
 	}
-	err := DB.Where(map[string]interface{}{"mid": u.UserID, "eid": u.Eid, "from": from, "deleted_at": 0}).
+	err := dbWithOptionalCtx(ctxs...).Where(map[string]interface{}{"mid": u.UserID, "eid": u.Eid, "from": from, "deleted_at": 0}).
 		Find(&memberBindings).Error
 	if err == nil && len(memberBindings) > 0 {
 		u.MemberBindings = memberBindings
@@ -612,12 +624,14 @@ func (u *User) LoadMemberBindings(from int) error {
 	return err
 }
 
-func (u *User) LoadUserInfo(from int) {
-	_ = u.LoadDepartments(from)
-	_ = u.LoadMemberBindings(from)
-	_ = u.LoadGroupIds()
+// lazy: variadic-ctx 渐进迁移天花板；老调用点不传 ctx 保持兼容，请求路径务必传 ctx。
+func (u *User) LoadUserInfo(from int, ctxs ...context.Context) {
+	_ = u.LoadDepartments(from, ctxs...)
+	_ = u.LoadMemberBindings(from, ctxs...)
+	_ = u.LoadGroupIds(ctxs...)
 }
 
+// lazy: variadic-ctx 渐进迁移天花板；老调用点不传 ctx 保持兼容，请求路径务必传 ctx。
 func (u *User) GetUserGroupIds(ctxs ...context.Context) ([]int64, error) {
 	switch u.Type {
 	case UserTypeRegistered:
@@ -635,7 +649,7 @@ func (u *User) GetUserGroupIds(ctxs ...context.Context) ([]int64, error) {
 			return nil, err
 		}
 
-		departmentGroupIds, err := GetGroupIDsByDepartmentIDs(dids)
+		departmentGroupIds, err := GetGroupIDsByDepartmentIDs(dids, ctxs...)
 		if err != nil {
 			return nil, err
 		}
@@ -646,8 +660,9 @@ func (u *User) GetUserGroupIds(ctxs ...context.Context) ([]int64, error) {
 	return []int64{}, nil
 }
 
-func (u *User) LoadGroupIds() error {
-	groupIDs, err := u.GetUserGroupIds()
+// lazy: variadic-ctx 渐进迁移天花板；老调用点不传 ctx 保持兼容，请求路径务必传 ctx。
+func (u *User) LoadGroupIds(ctxs ...context.Context) error {
+	groupIDs, err := u.GetUserGroupIds(ctxs...)
 	if err != nil {
 		return err
 	}

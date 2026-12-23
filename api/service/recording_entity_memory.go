@@ -15,6 +15,7 @@ import (
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/model"
 	recordingdebug "github.com/53AI/53AIHub/service/recording_debug"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -76,17 +77,20 @@ var ErrRecordingEntityMemoryRelationTypeMismatch = errors.New("recording entity 
 var ErrRecordingEntityMemoryRelationTypeUnsupported = errors.New("recording entity memory relation type is not supported")
 
 type recordingEntityMemoryItem struct {
-	entityType         string
-	canonicalName      string
-	mentionOnlyName    bool
-	identityClass      string
-	identityConfidence float64
-	identityStatus     string
-	summary            string
-	attributes         map[string]string
-	aliases            []string
-	companyName        string // 人物所属企业名称（抽取用中间态，不作为人物属性落库）
-	facts              []recordingEntityMemoryFactItem
+	tempIDs                    []string
+	entityType                 string
+	canonicalName              string
+	mentionOnlyName            bool
+	identityClass              string
+	identityConfidence         float64
+	identityStatus             string
+	identityEvidenceSegmentIDs []string
+	boundEntityID              int64
+	summary                    string
+	attributes                 map[string]string
+	aliases                    []string
+	companyName                string // 人物所属企业名称（抽取用中间态，不作为人物属性落库）
+	facts                      []recordingEntityMemoryFactItem
 }
 
 type recordingEntityMemoryFactItem struct {
@@ -120,9 +124,39 @@ type RecordingMemoryEntityListItem struct {
 
 type RecordingMemoryEntityDetail struct {
 	RecordingMemoryEntityListItem
-	FirstMentionedAt int64                               `json:"first_mentioned_at"`
-	Facts            []RecordingMemoryEntityFactView     `json:"facts"`
-	Relations        []RecordingMemoryEntityRelationView `json:"relations"`
+	FirstMentionedAt   int64                                 `json:"first_mentioned_at"`
+	Facts              []RecordingMemoryEntityFactView       `json:"facts"`
+	AssociatedMemories []RecordingMemoryAssociatedView       `json:"associated_memories"`
+	SemanticRelations  []RecordingMemorySemanticRelationView `json:"semantic_relations"`
+	Relations          []RecordingMemoryEntityRelationView   `json:"relations"`
+}
+
+// RecordingMemorySemanticRelationView 是会议自动抽取的有方向语义关系（只读），
+// 与用户可编辑的 AssociatedMemories 分离，避免编辑表单误删或覆盖自动证据。
+type RecordingMemorySemanticRelationView struct {
+	RelatedEntityID    int64    `json:"related_entity_id"`
+	RelatedName        string   `json:"related_name"`
+	RelatedType        string   `json:"related_type"`
+	RelatedTypeLabel   string   `json:"related_type_label"`
+	RelatedSummary     string   `json:"related_summary"`
+	RelationType       string   `json:"relation_type"`
+	Direction          string   `json:"direction"`
+	RelationLabel      string   `json:"relation_label"`
+	SourceFileID       int64    `json:"source_file_id"`
+	SourceFile         string   `json:"source_file"`
+	SourceSegmentIDs   []string `json:"source_segment_ids"`
+	SourceMeetingCount int      `json:"source_meeting_count"`
+}
+
+// RecordingMemoryAssociatedView 是独立的记忆实体连接，不是会议事实。
+// ID 指向被关联的记忆实体；RelationID 只用于识别关联行。
+type RecordingMemoryAssociatedView struct {
+	ID         int64  `json:"id"`
+	RelationID int64  `json:"relation_id,omitempty"`
+	Type       string `json:"type"`
+	TypeLabel  string `json:"type_label"`
+	Title      string `json:"title"`
+	Summary    string `json:"summary"`
 }
 
 type RecordingMemoryEntityFactView struct {
@@ -166,6 +200,7 @@ type UpdateRecordingMemoryFactInput struct {
 }
 
 // RecordingMemoryRelationInput 一组结构化关联：按 relation_type 替换该类型的关联集合。
+// related 表示用户维护的普通关联记忆；belongs_to 表示人物所属企业。
 // 未出现在入参中的 relation_type 保持不变；空切片表示清空该类型。
 type RecordingMemoryRelationInput struct {
 	RelationType     string
@@ -179,7 +214,7 @@ type CreateRecordingMemoryEntityInput struct {
 	Attributes    map[string]string
 	Facts         []CreateRecordingMemoryFactInput
 	Aliases       *[]string                      // 人工别称；替换语义
-	Relations     []RecordingMemoryRelationInput // 结构化关联（belongs_to）：人物传所属企业，企业传关联人物
+	Relations     []RecordingMemoryRelationInput // 结构化关联：related 为普通关联记忆，belongs_to 为人物所属企业
 }
 
 type UpdateRecordingMemoryEntityInput struct {
@@ -247,7 +282,7 @@ func loadRecordingEntityMemorySource(eid, fileID int64) (string, bool, error) {
 			if !isRecordingMinutesSource(raw) {
 				return "", true, fmt.Errorf("Summary(0) 不是有效的会议纪要 JSON")
 			}
-			return raw, true, nil
+			return common.StripInternalComments(raw), true, nil
 		}
 	}
 	body, err := model.GetLastFileBodyByFileID(eid, fileID)
@@ -259,7 +294,7 @@ func loadRecordingEntityMemorySource(eid, fileID int64) (string, bool, error) {
 		return "", false, err
 	}
 	if raw := strings.TrimSpace(content); raw != "" && isRecordingMinutesSource(raw) {
-		return raw, true, nil
+		return common.StripInternalComments(raw), true, nil
 	}
 	return "", false, nil
 }
@@ -293,6 +328,24 @@ func loadRecordingEntityMemoryTranscript(eid, fileID int64) (string, error) {
 	default:
 		return "", nil
 	}
+}
+
+// recordingEntityMemoryMeetingTimes uses the recording job's actual capture interval as the
+// relative-date anchor. Missing job metadata remains unknown; never substitute server time.
+func recordingEntityMemoryMeetingTimes(ctx context.Context, eid, fileID int64) (int64, int64) {
+	var job model.RecordingJob
+	if err := model.DB.WithContext(ctx).Where("eid = ? AND output_file_id = ?", eid, fileID).First(&job).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.Warnf(ctx, "【实体记忆】读取会议时间失败 fileID=%d err=%v", fileID, err)
+		}
+		return 0, 0
+	}
+	return job.StartedAt, job.EndedAt
+}
+
+// recordingEntityMemoryExtractionTranscript removes internal contact IDs before the transcript is sent to an LLM.
+func recordingEntityMemoryExtractionTranscript(transcriptMD string) string {
+	return StripTranscriptContactComments(transcriptMD)
 }
 
 // CompileRecordingEntityMemory 编译安心录专属的实体/事实记忆。
@@ -329,8 +382,17 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 	if transcriptErr != nil {
 		return 0, transcriptErr
 	}
+	// Keep the original source separately: extraction prompts must not expose internal contact IDs.
+	var bindingSource string
+	if strings.TrimSpace(transcriptMD) != "" {
+		bindingSource, transcriptErr = loadTranscriptTextRaw(ctx, eid, fileID)
+		if transcriptErr != nil {
+			return 0, transcriptErr
+		}
+	}
 
 	var semanticRaw string
+	var semanticMinutes map[string]interface{}
 	var semanticItems []recordingEntityMemoryItem
 	if hasSummary {
 		semanticRaw = minutesRaw
@@ -338,11 +400,13 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 		if perr != nil {
 			return 0, perr
 		}
+		semanticMinutes = minutes
 		semanticItems = buildRecordingEntityMemoryItems(minutes, allowedTypes)
 	} else if strings.TrimSpace(transcriptMD) != "" {
 		// 最新 FileBody 没有 Summary(0) 时，直接用同一套 Prompt 2 从转写抽取语义记忆。
 		// Summary(0) 存在时不走该路径，避免合法空 memory_entities 被转写正文覆盖。
-		semanticRaw, err = callMeetingMinutesLLM(recordingdebug.WithLLMStage(ctx, "entity_memory_llm"), config, eid, ownerID, fileID, transcriptMD, 0, 0)
+		startedAt, endedAt := recordingEntityMemoryMeetingTimes(ctx, eid, fileID)
+		semanticRaw, err = callMeetingMinutesLLM(recordingdebug.WithLLMStage(ctx, "entity_memory_llm"), config, eid, ownerID, fileID, recordingEntityMemoryExtractionTranscript(transcriptMD), startedAt, endedAt)
 		if err != nil {
 			return 0, fmt.Errorf("从最新转写抽取会议记忆失败: %w", err)
 		}
@@ -350,10 +414,15 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 		if perr != nil {
 			return 0, perr
 		}
+		semanticMinutes = minutes
 		semanticItems = buildRecordingEntityMemoryItems(minutes, allowedTypes)
 	}
 	speakerItems := buildRecordingSpeakerEntities(transcriptMD, allowedTypes)
 	items := mergeRecordingEntityMemoryItems(speakerItems, semanticItems)
+	items, err = bindRecordingEntityMemoryPeopleFromTranscript(ctx, eid, ownerID, fileID, bindingSource, items)
+	if err != nil {
+		return 0, fmt.Errorf("绑定逐字稿人物身份失败: %w", err)
+	}
 
 	mentionedAt := recordingEntityMemoryOccurredAt(ctx, eid, fileID)
 	sourceMaterial := strings.TrimSpace(semanticRaw)
@@ -364,6 +433,7 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 	minutesHash := hex.EncodeToString(minutesHashBytes[:])
 	compiled := 0
 	err = model.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		resolvedTempIDs := make(map[string]int64)
 		var previousEntityIDs []int64
 		if err := tx.Model(&model.RecordingMemoryFact{}).
 			Where("eid = ? AND owner_id = ? AND file_id = ? AND source_type = ? AND is_deleted = ?", eid, ownerID, fileID, recordingEntityMemorySourceAutomatic, false).
@@ -376,8 +446,8 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 			return err
 		}
 		for itemIndex, item := range items {
-			// 原始 speaker 只用于补充同名实体身份；没有语义事实时不建立空人物档案。
-			if len(item.facts) == 0 {
+			// 无事实且未绑定会议语义关系的说话人，不创建空档案。
+			if len(item.facts) == 0 && len(item.tempIDs) == 0 {
 				continue
 			}
 			entity, err := findOrCreateRecordingMemoryEntity(tx, eid, ownerID, fileID, item, mentionedAt)
@@ -386,6 +456,9 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 			}
 			if err != nil {
 				return err
+			}
+			for _, tempID := range item.tempIDs {
+				resolvedTempIDs[tempID] = entity.ID
 			}
 			if err := saveRecordingMemoryEntityBinding(tx, eid, ownerID, fileID, item.entityType, recordingMemoryMentionKey(fileID, item), item.canonicalName, entity.ID, "automatic"); err != nil {
 				return err
@@ -464,6 +537,9 @@ func CompileRecordingEntityMemory(ctx context.Context, eid, fileID, ownerID int6
 				return err
 			}
 		}
+		if err := persistRecordingAutomaticMemoryRelations(tx, eid, ownerID, fileID, semanticMinutes, resolvedTempIDs); err != nil {
+			return err
+		}
 		for _, entityID := range previousEntityIDs {
 			if err := refreshRecordingMemoryEntityStats(tx, eid, ownerID, entityID); err != nil {
 				return err
@@ -492,7 +568,16 @@ func buildRecordingEntityMemoryItems(minutes map[string]interface{}, allowedType
 		return nil
 	}
 	items := make([]recordingEntityMemoryItem, 0, len(rows))
-	for _, raw := range rows {
+	_, validRelations := validatedRecordingMemoryLinks(minutes, nil, nil)
+	referencedTempIDs := map[string]bool{}
+	for _, relation := range validRelations {
+		if _, _, ok := filterRecordingAutomaticRelationCandidate(relation, false); !ok {
+			continue
+		}
+		referencedTempIDs[firstNonEmptyString(stringValue(relation["from_entity_temp_id"]), stringValue(relation["from_temp_id"]))] = true
+		referencedTempIDs[firstNonEmptyString(stringValue(relation["to_entity_temp_id"]), stringValue(relation["to_temp_id"]))] = true
+	}
+	for index, raw := range rows {
 		row, ok := raw.(map[string]interface{})
 		if !ok {
 			continue
@@ -519,17 +604,20 @@ func buildRecordingEntityMemoryItems(minutes map[string]interface{}, allowedType
 				aliases = append(aliases, alias)
 			}
 		}
+		tempID := firstNonEmptyString(stringValue(row["temp_id"]), fmt.Sprintf("entity_%d", index+1))
 		item := recordingEntityMemoryItem{
-			entityType:         kind,
-			canonicalName:      name,
-			mentionOnlyName:    mentionOnlyName,
-			identityClass:      normalizeRecordingIdentityPolicyClass(stringValue(row["identity_policy_class"])),
-			identityConfidence: normalizeRecordingIdentityPolicyConfidence(floatValue(row["identity_policy_confidence"])),
-			identityStatus:     strings.ToLower(strings.TrimSpace(stringValue(row["identity_status"]))),
-			summary:            strings.TrimSpace(stringValue(row["summary"])),
-			attributes:         sanitizeRecordingMemoryAttributes(kind, stringMapValue(row["attributes"])),
-			companyName:        strings.TrimSpace(stringMapValue(row["attributes"])["company"]),
-			aliases:            aliases,
+			tempIDs:                    []string{tempID},
+			entityType:                 kind,
+			canonicalName:              name,
+			mentionOnlyName:            mentionOnlyName,
+			identityClass:              normalizeRecordingIdentityPolicyClass(stringValue(row["identity_policy_class"])),
+			identityConfidence:         normalizeRecordingIdentityPolicyConfidence(floatValue(row["identity_policy_confidence"])),
+			identityStatus:             strings.ToLower(strings.TrimSpace(stringValue(row["identity_status"]))),
+			identityEvidenceSegmentIDs: memorySourceSegmentIDs(row["identity_policy_evidence_segment_ids"]),
+			summary:                    strings.TrimSpace(stringValue(row["summary"])),
+			attributes:                 sanitizeRecordingMemoryAttributes(kind, stringMapValue(row["attributes"])),
+			companyName:                strings.TrimSpace(stringMapValue(row["attributes"])["company"]),
+			aliases:                    aliases,
 		}
 		item.attributes[recordingEntityIdentityPolicyKey] = item.identityClass
 		item.attributes[recordingEntityIdentityConfidenceKey] = fmt.Sprintf("%.4f", item.identityConfidence)
@@ -590,7 +678,8 @@ func buildRecordingEntityMemoryItems(minutes map[string]interface{}, allowedType
 				sourceSegmentIDs: sourceSegmentIDs,
 			})
 		}
-		if len(item.facts) > 0 && isUsefulRecordingMemoryItem(item) {
+		personWithRelation := kind == "person" && (item.identityStatus == "confirmed" || item.identityStatus == "manual_confirmed") && referencedTempIDs[tempID]
+		if (len(item.facts) > 0 || personWithRelation) && isUsefulRecordingMemoryItem(item) {
 			items = append(items, item)
 		}
 	}
@@ -695,8 +784,11 @@ func mergeRecordingEntityMemoryItems(groups ...[]recordingEntityMemoryItem) []re
 			}
 			item.canonicalName = name
 			key := strings.ToLower(item.entityType) + "\x00" + normalizeRecordingMemoryEntityName(name)
-			if item.entityType == "person" && recordingMemoryAmbiguousTitle(name) {
-				key += "\x00" + strings.TrimSpace(item.attributes[recordingEntityIdentityDiscriminator])
+			if item.entityType == "person" {
+				discriminator := strings.TrimSpace(item.attributes[recordingEntityIdentityDiscriminator])
+				if strings.HasPrefix(discriminator, "contact:") || recordingMemoryAmbiguousTitle(name) {
+					key += "\x00" + discriminator
+				}
 			}
 			if index, ok := indexes[key]; ok {
 				result[index] = mergeRecordingEntityMemoryItem(result[index], item)
@@ -720,6 +812,11 @@ func mergeRecordingEntityMemoryItem(existing, incoming recordingEntityMemoryItem
 	}
 	if strings.TrimSpace(preferred.companyName) == "" {
 		preferred.companyName = secondary.companyName
+	}
+	preferred.tempIDs = mergeRecordingMemorySourceIDs(preferred.tempIDs, secondary.tempIDs)
+	preferred.identityEvidenceSegmentIDs = mergeRecordingMemorySourceIDs(preferred.identityEvidenceSegmentIDs, secondary.identityEvidenceSegmentIDs)
+	if preferred.boundEntityID == 0 {
+		preferred.boundEntityID = secondary.boundEntityID
 	}
 	preferred.mentionOnlyName = preferred.mentionOnlyName && secondary.mentionOnlyName
 	preferred.attributes = mergeRecordingMemoryAttributes(secondary.attributes, preferred.attributes)
@@ -892,11 +989,102 @@ func recordingEntityMemoryOccurredAt(ctx context.Context, eid, fileID int64) int
 	return time.Now().UTC().UnixMilli()
 }
 
+// findRecordingMemoryEntityBySameFileEvidence reuses a legacy person profile only
+// when automatic facts (including superseded versions) bind that profile to this
+// exact meeting and their source segments overlap current entity evidence. A
+// same-name profile from another meeting is deliberately not enough for titles.
+func findRecordingMemoryEntityBySameFileEvidence(tx *gorm.DB, eid, ownerID, fileID int64, item recordingEntityMemoryItem) (*model.RecordingMemoryEntity, bool, error) {
+	if fileID <= 0 || item.entityType != "person" ||
+		(!item.mentionOnlyName && !recordingMemoryAmbiguousTitle(item.canonicalName)) {
+		return nil, false, nil
+	}
+	evidence := mergeRecordingMemorySourceIDs(nil, item.identityEvidenceSegmentIDs)
+	for _, fact := range item.facts {
+		evidence = mergeRecordingMemorySourceIDs(evidence, fact.sourceSegmentIDs)
+	}
+	if len(evidence) == 0 {
+		return nil, false, nil
+	}
+
+	normalizedName := normalizeRecordingMemoryEntityName(item.canonicalName)
+	var candidates []model.RecordingMemoryEntity
+	if err := tx.Where(
+		"eid = ? AND owner_id = ? AND entity_type = ? AND normalized_name = ? AND is_deleted = ? AND merged_into_id = ?",
+		eid, ownerID, "person", normalizedName, false, 0,
+	).Find(&candidates).Error; err != nil {
+		return nil, false, err
+	}
+	if len(candidates) == 0 {
+		return nil, false, nil
+	}
+	candidateIDs := make([]int64, 0, len(candidates))
+	candidateByID := make(map[int64]model.RecordingMemoryEntity, len(candidates))
+	for _, candidate := range candidates {
+		candidateIDs = append(candidateIDs, candidate.ID)
+		candidateByID[candidate.ID] = candidate
+	}
+
+	var facts []model.RecordingMemoryFact
+	if err := tx.Where(
+		"eid = ? AND owner_id = ? AND file_id = ? AND entity_id IN ? AND source_type = ?",
+		eid, ownerID, fileID, candidateIDs, recordingEntityMemorySourceAutomatic,
+	).Find(&facts).Error; err != nil {
+		return nil, false, err
+	}
+	matchedEntityID := int64(0)
+	for _, fact := range facts {
+		var factSegments []string
+		if err := json.Unmarshal([]byte(fact.SourceSegmentIDs), &factSegments); err != nil || len(factSegments) == 0 ||
+			!hasAnyString(evidence, factSegments...) {
+			continue
+		}
+		if matchedEntityID == 0 {
+			matchedEntityID = fact.EntityID
+		} else if matchedEntityID != fact.EntityID {
+			// Two same-name profiles already appear in this meeting. Keep the
+			// current mention local instead of guessing which profile is right.
+			return nil, false, nil
+		}
+	}
+	if matchedEntityID == 0 {
+		return nil, false, nil
+	}
+	entity, ok := candidateByID[matchedEntityID]
+	if !ok {
+		return nil, false, nil
+	}
+	return &entity, true, nil
+}
+
 func findOrCreateRecordingMemoryEntity(tx *gorm.DB, eid, ownerID, fileID int64, item recordingEntityMemoryItem, mentionedAt int64) (*model.RecordingMemoryEntity, error) {
 	// 首先尊重本会议已经确认的归属；泛称只在本会议里对应实体。
 	key := recordingMemoryMentionKey(fileID, item)
 	if target, found, err := findRecordingMemoryBoundEntity(tx, eid, ownerID, fileID, item.entityType, key); found || err != nil {
 		return target, err
+	}
+	// Explicit contact.id may point to an existing canonical entity owned by this user.
+	if item.boundEntityID > 0 {
+		var bound model.RecordingMemoryEntity
+		err := tx.Where("id = ? AND eid = ? AND owner_id = ? AND entity_type = ?", item.boundEntityID, eid, ownerID, item.entityType).First(&bound).Error
+		if err == nil {
+			if bound.MergedIntoID > 0 {
+				var target model.RecordingMemoryEntity
+				if err := tx.Where("id = ? AND eid = ? AND owner_id = ? AND entity_type = ? AND is_deleted = ? AND merged_into_id = ?", bound.MergedIntoID, eid, ownerID, item.entityType, false, 0).First(&target).Error; err != nil {
+					return nil, ErrRecordingEntityMemoryNotFound
+				}
+				return &target, nil
+			}
+			if bound.IsDeleted {
+				return nil, errRecordingMemoryBindingRetired
+			}
+			return &bound, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+	}
+	if entity, found, err := findRecordingMemoryEntityBySameFileEvidence(tx, eid, ownerID, fileID, item); found || err != nil {
+		return entity, err
 	}
 	normalized := key
 	var entity model.RecordingMemoryEntity
@@ -1392,7 +1580,7 @@ func (s *RecordingMemoryEntityService) Detail(ctx context.Context, userID, entit
 	if err := model.DB.WithContext(ctx).Model(&model.RecordingMemoryFact{}).Where("eid = ? AND owner_id = ? AND entity_id = ? AND is_deleted = ? AND file_id > ?", s.eid, userID, entity.ID, false, 0).Distinct("file_id").Count(&sourceMeetings).Error; err != nil {
 		return nil, err
 	}
-	detail := &RecordingMemoryEntityDetail{RecordingMemoryEntityListItem: recordingMemoryEntityListItem(*entity, sourceMeetings), FirstMentionedAt: entity.FirstMentionedAt, Facts: []RecordingMemoryEntityFactView{}, Relations: []RecordingMemoryEntityRelationView{}}
+	detail := &RecordingMemoryEntityDetail{RecordingMemoryEntityListItem: recordingMemoryEntityListItem(*entity, sourceMeetings), FirstMentionedAt: entity.FirstMentionedAt, Facts: []RecordingMemoryEntityFactView{}, AssociatedMemories: []RecordingMemoryAssociatedView{}, SemanticRelations: []RecordingMemorySemanticRelationView{}, Relations: []RecordingMemoryEntityRelationView{}}
 	var facts []model.RecordingMemoryFact
 	if err := recordingMemoryFactRowsOnly(model.DB.WithContext(ctx).Where("eid = ? AND owner_id = ? AND entity_id = ? AND is_deleted = ?", s.eid, userID, entity.ID, false)).Order("occurred_at DESC, id DESC").Limit(100).Find(&facts).Error; err != nil {
 		return nil, err
@@ -1429,6 +1617,16 @@ func (s *RecordingMemoryEntityService) Detail(ctx context.Context, userID, entit
 		}
 		detail.Facts = append(detail.Facts, view)
 	}
+	associated, err := s.listAssociatedMemories(ctx, userID, entity.ID)
+	if err != nil {
+		return nil, err
+	}
+	detail.AssociatedMemories = associated
+	semanticRelations, err := s.listSemanticRelations(ctx, userID, entity.ID)
+	if err != nil {
+		return nil, err
+	}
+	detail.SemanticRelations = semanticRelations
 	relations, err := s.listRelations(ctx, userID, entity.ID)
 	if err != nil {
 		return nil, err
@@ -1696,9 +1894,8 @@ func (s *RecordingMemoryEntityService) Update(ctx context.Context, userID, entit
 // 编辑表单语义：只挂事实，不更新实体描述/属性（与 AddManualCorrection 的"人工修正"语义区分）。
 // 普通事实 occurred_at=调用方 now（与原实现一致）；关联 fact occurred_at=被关联实体最新事实的会议时间。
 func createRecordingMemoryManualFacts(tx *gorm.DB, eid, userID int64, entityType string, entityID int64, facts []CreateRecordingMemoryFactInput, now int64) error {
-	for i, fact := range facts {
-		seed := fmt.Sprintf("manual|%d|%d|%d|%d", entityID, userID, now, i)
-		if err := createRecordingMemoryFact(tx, eid, userID, entityType, entityID, fact, seed, now); err != nil {
+	for _, fact := range facts {
+		if err := createRecordingMemoryFact(tx, eid, userID, entityType, entityID, fact, now); err != nil {
 			return err
 		}
 	}
@@ -1707,7 +1904,14 @@ func createRecordingMemoryManualFacts(tx *gorm.DB, eid, userID int64, entityType
 
 // createRecordingMemoryFact 创建一条人工事实（普通 content 或关联实体）。
 // now 为调用方统一取的时间戳（同批事实一致，与 occurred_at 同源，保持原逻辑）。
-func createRecordingMemoryFact(tx *gorm.DB, eid, userID int64, entityType string, entityID int64, fact CreateRecordingMemoryFactInput, seed string, now int64) error {
+func createRecordingMemoryFact(tx *gorm.DB, eid, userID int64, entityType string, entityID int64, fact CreateRecordingMemoryFactInput, now int64) error {
+	// Manual facts are independent user writes, not deterministic extraction
+	// results. Millisecond timestamps and batch indexes can collide across writes.
+	id, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	seed := "manual|" + id.String()
 	if fact.RelatedEntityID > 0 {
 		if err := ensureRelatedEntity(tx, eid, userID, entityID, fact.RelatedEntityID); err != nil {
 			return err
@@ -1776,11 +1980,10 @@ func ensureRelatedEntity(tx *gorm.DB, eid, userID, entityID, relatedID int64) er
 // 修改时 RelatedEntityID>0 改关联目标、RelatedEntityID=0 改普通内容；DeletedFactIDs 软删活动事实（不存在返回 ErrRecordingEntityMemoryNotFound）。
 func updateRecordingMemoryEntityFacts(tx *gorm.DB, eid, userID int64, entity *model.RecordingMemoryEntity, input UpdateRecordingMemoryEntityInput) error {
 	now := time.Now().UTC().UnixMilli()
-	for i, fact := range input.Facts {
+	for _, fact := range input.Facts {
 		if fact.ID == 0 {
-			seed := fmt.Sprintf("manual|%d|%d|%d|%d", entity.ID, userID, now, i)
 			createInput := CreateRecordingMemoryFactInput{RelatedEntityID: fact.RelatedEntityID, Content: fact.Content, Attributes: fact.Attributes}
-			if err := createRecordingMemoryFact(tx, eid, userID, entity.EntityType, entity.ID, createInput, seed, now); err != nil {
+			if err := createRecordingMemoryFact(tx, eid, userID, entity.EntityType, entity.ID, createInput, now); err != nil {
 				return err
 			}
 			continue
@@ -1931,7 +2134,16 @@ func (s *RecordingMemoryEntityService) DeleteEntity(ctx context.Context, userID,
 	if err := s.ensureAccess(ctx, userID, true); err != nil {
 		return err
 	}
-	return model.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// 事务内收集「待删切片」，提交后再删文件（见 PurgeFiles 的注释）。
+	var purgeAfterCommit *speakerBaselinePurgeResult
+	err := model.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		protected, err := isProtectedSelfPerson(tx, s.eid, userID, entityID)
+		if err != nil {
+			return err
+		}
+		if protected {
+			return ErrRecordingSelfPersonProtected
+		}
 		result := tx.Model(&model.RecordingMemoryEntity{}).
 			Where("id = ? AND eid = ? AND owner_id = ? AND merged_into_id = ? AND is_deleted = ?", entityID, s.eid, userID, 0, false).
 			Updates(map[string]interface{}{"is_deleted": true, "normalized_name": gorm.Expr("NULL")})
@@ -1953,10 +2165,32 @@ func (s *RecordingMemoryEntityService) DeleteEntity(ctx context.Context, userID,
 			Updates(map[string]interface{}{"is_deleted": true}).Error; err != nil {
 			return err
 		}
-		// 删除该实体的所有关联关系（人工关联不再有意义）。
-		return tx.Where("eid = ? AND owner_id = ? AND (entity_id = ? OR related_entity_id = ?)", s.eid, userID, entityID, entityID).
-			Delete(&model.RecordingMemoryEntityRelation{}).Error
+		// 关联关系一并删除（人工关联不再有意义）。
+		if err := tx.Where("eid = ? AND owner_id = ? AND (entity_id = ? OR related_entity_id = ?)", s.eid, userID, entityID, entityID).
+			Delete(&model.RecordingMemoryEntityRelation{}).Error; err != nil {
+			return err
+		}
+		// 声音基准一并软删：人员没了，它的声音样本就是孤儿 ——
+		// 留在表里会继续出现在「关联声音」列表和端侧声纹注册表里，
+		// 但那已经没有任何人能管理它们了（新建时归属校验会挡住）。
+		//
+		// 切片文件在事务外删（见 PurgeFiles）：存储 Delete 是网络 IO，
+		// 放进事务会被抖动拖住甚至回滚。
+		purge, err := markSpeakerBaselinesDeleted(tx,
+			tx.Model(&model.RecordingSpeakerBaseline{}).
+				Where("eid = ? AND contact_id = ? AND is_deleted = ?", s.eid, entityID, false))
+		if err != nil {
+			return err
+		}
+		purgeAfterCommit = purge
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// 事务已提交：此刻记录才算真的软删了，可以安全删文件。
+	purgeAfterCommit.PurgeFiles(ctx)
+	return nil
 }
 
 func (s *RecordingMemoryEntityService) Merge(ctx context.Context, userID, sourceID, targetID int64) (*RecordingMemoryEntityDetail, error) {
@@ -2002,12 +2236,13 @@ func (s *RecordingMemoryEntityService) findActiveEntity(ctx context.Context, use
 // 新增关系类型时必须同步这里，以及 syncRecordingMemoryEntityRelations 的 switch。
 var recordingMemoryRelationFactKinds = []string{recordingEntityMemoryFactBelongsTo}
 
-// recordingMemoryFactRowsOnly 只保留"事实/关联记忆"行，排除结构化关联行。
+// recordingMemoryFactRowsOnly 只保留真实事实，排除结构化关系及旧版人工关联占位行。
 // facts[]、fact_count、last_fact_at、source_file 与历史召回统一使用，保证"列表条数 == fact_count"。
 // 采用"只排除已登记的关系类型"而不是"只保留事实类 kind"：fact_kind 是开放取值
 // （存量/夹具里存在其它取值），后者会把关系行之外的数据一并隐藏。
 func recordingMemoryFactRowsOnly(db *gorm.DB) *gorm.DB {
-	return db.Where("fact_kind NOT IN ?", recordingMemoryRelationFactKinds)
+	return db.Where("fact_kind NOT IN ?", recordingMemoryRelationFactKinds).
+		Where("NOT (fact_kind = ? AND source_type = ? AND related_entity_id > ? AND file_id = ? AND content = ?)", recordingEntityMemoryFactCorrection, recordingEntityMemorySourceManual, 0, 0, "")
 }
 
 // marshalRecordingMemoryAliases 清洗并序列化人工别称；nil（未提供）落库为 "[]"。
@@ -2158,6 +2393,10 @@ func linkRecordingMemoryEntityCompanyForFile(tx *gorm.DB, eid, ownerID, fileID, 
 func syncRecordingMemoryEntityRelations(tx *gorm.DB, eid, ownerID, entityID int64, entityType string, groups []RecordingMemoryRelationInput) error {
 	for _, group := range groups {
 		switch group.RelationType {
+		case "related":
+			if err := syncRecordingMemoryAssociatedEntities(tx, eid, ownerID, entityID, group.RelatedEntityIDs); err != nil {
+				return err
+			}
 		case recordingEntityMemoryFactBelongsTo:
 			if err := syncRecordingMemoryEntityCompanyLinks(tx, eid, ownerID, entityID, entityType, group.RelatedEntityIDs); err != nil {
 				return err

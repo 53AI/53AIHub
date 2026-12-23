@@ -5,6 +5,7 @@ import { useLibraryStore } from '@/stores/modules/library'
 import recordingApi from '@/api/modules/recording'
 import ragJobApi from '@/api/modules/rag-job'
 import type { FileItem } from '@/api/modules/files/types'
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl'
 import { useFileParse } from '@/views/recording/hooks/useFileParse'
 import { useTemplateTabs } from '@/views/recording/hooks/useTemplateTabs'
 import {
@@ -32,6 +33,8 @@ import type { ParsingStep } from '@/views/recording/components/audio/ParseStatus
  * - 允许「开始生成 / 继续生成」（转写失败走 batchRetry，后续步骤失败走 pipeline）
  */
 export function LibraryAudioView({ currentFile }: { currentFile: FileItem }) {
+  // 预览接口需要鉴权，<audio> 无法带请求头，用文件临时令牌拼地址
+  const audioUrl = useFilePreviewUrl(currentFile?.id, currentFile?.file_url)
   // ── 转写交互
   const audioPlayerRef = useRef<AudioPlayerBarHandles>(null)
   const [currentTranscriptId, setCurrentTranscriptId] = useState('')
@@ -122,7 +125,7 @@ export function LibraryAudioView({ currentFile }: { currentFile: FileItem }) {
   // 离开 LibraryAudioView 时清理 store 的 currentFileId
   useEffect(() => {
     return () => {
-      useLibraryStore.setState({ currentFileId: '' })
+      useLibraryStore.setState({ currentFileId: '', currentFileDetail: null })
     }
   }, [])
 
@@ -276,7 +279,7 @@ export function LibraryAudioView({ currentFile }: { currentFile: FileItem }) {
           <div className="w-4/5 mx-auto flex-none">
             <AudioPlayerBar
               ref={audioPlayerRef}
-              audioSrc={currentFile?.file_url ?? ''}
+              audioSrc={audioUrl ?? ''}
               onTimeUpdate={handleAudioTimeUpdate}
             />
           </div>

@@ -9,9 +9,10 @@ import { Modal, Form, Button, Image } from "antd";
 import { SvgIcon } from "@km/shared-components-react";
 import { t } from "@/locales";
 import { useAgentForm } from "../../hooks";
-import { PromptInput, PromptInputRef } from "@/components/Prompt/input";
+import { PromptInput, type PromptInputRef } from "@km/shared-components-react";
 import { AGENT_MODES } from "@/constants/platform/config";
 import { deepCopy } from "@/utils";
+import "./relate-agents-setting.css";
 
 interface RelateAgent {
   id: string;
@@ -201,6 +202,7 @@ export const RelateAgentsSetting = forwardRef<
                         style={{ height: "100%" }}
                         variables={variables}
                         agentInfo={agentInfo}
+                        t={t}
                       />
                     </div>
                   </div>
@@ -249,13 +251,6 @@ export const RelateAgentsSetting = forwardRef<
           </div>
         </Form.Item>
       </Form>
-
-      <style>{`
-          .required-label::after {
-            content: '*';
-            color: #f00;
-          }
-        `}</style>
     </Modal>
   );
 });

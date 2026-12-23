@@ -8,7 +8,7 @@
     "build": "vite build",
     "build:sdk": "vite build --config vite.sdk.config.ts",
     "build:all": "vite build && vite build --config vite.sdk.config.ts",
-    "typecheck": "tsc --noEmit",
+    "type-check": "tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {

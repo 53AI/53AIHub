@@ -95,7 +95,7 @@ export const PreviewPanel = forwardRef<PreviewPanelRef>((_, ref) => {
         name: res.data.file_name,
         mime_type: res.data.mime_type,
       };
-    } catch (error) {
+    } catch (_error) {
       return {};
     }
   };
@@ -124,7 +124,7 @@ export const PreviewPanel = forwardRef<PreviewPanelRef>((_, ref) => {
           conversation_type: ConversationType.TEST,
         });
         conversationIdRef.current = res.data.conversation_id;
-      } catch (error) {
+      } catch (_error) {
         // Ignore
       } finally {
         setConversationCreating(false);

@@ -188,7 +188,7 @@ func GetConversation(c *gin.Context) {
 // @Param keyword query string false "搜索关键词"
 // @Param agent_id query int false "智能体ID，按智能体筛选会话"
 // @Param conversation_type query int false "会话类型：0=正式会话（默认），1=调试会话"
-// @Param document_type query string false "文档类型：file=会议文档，wiki=知识库文档"
+// @Param document_type query string false "文档类型：file=会议文档，wiki=知识库文档，free=自由探讨会话（仅查询，不落库）"
 // @Param offset query int false "偏移量" default(0)
 // @Param limit query int false "每页数量" default(10)
 // @Success 200 {object} model.CommonResponse{data=ConversationResponse} "成功返回会话列表"

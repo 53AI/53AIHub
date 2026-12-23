@@ -1,4 +1,4 @@
-import { Table, Button, Tag, Tooltip, Select, Spin } from "antd";
+import { Table, Button, Tag, Tooltip, Select, Spin, message } from "antd";
 import { useEffect, useState, useRef } from "react";
 import { t } from "@/locales";
 import recordApi from "@/api/modules/record";
@@ -17,6 +17,7 @@ import {
 import { DateRangeFilter } from "@/components/Filter/date-range";
 import AskerFilter from "@/components/Filter/Asker";
 import { getLastTimeAsDay } from "@km/shared-utils";
+import { useExportTask } from "@/hooks/useExportTask";
 
 interface RecordProps {
   agentId?: string | number;
@@ -43,6 +44,7 @@ export function Record({ agentId }: RecordProps) {
     no_search_results: "---",
     quick_answers: "---",
     deep_thinking: "---",
+    web_search_count: "---",
   });
 
   const [detailedForm, setDetailedForm] = useState({
@@ -65,13 +67,38 @@ export function Record({ agentId }: RecordProps) {
   const userListRef = useRef<Record<number, string>>({});
   const [isClearIconAvailable, setIsClearIconAvailable] = useState(false);
   const [askerClearKey, setAskerClearKey] = useState(0);
+  const { exporting, startExport } = useExportTask();
+
+  // 按当前筛选条件导出全部问答数据
+  const handleExport = () => {
+    if (!tableTotal) {
+      message.info(t("search-export.no_data"));
+      return;
+    }
+    startExport({
+      type: "data",
+      agent_id: String(agentId ?? ""),
+      uid: detailedForm.uid ?? undefined,
+      filters: {
+        keyword: detailedForm.keyword || undefined,
+        thinking_mode: detailedForm.thinking_mode || undefined,
+        response_status: detailedForm.response_status || undefined,
+        knowledge_type:
+          detailedForm.knowledge_type && detailedForm.knowledge_type !== 0
+            ? String(detailedForm.knowledge_type)
+            : undefined,
+        start_date: detailedDate[0],
+        end_date: detailedDate[1],
+      },
+    });
+  };
 
   // 获取统计数据、数据统计时间
-  const loadRecordStats = async () => {
-    if (!statisticsDate || statisticsDate.length === 0) return;
+  const loadRecordStats = async (dates = statisticsDate) => {
+    if (!dates || dates.length === 0) return;
     const recordStats = await recordApi.getMessageStats({
-      start_date: Math.floor(statisticsDate[0] / 1000),
-      end_date: Math.floor(statisticsDate[1] / 1000),
+      start_date: Math.floor(dates[0] / 1000),
+      end_date: Math.floor(dates[1] / 1000),
       agent_id: agentId || undefined,
     });
     setRecordListValues({
@@ -79,6 +106,7 @@ export function Record({ agentId }: RecordProps) {
       no_search_results: recordStats.no_search_results,
       quick_answers: recordStats.quick_answers,
       deep_thinking: recordStats.deep_thinking,
+      web_search_count: recordStats.web_search_count,
     });
   };
 
@@ -180,6 +208,9 @@ export function Record({ agentId }: RecordProps) {
     }
     if (type === "deep_thinking") {
       newForm.thinking_mode = THINKING_MODE.DEEP_THINKING;
+    }
+    if (type === "web_search") {
+      newForm.knowledge_type = KNOWLEDGE_TYPE.WEB;
     }
     setDetailedForm(newForm);
     setIsCleared(true);
@@ -303,6 +334,7 @@ export function Record({ agentId }: RecordProps) {
     {
       title: t("operation"),
       key: "operation",
+      align: "right" as const,
       width: 60,
       render: (_: any, __: RecordDisplayItem, index: number) => (
         <IconAction
@@ -353,6 +385,15 @@ export function Record({ agentId }: RecordProps) {
       value: recordListValues.deep_thinking,
       unit: t("search-record.total_count_unit"),
     },
+    {
+      type: "web_search",
+      label: t("search-record.web_search_count"),
+      bg: "#E6E1FF",
+      svg: "globe",
+      tip: t("search-record.web_search_count_tip"),
+      value: recordListValues.web_search_count,
+      unit: t("search-record.total_count_unit"),
+    },
   ];
 
   return (
@@ -366,38 +407,41 @@ export function Record({ agentId }: RecordProps) {
             value={statisticsDate}
             valueFormat={(date: Date) => new Date(date).getTime()}
             onChange={(val) => {
-              setStatisticsDate(val as [number, number]);
-              loadRecordStats();
+              const newDates = val as [number, number];
+              setStatisticsDate(newDates);
+              loadRecordStats(newDates);
             }}
           />
         </div>
       </div>
-      <div className="flex gap-5 mt-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 mt-5">
         {recordListArray.map((item) => (
           <div
             key={item.type}
-            className="bg-[#FAFAFA] p-4 flex-1 rounded-md cursor-pointer hover:shadow-md"
+            className="bg-white border border-gray-100 p-4 flex flex-col rounded-xl cursor-pointer hover:shadow-lg hover:border-transparent transition-all duration-200"
             onClick={() => handleChangeRecordType(item.type)}
           >
             <div className="flex items-center">
               <div
-                className="w-10 h-10 rounded-[50%] flex justify-center items-center"
+                className="w-10 h-10 shrink-0 rounded-full flex justify-center items-center"
                 style={{ backgroundColor: item.bg }}
               >
                 <SvgIcon name={item.svg} />
               </div>
-              <span className="ml-2 mr-1 text-primary text-sm">
+              <span className="ml-2 mr-1 text-primary text-sm font-medium truncate">
                 {item.label}
               </span>
               <Tooltip title={item.tip}>
-                <span className="cursor-pointer">
+                <span className="cursor-help shrink-0">
                   <SvgIcon name="tip" color="#b6b5b5" width="12px" />
                 </span>
               </Tooltip>
             </div>
-            <div className="mt-4">
-              <span className="text-2xl font-medium mr-1">{item.value} </span>
-              <span className="text-sm">{item.unit}</span>
+            <div className="mt-4 flex items-baseline gap-1">
+              <span className="text-2xl font-semibold text-gray-900">
+                {item.value}
+              </span>
+              <span className="text-sm text-gray-500">{item.unit}</span>
             </div>
           </div>
         ))}
@@ -536,6 +580,15 @@ export function Record({ agentId }: RecordProps) {
           >
             <SvgIcon name="clear" width="16px" />
           </Button>
+          <Button
+            className="flex-none"
+            icon={<SvgIcon name="download-one" width="16px" />}
+            loading={exporting}
+            disabled={!tableTotal}
+            onClick={handleExport}
+          >
+            {t("search-export.export")}
+          </Button>
         </div>
         <Spin spinning={tableLoading}>
           <div className="flex-1 overflow-y-auto bg-white rounded-lg mt-4">
@@ -551,7 +604,6 @@ export function Record({ agentId }: RecordProps) {
                 pageSize: detailedForm.limit,
                 current:
                   Math.floor(detailedForm.offset / detailedForm.limit) + 1,
-                showSizeChanger: true,
                 showQuickJumper: true,
                 showTotal: (total) => t("table_footer_text", { total }),
                 onChange: (page, pageSize) => {

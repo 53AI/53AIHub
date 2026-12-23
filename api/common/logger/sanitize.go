@@ -107,6 +107,25 @@ func SanitizeURL(raw string) string {
 	return summarizeLogScalar(parsed.String(), 512)
 }
 
+// SanitizeQuery redacts credential-like parameters while keeping safe diagnostics.
+func SanitizeQuery(raw string) string {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return redactedLogValue
+	}
+	for key, entries := range values {
+		if isSensitiveLogKey(key) {
+			values[key] = []string{redactedLogValue}
+			continue
+		}
+		for i := range entries {
+			entries[i] = summarizeLogScalar(entries[i], 256)
+		}
+		values[key] = entries
+	}
+	return values.Encode()
+}
+
 func isSensitiveLogKey(key string) bool {
 	normalized := strings.ToLower(key)
 	replacer := strings.NewReplacer("-", "", "_", "", ".", "", " ", "")

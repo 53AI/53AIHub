@@ -15,6 +15,7 @@ import type {
 import { t } from '@/locales';
 import { getSimpleDateFormatString } from '@km/shared-utils';
 import { useRecordingFlutterPanel } from '@/stores/modules/recording-flutter-panel';
+import { ExpandSidebarButton } from '@/components/Layout/ExpandSidebarButton';
 import { EntityFormDrawer } from './components/EntityFormDrawer';
 import { MemoryKnowledgeGraph } from './components/MemoryKnowledgeGraph';
 import { MergeEntityModal } from './components/MergeEntityModal';
@@ -90,6 +91,7 @@ export function RecordingMemoryHomeView({
   description = '提取对话关键信息，沉淀各类业务记忆',
 }: RecordingMemoryHomeViewProps) {
   const [items, setItems] = useState<RecordingMemoryEntityItem[]>([])
+  const [selfPersonId, setSelfPersonId] = useState('')
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   // 类型 tab 无"全部"选项：默认选中 schema 第一个类型，schema 加载前为 null（不请求列表）
@@ -118,9 +120,6 @@ export function RecordingMemoryHomeView({
   // 列表请求 token：每次自增，写回前判当前 token 是否仍生效，旧请求丢弃。
   // 防搜索 / 翻页连续触发时后到先到覆盖。
   const loadTokenRef = useRef(0)
-
-  // 编辑打开 token：用户连点不同行的编辑时，只有最后一次点击的 setEditingEntity 生效。
-  const openTokenRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
@@ -174,31 +173,32 @@ export function RecordingMemoryHomeView({
     return () => window.clearTimeout(timer)
   }, [loadEntities, keyword])
 
+  const loadSelfIdentity = useCallback(() => {
+    if (category !== 'relation') return
+    recordingApi.getMemorySelfIdentity()
+      .then((identity) => setSelfPersonId(identity.entity_id || ''))
+      .catch(() => setSelfPersonId(''))
+  }, [category])
+
+  useEffect(loadSelfIdentity, [loadSelfIdentity])
+
   // 「查看详情」「创建」改为界面最右侧 375px Flutter Web 面板（KM-Record）承载。
   // 面板内增 / 改 / 删实时上报，关闭面板时再刷新一次兜底。
   const openFlutterPanel = useRecordingFlutterPanel((s) => s.open)
   useFlutterPanelMutation((mutation) => {
-    if (mutation.module === 'memory') loadEntities()
+    if (mutation.module === 'memory') {
+      loadEntities()
+      loadSelfIdentity()
+    }
   })
-  useFlutterPanelClosed(loadEntities)
+  useFlutterPanelClosed(() => {
+    loadEntities()
+    loadSelfIdentity()
+  })
 
   // 查看详情：打开 Flutter Web 实体详情页（Flutter 侧按 id 自行拉取，这里不再预取）。
   const openEntity = (item: RecordingMemoryEntityItem) => {
     openFlutterPanel(buildFlutterWebUrl(`/business/memory/${item.id}`))
-  }
-
-  // 从 table 行 hover 编辑按钮进入：fetch 详情后切到编辑 Drawer。
-  const openEditEntity = async (item: RecordingMemoryEntityItem) => {
-    const myToken = ++openTokenRef.current
-    try {
-      const detail = await recordingApi.getMemoryEntity(item.id)
-      if (myToken !== openTokenRef.current) return
-      setEditingEntity(detail)
-      setEditDrawerOpen(true)
-    } catch {
-      if (myToken !== openTokenRef.current) return
-      message.error('记忆详情加载失败，无法进入编辑')
-    }
   }
 
   // 创建：打开 Flutter Web 新增页，携带当前类型 tab 与 schema 分类作表单默认值。
@@ -206,12 +206,6 @@ export function RecordingMemoryHomeView({
     openFlutterPanel(
       buildFlutterWebUrl('/business/memory/add', { type: activeType ?? undefined, category }),
     )
-  }
-
-  const removeEntityFromTable = async (item: RecordingMemoryEntityItem) => {
-    await recordingApi.deleteMemoryEntity(item.id)
-    message.success(t('memory.delete_success'))
-    loadEntities()
   }
 
   // 批量删除：循环调单条删除接口（后端无批量端点），allSettled 并发后统计结果。
@@ -344,6 +338,9 @@ export function RecordingMemoryHomeView({
               >
                 {name}
               </Typography.Text>
+              {record.entity_type === 'person' && String(record.id) === selfPersonId && (
+                <Tag className="mt-0.5" color="default">{t('memory.self_person_badge')}</Tag>
+              )}
               {subtitle && (
                 <Tooltip title={subtitle}>
                   <Tag className="mt-0.5 block max-w-full overflow-hidden text-ellipsis whitespace-nowrap">
@@ -550,7 +547,11 @@ export function RecordingMemoryHomeView({
         /> */}
 
         <div className="memory-title-area">
-          <h1 className="memory-title text-2xl font-medium  text-[#333332]">{title}</h1>
+          <h1 className="memory-title flex items-center gap-2 text-2xl font-medium  text-[#333332]">
+            {/* 移动端/侧栏收起时主菜单唯一入口（组件内部自行判断显隐） */}
+            <ExpandSidebarButton className="mr-1.5" />
+            {title}
+          </h1>
           <p className="memory-desc mt-1 text-sm text-[#888994]">{description}</p>
           <Search
             mode="expanded"

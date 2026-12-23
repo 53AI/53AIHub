@@ -7,9 +7,7 @@ import { useIsSoftStyle } from "@/stores/modules/enterprise";
 import { useSkillsStore } from "@/stores/modules/skills";
 import SkillList from "./SkillList";
 
-interface MyListProps {}
-
-export function MyList({}: MyListProps = {}) {
+export function MyList() {
   const skillsStore = useSkillsStore();
   const isSoftStyle = useIsSoftStyle();
   const [keyword, setKeyword] = useState("");

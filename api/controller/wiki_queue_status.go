@@ -30,6 +30,7 @@ func NewWikiQueueStatusController(db *gorm.DB) *WikiQueueStatusController {
 // @Param space_id query int false "空间ID，可选；不传返回企业全部队列状态"
 // @Success 200 {object} model.CommonResponse{data=service.WikiQueueStatusResponse}
 // @Failure 400 {object} model.CommonResponse "企业上下文无效或空间不存在"
+// @Failure 403 {object} model.CommonResponse "无权限查看 Wiki 队列统计"
 // @Failure 500 {object} model.CommonResponse "队列状态获取失败"
 // @Router /api/wiki/queue/status [get]
 func (c *WikiQueueStatusController) GetStatus(ctx *gin.Context) {
@@ -44,6 +45,11 @@ func (c *WikiQueueStatusController) GetStatus(ctx *gin.Context) {
 		return
 	}
 	userID := config.GetUserId(ctx)
+	isAdmin := common.IsAdmin(ctx)
+	if spaceID == 0 && !isAdmin {
+		ctx.JSON(http.StatusForbidden, model.AuthFailed.ToResponse("无权查看企业 Wiki 队列统计"))
+		return
+	}
 	if spaceID > 0 {
 		var space model.Space
 		if err := c.db.WithContext(ctx.Request.Context()).Where("eid = ? AND id = ?", eid, spaceID).First(&space).Error; err != nil {
@@ -51,8 +57,18 @@ func (c *WikiQueueStatusController) GetStatus(ctx *gin.Context) {
 			return
 		}
 		// 空间维度队列状态需该空间读权限（管理员豁免，与空间 Wiki 读口径一致）。
-		if !common.IsAdmin(ctx) {
+		if !isAdmin {
 			if !requireWikiSpacePermission(ctx, eid, userID, spaceID, model.PERMISSION_PUBLIC_ONLY, "无权限查看该空间的 Wiki 队列") {
+				return
+			}
+			allowed, _, err := service.WikiSpaceStatsAccess(ctx.Request.Context(), c.db, eid, spaceID, userID, false)
+			if err != nil {
+				logger.Errorf(ctx.Request.Context(), "获取 Wiki 队列权限失败：%v", err)
+				ctx.JSON(http.StatusInternalServerError, model.SystemError.ToResponse("获取 Wiki 队列统计失败"))
+				return
+			}
+			if !allowed {
+				ctx.JSON(http.StatusForbidden, model.AuthFailed.ToResponse("无权查看该空间的 Wiki 队列统计"))
 				return
 			}
 		}

@@ -202,7 +202,9 @@ class RecordingChannel {
   }
 
   private emit(event: ChannelEventType, data: any): void {
-    this.eventHandlers.get(event)?.forEach((handler) => handler(data))
+    this.eventHandlers.get(event)?.forEach((handler) => {
+      handler(data)
+    })
   }
 
   destroy(): void {

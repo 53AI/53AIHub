@@ -359,13 +359,6 @@ export const useChatStream = () => {
       const lastMessage = messageList[messageList.length - 1]
       if (!e.event?.target || !lastMessage) return processedLength
 
-      // 调试日志
-      console.log('[useChatStream] onDownloadProgress triggered', {
-        hasTarget: !!e.event?.target,
-        response: e.event?.target?.response?.substring(0, 200),
-        lastMessageId: lastMessage?.id,
-      })
-
       if (networkSearch) {
         lastMessage.rag_temp.type = 'web_search'
       }
@@ -373,11 +366,6 @@ export const useChatStream = () => {
       const fullResponse = e.event.target.response || ''
       const newChunk = fullResponse.substring(processedLength)
       const newProcessedLength = fullResponse.length
-
-      // 调试日志
-      if (newChunk) {
-        console.log('[useChatStream] newChunk:', newChunk.substring(0, 100))
-      }
 
       // 处理解析成功的JSON数据
       const handleParsedData = (data: any) => {
@@ -460,13 +448,6 @@ export const useChatStream = () => {
           const content = data.choices?.[0]?.delta?.content
           const reasoning_content = data.choices?.[0]?.delta?.reasoning_content
 
-          // 调试日志
-          console.log('[useChatStream] parsed data:', {
-            object: data.object,
-            content: content?.substring(0, 50),
-            reasoning_content: reasoning_content?.substring(0, 50),
-          })
-
           if (content) {
             const failedTip =
               typeof window !== 'undefined' && (window as any).$t
@@ -527,7 +508,6 @@ export const useChatStream = () => {
               jsonBufferRef.current = ''
             } else {
               jsonBufferRef.current = jsonStr
-              console.log('JSON不完整，保存到缓冲区:', jsonStr.substring(0, 100))
             }
           } else {
             // 不以 'data: ' 开头，可能是JSON的后续部分
@@ -540,7 +520,6 @@ export const useChatStream = () => {
                 jsonBufferRef.current = ''
               } else {
                 jsonBufferRef.current = combinedJson
-                console.log('JSON仍不完整，继续累积:', combinedJson.substring(0, 100))
               }
             } else {
               lastMessage.error = true

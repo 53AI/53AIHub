@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,7 @@ const (
 	AgentUsageKnowledgeMap = 3 // 知识地图
 	AgentUsageWorkAI       = 4 // 工作AI
 	AgentUsageRecording    = 5 // 录音文档应用
+	AgentUsageResearch     = 6 // 定时研究智能体
 )
 
 func (a *Agent) FillBotID() {
@@ -148,11 +150,22 @@ func GetAgentByID(eid int64, agentID int64) (*Agent, error) {
 		return nil, err
 	}
 
-	// 写入缓存
 	agentCache.Store(key, agentCacheEntry{
 		agent:     &agent,
 		expiresAt: time.Now().Add(agentCacheTTL * time.Second),
 	})
+	return &agent, nil
+}
+
+// GetAgentByIDWithContext loads the current Agent state with the caller's context.
+// Unlike GetAgentByID, it intentionally bypasses the process cache so background
+// task execution observes recent disablement and configuration changes.
+func GetAgentByIDWithContext(ctx context.Context, eid int64, agentID int64) (*Agent, error) {
+	var agent Agent
+	err := DB.WithContext(ctx).Where("eid = ? AND agent_id = ?", eid, agentID).First(&agent).Error
+	if err != nil {
+		return nil, err
+	}
 	return &agent, nil
 }
 
@@ -681,6 +694,95 @@ func (a *Agent) GetWikiSearchConfig() (*WikiSearchConfig, error) {
 		return nil, err
 	}
 	return config, nil
+}
+
+// KnowledgeScopeConfig 对话型(Prompt)智能体关联的知识库/空间范围配置。
+type KnowledgeScopeConfig struct {
+	Enable       bool     `json:"enable"`
+	SpaceIDs     []string `json:"space_ids,omitempty"`
+	LibraryIDs   []string `json:"library_ids,omitempty"`
+	PublicAccess *bool    `json:"public_access,omitempty"` // 默认 true：主动公开，不受用户原知识库权限限制
+}
+
+// IsPublicAccess 返回是否对使用该智能体的成员公开检索（默认 true）。
+func (c *KnowledgeScopeConfig) IsPublicAccess() bool {
+	if c == nil || c.PublicAccess == nil {
+		return true
+	}
+	return *c.PublicAccess
+}
+
+// HasTargets 判断是否已启用且绑定了至少一个空间或知识库。
+func (c *KnowledgeScopeConfig) HasTargets() bool {
+	return c != nil && c.Enable && (len(c.SpaceIDs) > 0 || len(c.LibraryIDs) > 0)
+}
+
+func normalizeScopeIDStrings(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// GetKnowledgeScopeConfig 从 Agent Settings 中获取关联知识库范围配置。
+func (a *Agent) GetKnowledgeScopeConfig() (*KnowledgeScopeConfig, error) {
+	cfg := &KnowledgeScopeConfig{}
+	if a == nil || strings.TrimSpace(a.Settings) == "" {
+		return cfg, nil
+	}
+	var settings map[string]interface{}
+	if err := json.Unmarshal([]byte(a.Settings), &settings); err != nil {
+		return nil, err
+	}
+	raw, exists := settings["knowledge_scope_setting"]
+	if !exists || raw == nil {
+		return cfg, nil
+	}
+	rawBytes, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(rawBytes, cfg); err != nil {
+		return nil, err
+	}
+	cfg.SpaceIDs = normalizeScopeIDStrings(cfg.SpaceIDs)
+	cfg.LibraryIDs = normalizeScopeIDStrings(cfg.LibraryIDs)
+	return cfg, nil
+}
+
+// HasBoundKnowledgeScope 判断企业对话型(Prompt/Hub)智能体是否绑定了可检索的知识库/空间范围。
+// 仅企业级智能体（OwnerID==0）生效，避免个人智能体越权挂载企业库。
+func (a *Agent) HasBoundKnowledgeScope() bool {
+	if a == nil || a.AgentUsage != AgentUsageHub || a.OwnerID != AgentOwnerEnterprise {
+		return false
+	}
+	cfg, err := a.GetKnowledgeScopeConfig()
+	return err == nil && cfg.HasTargets()
+}
+
+// ShouldBypassKnowledgeUserPermission 判断是否因智能体主动公开配置而跳过单用户知识库权限过滤。
+func (a *Agent) ShouldBypassKnowledgeUserPermission() bool {
+	if !a.HasBoundKnowledgeScope() {
+		return false
+	}
+	cfg, err := a.GetKnowledgeScopeConfig()
+	return err == nil && cfg.IsPublicAccess()
 }
 
 // SkillRunConfig 技能执行配置

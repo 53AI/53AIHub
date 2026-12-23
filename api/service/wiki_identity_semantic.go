@@ -96,21 +96,6 @@ func wikiIdentityRankAliases(aliases, names []string) []string {
 	return ranked
 }
 
-func wikiIdentityNamesOverlap(a, b WikiDedupItem) bool {
-	known := make(map[string]bool)
-	for _, v := range append([]string{a.Name}, a.Aliases...) {
-		v = strings.ToLower(strings.TrimSpace(v))
-		if v != "" {
-			known[v] = true
-		}
-	}
-	for _, v := range append([]string{b.Name}, b.Aliases...) {
-		if known[strings.ToLower(strings.TrimSpace(v))] {
-			return true
-		}
-	}
-	return false
-}
 
 func wikiIdentityShortText(s string, limit int) string {
 	runes := []rune(strings.TrimSpace(s))

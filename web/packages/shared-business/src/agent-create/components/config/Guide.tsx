@@ -124,7 +124,7 @@ export function AgentGuide() {
       setUseCaseList(newCaseList)
       syncToStore(newCaseList, useSceneList)
       onCaseCancel()
-    } catch (error) {
+    } catch (_error) {
       // Validation failed
     }
   }
@@ -192,7 +192,7 @@ export function AgentGuide() {
       setUseSceneList(newSceneList)
       syncToStore(useCaseList, newSceneList)
       onSceneCancel()
-    } catch (error) {
+    } catch (_error) {
       // Validation failed
     }
   }

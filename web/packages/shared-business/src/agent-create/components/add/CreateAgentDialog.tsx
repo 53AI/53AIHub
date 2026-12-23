@@ -73,6 +73,7 @@ export function CreateAgentDialog({
   onGroupChange,
   groupOptions,
   avatarSlot,
+  defaultLogo = '',
   t: tProp
 }: CreateAgentDialogProps) {
   // Fallback translation function when t is not provided
@@ -81,14 +82,14 @@ export function CreateAgentDialog({
   const [loading, setLoading] = useState(false)
   const [selectedType, setSelectedType] = useState<number>(types[0]?.agent_type || DEFAULT_AGENT_TYPE)
   const [selectedPlatform, setSelectedPlatform] = useState<string>('')
-  const [basicInfo, setBasicInfo] = useState(INITIAL_BASIC_INFO)
+  const [basicInfo, setBasicInfo] = useState(() => ({ ...INITIAL_BASIC_INFO, logo: defaultLogo }))
   const [activeTab, setActiveTab] = useState<TabType>('thirdparty')
 
   // 重置状态
   const resetState = () => {
     setSelectedType(types[0]?.agent_type || DEFAULT_AGENT_TYPE)
     setSelectedPlatform('')
-    setBasicInfo(INITIAL_BASIC_INFO)
+    setBasicInfo({ ...INITIAL_BASIC_INFO, logo: defaultLogo })
     setActiveTab('thirdparty')
   }
 
@@ -158,11 +159,10 @@ export function CreateAgentDialog({
       if (!isBuiltinTypeAvailable) {
         setSelectedType(BACKEND_AGENT_TYPE.AGENT)
         setSelectedPlatform('')
-        setBasicInfo(INITIAL_BASIC_INFO)
+        setBasicInfo({ ...INITIAL_BASIC_INFO, logo: defaultLogo })
       }
     }
-  }, [activeTab, isBuiltinTypeAvailable, builtinAvailablePlatforms, allThirdPartyPlatforms])
-
+  }, [activeTab, isBuiltinTypeAvailable, builtinAvailablePlatforms, allThirdPartyPlatforms, defaultLogo])
   // 类型选择
   const handleTypeSelect = (type: AgentTypeOption) => {
     // 系统内置 tab 下，应用型不可选
@@ -170,13 +170,13 @@ export function CreateAgentDialog({
     if (type.disabled) return
     setSelectedType(type.agent_type)
     setSelectedPlatform('')
-    setBasicInfo(INITIAL_BASIC_INFO)
+    setBasicInfo({ ...INITIAL_BASIC_INFO, logo: defaultLogo })
   }
 
   // 平台选择
   const handlePlatformSelect = (platform: AgentPlatformOption) => {
     setSelectedPlatform(platform.value)
-    setBasicInfo(prev => ({ ...prev, logo: platform.icon }))
+    setBasicInfo(prev => ({ ...prev, logo: platform.icon || defaultLogo }))
   }
 
   // 关闭弹窗

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Collapse, Empty, Spin } from "antd";
+import { Alert, Collapse, Empty, Spin, Typography } from "antd";
 import { CloseOutlined, DownOutlined, UpOutlined } from "@ant-design/icons";
 import openclawApi from "@/api/modules/openclaw";
 import { t } from "@/locales";
@@ -452,8 +452,8 @@ export default function OpenClawPanel({
                     <SafeImage className="size-6" src={SKILL_ITEM_ICON} alt={t("openclaw.panel.skill_icon", { title })} />
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-[#3F4248]">{title}</div>
-                    {subtitle && <div className="mt-1 truncate text-xs text-[#9CA3B0]">{subtitle}</div>}
+                    <Typography.Text ellipsis={{ tooltip: title }} className="!block text-sm font-semibold text-[#3F4248]">{title}</Typography.Text>
+                    {subtitle && <Typography.Text ellipsis={{ tooltip: subtitle }} className="!block mt-1 text-xs text-[#9CA3B0]">{subtitle}</Typography.Text>}
                   </div>
                 </div>
               );

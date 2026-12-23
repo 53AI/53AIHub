@@ -24,6 +24,7 @@ export interface SpaceListRequest {
   offset: number
   limit: number
   name?: string
+  status?: number
   view?: 'admin' | 'user'
 }
 
@@ -120,4 +121,3 @@ export interface WikiKnowledgeGraphUpdateRequest {
   /** 省略或 [] 均表示全部知识库 */
   library_ids?: string[]
 }
-

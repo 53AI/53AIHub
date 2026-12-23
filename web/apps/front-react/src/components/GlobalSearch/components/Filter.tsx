@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Input, Spin, Checkbox, Tooltip, Select, Button } from "antd";
+import { Input, Spin, Checkbox, Select, Button, Typography } from "antd";
 import { SearchOutlined, CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { debounce } from "@km/shared-utils";
 import { t } from "@/locales";
@@ -68,9 +68,7 @@ function AddedItemList<T, IdType extends string | number>({
           >
             <div className="flex items-center gap-2 flex-1 min-w-0">
               <Checkbox checked={isChecked} onChange={() => onToggleCheck(id)} />
-              <Tooltip title={label}>
-                <span className="text-sm text-[#1D1E1F] truncate">{label}</span>
-              </Tooltip>
+              <Typography.Text ellipsis={{ tooltip: label }} className="text-sm text-[#1D1E1F]">{label}</Typography.Text>
             </div>
             <Button
               type="text"
@@ -207,9 +205,7 @@ function SearchInput<T, IdType extends string | number>({
                   onClick={() => handleAddItem(item)}
                 >
                   {icon && <SafeImage src={icon} letter={label} className="size-5" alt="" />}
-                  <Tooltip title={label}>
-                    <span className="flex-1 text-sm truncate">{label}</span>
-                  </Tooltip>
+                  <Typography.Text ellipsis={{ tooltip: label }} className="flex-1 text-sm">{label}</Typography.Text>
                 </div>
               );
             })

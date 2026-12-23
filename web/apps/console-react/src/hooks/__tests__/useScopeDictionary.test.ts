@@ -70,7 +70,9 @@ vi.mock('@km/shared-utils', async () => {
       listeners.get(event)?.delete(fn)
     },
     emit(event: string, ...args: any[]) {
-      listeners.get(event)?.forEach((fn) => fn(...args))
+      listeners.get(event)?.forEach((fn) => {
+        fn(...args)
+      })
     },
   }
   return {

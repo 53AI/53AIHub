@@ -13,7 +13,7 @@ import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { t } from "@/locales";
 import { SvgIcon, Search, IconAction, SafeImage } from "@km/shared-components-react";
-import { eventBus, sleep } from "@km/shared-utils";
+import { eventBus } from "@km/shared-utils";
 import { navigationApi } from "@/api/modules/navigation";
 import { transformNavigationList } from "@/api/modules/navigation/transform";
 import { NAVIGATION_TYPE, NAVIGATION_CONSTANTS } from "@/constants/navigation";
@@ -38,7 +38,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { TableProps } from "antd";
+import type { TableProps } from "antd/es/table";
 import CreateDrawer from "./CreateDrawer";
 
 const MAX_ITEMS = NAVIGATION_CONSTANTS.MAX_ITEMS;
@@ -144,11 +144,12 @@ export function NavigationPage() {
           rawData as RawNavigationItem[],
         );
 
-        // 仅当原始数据为空时才初始化默认数据（首次使用场景）
+        // 仅当列表为空时兜底触发后端默认导航初始化（正常情况已由企业初始化落库）
         if (!transformedList.length) {
           await navigationApi.init();
-          await sleep(1.5);
-          await loadNavigationData(currentKeyword, true);
+          const retryData = await navigationApi.list(params);
+          const retryList = transformNavigationList(retryData as RawNavigationItem[]);
+          setNavigationList(retryList.filter((item) => item.name.includes(currentKeyword)));
           return;
         }
 

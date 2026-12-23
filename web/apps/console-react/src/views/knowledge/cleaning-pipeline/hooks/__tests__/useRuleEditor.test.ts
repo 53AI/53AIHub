@@ -91,13 +91,6 @@ describe('createPipelineFromRule - 缩略数据处理', () => {
     expect(firstStep.run_mode).toBe('auto')
     expect(firstStep.config.engine).toBe('markitdown')
 
-    console.log('✅ 修复后的结果：', {
-      step_key: firstStep.step_key,
-      run_mode: firstStep.run_mode,
-      name: firstStep.name,
-      description: firstStep.description,
-      config: firstStep.config,
-    })
   })
 
   it('修复后的实现：完整数据保持不变', () => {
@@ -130,8 +123,6 @@ describe('createPipelineFromRule - 缩略数据处理', () => {
     expect(firstStep.name).toBe('custom_name') // 自定义值
     expect(firstStep.config.engine).toBe('custom_engine') // 自定义值
     expect(firstStep.config.custom_option).toBe(true) // 新增的自定义配置
-
-    console.log('✅ 完整数据保持不变：', firstStep)
   })
 
   it('修复后的实现：部分字段缺失时选择性补全', () => {
@@ -160,7 +151,5 @@ describe('createPipelineFromRule - 缩略数据处理', () => {
     expect(firstStep.description).toBeDefined()
     expect(firstStep.config).toBeDefined()
     expect(firstStep.config.engine).toBe('markitdown')
-
-    console.log('✅ 部分缺失选择性补全：', firstStep)
   })
 })

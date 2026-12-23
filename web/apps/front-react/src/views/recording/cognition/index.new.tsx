@@ -18,31 +18,14 @@ import { buildFlutterWebUrl } from '../components/flutter-panel/flutterUrl'
 import { useFlutterPanelClosed } from '../components/flutter-panel/useFlutterPanelClosed'
 import { useFlutterPanelMutation } from '../components/flutter-panel/useFlutterPanelMutation'
 import { getPublicPath } from '@/utils/config'
+import { ExpandSidebarButton } from '@/components/Layout/ExpandSidebarButton'
 
 import { SafeImage } from "@km/shared-components-react";import { getSimpleDateFormatString } from '@km/shared-utils'
 
-// 老板画像卡片（个人信息 / 企业信息）共用的渐变背景
-const PROFILE_CARD_BG =
-  'radial-gradient(ellipse at 15% 0%, rgba(235, 243, 255, 0.3) 0%, rgba(255,255,255,0) 30%), radial-gradient(ellipse at 40% 2%, rgba(233, 241, 255, 0.35) 0%, rgba(255,255,255,0) 35%), radial-gradient(ellipse at 68% 1%, rgba(236, 244, 255, 0.3) 0%, rgba(255,255,255,0) 28%), radial-gradient(ellipse at 92% 3%, rgba(234, 242, 255, 0.28) 0%, rgba(255,255,255,0) 25%), #ffffff'
-
-// 解析记忆内容：JSON 数组（MemoryItem[]）转纯文本，与 profile/memory 保持一致
-const parseMemoryContent = (content?: string): string => {
-  if (!content) return ''
-  try {
-    const items = JSON.parse(content)
-    if (Array.isArray(items)) {
-      return items.map((item: any) => item.fact || '').filter(Boolean).join('\n')
-    }
-  } catch {
-    // 不是 JSON，直接返回原文
-  }
-  return content
-}
-
 function CognitionRegistryPanel() {
-  const userStoreInfo = useUserStore((state) => state.info)
-  const isAdmin = useIsAdmin()
-  const enterpriseStore = useEnterpriseStore()
+  useUserStore((state) => state.info)
+  useIsAdmin()
+  useEnterpriseStore()
 
   // ---- 页面级共享状态 + 刷新协调 ----
   const [domainRegistry, setDomainRegistry] = useState<Awaited<ReturnType<typeof recordingApi.getCognitionDomains>>>([])
@@ -114,9 +97,9 @@ function CognitionRegistryPanel() {
   )
 
   // ---- 个人信息（卡片展示 + 编辑弹窗初始值） ----
-  const [profileInfo, setProfileInfo] = useState<Awaited<ReturnType<typeof memoryApi.user.get>> | null>(null)
+  const [, setProfileInfo] = useState<Awaited<ReturnType<typeof memoryApi.user.get>> | null>(null)
   const [profileOpen, setProfileOpen] = useState(false)
-  const [profileInitial, setProfileInitial] = useState<ProfileEditDraft | null>(null)
+  const [profileInitial] = useState<ProfileEditDraft | null>(null)
 
   const loadProfile = useCallback(async () => {
     try {
@@ -129,17 +112,6 @@ function CognitionRegistryPanel() {
   useEffect(() => {
     void loadProfile()
   }, [loadProfile])
-
-  const openProfileEdit = () => {
-    setProfileInitial({
-      nickname: profileInfo?.nickname || '',
-      department: profileInfo?.department || '',
-      position: profileInfo?.position || '',
-      style: profileInfo?.style || '',
-      customMemory: parseMemoryContent(profileInfo?.custom_memory || ''),
-    })
-    setProfileOpen(true)
-  }
 
   // ---- 弹窗 / 抽屉打开编排 ----
   const [pendingOpen, setPendingOpen] = useState(false)
@@ -196,7 +168,11 @@ function CognitionRegistryPanel() {
         <div className="w-full max-w-[1200px] mx-auto">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-medium  text-[#333332]">认知模型</h1>
+              <h1 className="flex items-center gap-2 text-2xl font-medium  text-[#333332]">
+                {/* 移动端/侧栏收起时主菜单唯一入口（组件内部自行判断显隐） */}
+                <ExpandSidebarButton className="mr-1.5" />
+                认知模型
+              </h1>
               <p className="mt-1 text-sm text-[#888994]">基于你最近的会议、决策和经营变化，整理出的认知范围</p>
             </div>
           </div>

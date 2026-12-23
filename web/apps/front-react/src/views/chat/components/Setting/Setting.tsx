@@ -1,3 +1,4 @@
+import { Typography } from "antd";
 import { useCallback, useState } from 'react';
 import { CloseOutlined, RightOutlined } from '@ant-design/icons';
 import type { IAgentInfo } from '@km/shared-business/chat';
@@ -93,7 +94,7 @@ function MenuItem({
       </div>
       <div className="flex-1 min-w-0">
         <div className="text-sm text-primary">{title}</div>
-        <div className="text-xs text-placeholder mt-0.5 truncate">{desc}</div>
+        <Typography.Text ellipsis={{ tooltip: desc }} className="!block text-xs text-placeholder mt-0.5">{desc}</Typography.Text>
       </div>
       <RightOutlined className="text-xs text-[#A0A7B5]" />
     </div>

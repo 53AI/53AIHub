@@ -1,3 +1,4 @@
+import { Typography } from "antd";
 /**
  * LinkChip — Sender 下方 chip 的视觉与交互原语。
  *
@@ -26,7 +27,7 @@ export function LinkChip({ icon, name, onRemove, className = "" }: LinkChipProps
         {icon}
       </div>
       <OverflowTooltip>
-        <span className="truncate">{name}</span>
+        <Typography.Text ellipsis={{ tooltip: name }}>{name}</Typography.Text>
       </OverflowTooltip>
       <div
         className="group-hover:flex hidden absolute top-1/2 right-0 -translate-y-1/2 size-4 border rounded-full bg-white items-center justify-center"

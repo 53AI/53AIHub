@@ -255,6 +255,10 @@ func renderWikiCandidateSlugsXML(candidates []wikiIngestV2Candidate) string {
 		builder.WriteString(candidate.Slug)
 		builder.WriteString(", type: ")
 		builder.WriteString(candidate.PageType)
+		if entityType := strings.TrimSpace(candidate.EntityType); entityType != "" {
+			builder.WriteString(", entity_type: ")
+			builder.WriteString(entityType)
+		}
 		builder.WriteString(", name: ")
 		builder.WriteString(fmt.Sprintf("%q", candidate.Name))
 		if len(candidate.Aliases) > 0 {
@@ -298,8 +302,14 @@ func flattenWikiDiscoveredSlugs(items []WikiDiscoveredSlug) []wikiIngestV2Candid
 			continue
 		}
 
+		pageType := normalizeWikiDiscoveredPageType(item.Type, item.Slug)
+		entityType := item.EntityType
+		if entityType == "" && pageType == model.WikiPageTypeEntity && item.Type != model.WikiPageTypeEntity {
+			entityType = item.Type // 兼容旧版引文发现将子类型直接放在 type 中
+		}
 		candidates = append(candidates, wikiIngestV2Candidate{
-			PageType:     normalizeWikiDiscoveredPageType(item.Type, item.Slug),
+			PageType:     pageType,
+			EntityType:   entityType,
 			Name:         item.Name,
 			Slug:         item.Slug,
 			Aliases:      append([]string(nil), item.Aliases...),

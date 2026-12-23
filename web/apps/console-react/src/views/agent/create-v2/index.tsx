@@ -35,12 +35,12 @@ import { subscriptionApi } from "@/api/modules/subscription"
 import { groupApi, Group } from "@/api/modules/group"
 import { isEqual } from 'lodash-es'
 import { SvgIcon } from '@km/shared-components-react'
+import PresetIconPicker from '@/components/PresetIconPicker'
 import { useEnterpriseStore } from '@/stores'
 
-/**
- * 头像上传 slot 组件
- * 需要独立组件以正确使用 useRef
- */
+const DEFAULT_AGENT_LOGO = `${img_host}/agent/workbench.png`
+
+/** 系统头像套件：预设图标 + 底色 + 原有裁剪上传 */
 function AvatarSlot({
   value,
   onChange,
@@ -48,29 +48,16 @@ function AvatarSlot({
   value: string
   onChange: (logo: string) => void
 }) {
-  const adapter = useAgentCreateAdapter()
-  const ImageUploadComponent = adapter.ImageUploadComponent
-  const imageUploadRef = useRef<{ trigger: () => void }>(null)
-
-  if (!ImageUploadComponent) return null
-
   return (
-    <div className="flex flex-col items-center gap-2">
-      <ImageUploadComponent
-        ref={imageUploadRef}
-        className="!size-[72px]"
-        value={value}
-        onChange={onChange}
-      />
-      <Button
-        className="w-[72px] text-xs"
-        onClick={() => imageUploadRef.current?.trigger()}
-      >
-        {t('change_avatar')}
-      </Button>
-    </div>
+    <PresetIconPicker
+      value={value}
+      defaultIconUrl={DEFAULT_AGENT_LOGO}
+      className="!size-[72px] rounded-lg"
+      onChange={onChange}
+    />
   )
 }
+
 // 获取默认的注册用户和内部用户分组 ID
 const getDefaultGroupIds = async () => {
   const subscriptionRes = await subscriptionApi.list({ params: { offset: 0, limit: 1000 } });
@@ -118,14 +105,6 @@ function AgentCreatePageContent() {
 
   // 获取当前平台配置
 
-  // 获取类型名称（backend_agent_type: 0=对话, 1=补全, 2=助手）
-  const getTypeName = (backendAgentType?: number) => {
-    if (backendAgentType === 0) return t('agent_type_chat_v2')
-    if (backendAgentType === 1) return t('agent_type_completion_v2')
-    if (backendAgentType === 2) return t('agent_type.assistant')
-    return '--'
-  }
-
   // 根据 agent_type 推断 backend_agent_type
   const getBackendAgentType = (agentTypeValue: string): number | undefined => {
     // 如果 agentType 为空或无效，返回 undefined
@@ -142,7 +121,6 @@ function AgentCreatePageContent() {
   // 注意：创建模式下 agentData 为空，需要使用 URL 参数 (urlTypeParam) 而非 store 中的 agentType
   // 因为 store 更新可能有延迟，第一次渲染时 agentType 可能是旧值
   const backendAgentType = agentData?.backend_agent_type ?? getBackendAgentType(urlTypeParam || agentType)
-  const typeName = getTypeName(backendAgentType)
 
   // 格式化最近保存时间
   const lastSavedAt = agentId && agentData?.updated_time
@@ -222,7 +200,7 @@ function AgentCreatePageContent() {
     setEditBasicInfo({
       name: formData.name || '',
       description: formData.description || '',
-      logo: formData.logo || '',
+      logo: formData.logo || DEFAULT_AGENT_LOGO,
     })
     setEditVisible(true)
   }, [formData.name, formData.description, formData.logo])
@@ -308,7 +286,7 @@ function AgentCreatePageContent() {
         const agentModeParam = searchParams.get('agent_mode')
         const backendAgentTypeParam = searchParams.get('backend_agent_type')
 
-        const { subscriptionGroupIds, internalGroupIds } = await getDefaultGroupIds();
+        const { subscriptionGroupIds } = await getDefaultGroupIds();
         const agentInfo = createPlatformsByType(img_host).find((item) => item.value === agentTypeFromUrl) || { label: '', icon: '' }
 
         // 加载分组选项
@@ -328,7 +306,7 @@ function AgentCreatePageContent() {
         const initialFormData = {
           ...getInitialFormData(),
           name: nameParam || agentInfo.label || 'agent',
-          logo: logoParam || agentInfo.icon || '',
+          logo: logoParam || agentInfo.icon || DEFAULT_AGENT_LOGO,
           description: descParam || '',
           group_id: groupId,
           subscription_group_ids: subscriptionGroupIds,
@@ -509,15 +487,13 @@ function AgentCreatePageContent() {
         ),
         back: true,
         onBack: handleBack,
-        titlePrefix: formData.logo ? (
+        titlePrefix: (
           <SafeImage
-            src={formData.logo}
+            src={formData.logo || DEFAULT_AGENT_LOGO}
             className="w-8 rounded"
             alt=""
-            fallback="/images/default_agent.png"
+            fallback={DEFAULT_AGENT_LOGO}
           />
-        ) : (
-          <div className="size-8 rounded" />
         ),
         description: (
           <div className="flex items-center gap-2">

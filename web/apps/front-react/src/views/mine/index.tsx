@@ -24,6 +24,7 @@ import { MineHeader } from "./components/MineHeader";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { CreateFolderModal } from "./components/CreateFolderModal";
 import { extractFileName, buildRenamePath } from "./useInlineEditLite";
+import { stripFileExt } from "@/utils/fileExt";
 import "./mine.css";
 
 // Lazy load sub-views
@@ -36,7 +37,7 @@ const SourceEditView = lazy(() => import("./components/source-edit"));
 
 export function MineView() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { isMdScreen } = useBasicLayout();
+  useBasicLayout();
   const navigationStore = useNavigationStore();
   const isSoftStyle = useIsSoftStyle();
 
@@ -86,7 +87,7 @@ export function MineView() {
   const fileUploadRef = useRef<FileUploadRef>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [fileRefreshKey, setFileRefreshKey] = useState(0);
-  const [dirRefreshKey, setDirRefreshKey] = useState(0);
+  const [dirRefreshKey] = useState(0);
   const currentPath = searchParams.get("path") || "/";
 
   // Cache for unique name generation
@@ -307,7 +308,7 @@ export function MineView() {
       newParams.set("edit", res.id);
       newParams.set("new", "true");
       setSearchParams(newParams);
-    } catch (error) {
+    } catch (_error) {
       message.error(t("mine.create_failed"));
     }
   }, [ensureLibraryId, currentPath, generateUniqueName, searchParams, setSearchParams]);
@@ -330,7 +331,7 @@ export function MineView() {
       message.success(t("mine.created"));
       setCreateFolderModalVisible(false);
       setRefreshKey((prev) => prev + 1);
-    } catch (error) {
+    } catch (_error) {
       message.error(t("mine.create_failed"));
     }
   }, [ensureLibraryId, currentPath, createFolderValue]);
@@ -398,12 +399,10 @@ export function MineView() {
         setPreviewFile((prev) => (prev ? { ...prev, isFavorite: newIsFav } : prev));
       } else if (cmd === "rename") {
         setRenamingFile(previewFile);
-        // 与列表中的重命名逻辑保持一致：去掉后缀
-        const fileExt = previewFile.file_ext || '';
-        const realExt = fileExt === 'md' ? '' : '.' + fileExt;
+        // 与列表中的重命名逻辑保持一致：去掉后缀（大小写不敏感）
         const displayName = previewFile.isfolder
           ? previewFile.name
-          : previewFile.name.replace(realExt || '.md', '');
+          : stripFileExt(previewFile.name, previewFile.file_ext);
         setRenameValue(displayName);
         setRenameModalVisible(true);
       } else if (cmd === "delete") {
@@ -418,7 +417,7 @@ export function MineView() {
               message.success(t("action.delete_success"));
               previewModifiedRef.current = true;
               handleBackToList();
-            } catch (error) {
+            } catch (_error) {
               message.error(t("mine.delete_failed"));
             }
           },
@@ -494,7 +493,7 @@ export function MineView() {
       message.success(t("mine.rename_success"));
       setRenameModalVisible(false);
       setRenamingFile(null);
-    } catch (error) {
+    } catch (_error) {
       message.error(t("mine.rename_failed"));
     }
   }, [renamingFile, renameValue]);

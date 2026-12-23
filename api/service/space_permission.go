@@ -120,12 +120,13 @@ func (s *SpacePermissionService) hasSpacePermission(userID int64, spaceID int64,
 		q = q.Where("permission >= ?", minLevel)
 	}
 
-	q = q.Where("(subject_type = ? AND subject_id = ?) OR (subject_type = ? AND subject_id = 0)",
-		model.SUBJECT_TYPE_USER, userID, model.SUBJECT_TYPE_COMPANY_ALL)
-
+	subject := "(subject_type = ? AND subject_id = ?) OR (subject_type = ? AND subject_id = 0)"
+	args := []any{model.SUBJECT_TYPE_USER, userID, model.SUBJECT_TYPE_COMPANY_ALL}
 	if len(groupIDs) > 0 {
-		q = q.Or("(subject_type = ? AND subject_id IN (?))", model.SUBJECT_TYPE_GROUP, groupIDs)
+		subject += " OR (subject_type = ? AND subject_id IN ?)"
+		args = append(args, model.SUBJECT_TYPE_GROUP, groupIDs)
 	}
+	q = q.Where("("+subject+")", args...)
 
 	if err := q.Count(&count).Error; err != nil {
 		return false, err

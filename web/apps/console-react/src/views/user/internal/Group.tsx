@@ -349,6 +349,7 @@ export function UserGroup() {
 		{
 			title: t("operation"),
 			key: "operation",
+			align: "right" as const,
 			width: 80,
 			fixed: "end",
 			render: (_: any, record: UserItem) => (
@@ -521,7 +522,6 @@ export function UserGroup() {
 									current: state.userPage,
 									pageSize: state.userPageSize,
 									total: userTableTotal,
-									showSizeChanger: true,
 									showTotal: (total) => t("table_footer_text", { total }),
 									onChange: (page, pageSize) => {
 										updateState({ userPage: page, userPageSize: pageSize });

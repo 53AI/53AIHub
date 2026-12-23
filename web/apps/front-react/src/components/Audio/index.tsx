@@ -8,6 +8,7 @@ import fileBodiesApi from '@/api/modules/file-bodies';
 import filesApi from '@/api/modules/files';
 import { SvgIcon } from '@km/shared-components-react';
 import { usePoll } from '@/hooks/usePoll';
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl';
 import { InsightContent } from './InsightContent';
 import './index.css';
 
@@ -86,6 +87,7 @@ export function parseTranscriptContent(content: string, conversationalSummary: a
 }
 
 export function AudioView({ currentFile, shouldPoll = true }: AudioViewProps) {
+  const audioUrl = useFilePreviewUrl(currentFile?.id, currentFile?.file_url);
   const audioRef = useRef<HTMLAudioElement>(null)
 
   // State
@@ -114,35 +116,6 @@ export function AudioView({ currentFile, shouldPoll = true }: AudioViewProps) {
       return {}
     }
   })
-
-  // Get speakers by sentence IDs
-  const getSpeakersBySentenceIds = useCallback((sentenceIds: number[]): { id: string; name: string }[] => {
-    const paragraphs = insightSummary.paragraphs || []
-    const conversationalSummary = insightSummary.conversational_summary || []
-
-    const speakerIds = new Set<string>()
-
-    paragraphs.forEach((para: any) => {
-      const words = para.Words || []
-      const hasMatchingSentence = words.some((word: any) =>
-        sentenceIds.includes(word.SentenceId)
-      )
-      if (hasMatchingSentence && para.SpeakerId) {
-        speakerIds.add(para.SpeakerId)
-      }
-    })
-
-    const speakers: { id: string; name: string }[] = []
-    speakerIds.forEach(id => {
-      const summary = conversationalSummary.find((s: any) => s.SpeakerId === id)
-      speakers.push({
-        id,
-        name: summary?.SpeakerName || `发言人${id}`
-      })
-    })
-
-    return speakers
-  }, [insightSummary])
 
   // Format time
   const formatTime = (seconds: number) => {
@@ -360,7 +333,7 @@ export function AudioView({ currentFile, shouldPoll = true }: AudioViewProps) {
     <div className="flex-1">
       <div className="w-4/5 mx-auto flex flex-col h-full bg-white relative">
         {/* Hidden Audio Element */}
-        <audio ref={audioRef} className="hidden" src={currentFile?.file_url ?? ''} />
+        <audio ref={audioRef} className="hidden" src={audioUrl ?? ''} />
 
         {(hasContent || shouldPoll) ? (
           <>

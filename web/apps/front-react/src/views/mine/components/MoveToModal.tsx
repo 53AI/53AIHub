@@ -35,7 +35,6 @@ export interface MoveToModalProps {
 }
 
 const ROOT_PATH = '/'
-const ROOT_KEY = 'root'
 
 // i18n fallback：保证对应 i18n key 在 CSV 未及时同步时仍能渲染合理文案
 const MOVE_TO_FALLBACK = '移动到'
@@ -46,7 +45,6 @@ const MOVE_TO_EMPTY_FALLBACK = '暂无子项'
 const MOVE_TO_NO_MATCH_FALLBACK = '无匹配目录'
 const MOVE_TO_CANNOT_FILE_FALLBACK = '不支持移动到当前类型下'
 const MOVE_TO_SEARCH_FALLBACK = '搜索'
-const MOVE_TO_NO_PERMISSION_FALLBACK = '当前用户没有操作权限'
 
 // 文件行默认 icon 解析：复用 formatFileInfo 与 uploaded 外层保持一致
 const defaultResolveFileIcon = (node: TreeNode): string => formatFileInfo(node.name, false).icon

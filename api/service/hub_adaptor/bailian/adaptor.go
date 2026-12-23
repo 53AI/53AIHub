@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/config"
 	db_model "github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/hub_adaptor/custom"
 	"github.com/53AI/53AIHub/service/hub_adaptor/openai"
@@ -89,7 +90,7 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 
 	// 原有的 chat 转换逻辑
 	request.User = a.meta.Config.UserID
-	bailianRequest := ConvertRequest(*request, a.meta, a.CustomConfig)
+	bailianRequest := ConvertRequest(*request, a.meta, a.CustomConfig, config.GetEID(c))
 	if a.meta.IsStream {
 		bailianRequest.Parameters.IncrementalOutput = true
 	}
@@ -111,7 +112,7 @@ func (a *Adaptor) IsRerankRequest(c *gin.Context, request *model.GeneralOpenAIRe
 	return false
 }
 
-func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, customConfig *custom.CustomConfig) *Request {
+func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, customConfig *custom.CustomConfig, eid int64) *Request {
 	var Prompt string
 	var ImageList []string
 	// var SessionFileIds []string
@@ -137,7 +138,7 @@ func ConvertRequest(textRequest model.GeneralOpenAIRequest, meta *meta.Meta, cus
 					continue
 				}
 
-				uoloadFile := contentObj.GetUploadFile()
+				uoloadFile := contentObj.GetUploadFile(eid)
 				if uoloadFile == nil {
 					logger.SysError("file not found")
 					continue

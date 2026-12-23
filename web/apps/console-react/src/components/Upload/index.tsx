@@ -63,8 +63,8 @@ export const Upload = forwardRef<UploadRef, UploadComponentProps>(
   ) => {
     const t = (window as any).$t || ((key: string, params?: any) => key);
     const uploadRef = useRef<any>(null);
-    const [fileList, setFileList] = useState<UploadFile[]>([]);
-    const [uploadingCount, setUploadingCount] = useState(0);
+    const [, setFileList] = useState<UploadFile[]>([]);
+    const [, setUploadingCount] = useState(0);
     const firstTypeRef = useRef<string>("");
 
     const validateFile = (file: File): boolean => {

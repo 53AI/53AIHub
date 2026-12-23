@@ -335,7 +335,6 @@ func logHelper(ctx context.Context, level loggerLevel, msg string) {
 			fields = append(fields, zap.String("request_id", requestID))
 		}
 	}
-
 	switch level {
 	case loggerDEBUG:
 		l.Debug(msg, fields...)

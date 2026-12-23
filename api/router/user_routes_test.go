@@ -73,7 +73,6 @@ func TestUserManagementRoutesRequireAdmin(t *testing.T) {
 		{http.MethodGet, "/api/users/admin"},
 		{http.MethodPost, "/api/users/internal/batch"},
 		{http.MethodPut, "/api/users/register/to/internal"},
-		{http.MethodGet, "/api/users/internal"},
 		{http.MethodPut, "/api/users/internal/9001"},
 		{http.MethodGet, "/api/users/organization"},
 		{http.MethodPut, "/api/users/9001"},
@@ -96,6 +95,16 @@ func TestUserManagementRoutesRequireAdmin(t *testing.T) {
 					route.method, route.path, recorder.Code, recorder.Body.String())
 			}
 		})
+	}
+
+	// Internal 0.5.8 allows internal members (not regular common users) to read the directory.
+	request := httptest.NewRequest(http.MethodGet, "/api/users/internal", nil)
+	request.Header.Set("Authorization", "Bearer "+commonToken)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("regular common user GET /api/users/internal: status=%d body=%s, want 403",
+			recorder.Code, recorder.Body.String())
 	}
 }
 

@@ -105,14 +105,16 @@ export interface RecordingItem {
   status: string;
 }
 
-/** 录音文件转换状态枚举 */
-export enum RecordingStatus {
-  NORMAL = "normal",
-  PENDING = "pending",
-  CONVERTING = "converting",
-  FAILED = "failed",
-  INACTIVE = "inactive",
-}
+/** 录音文件转换状态 */
+export const RecordingStatus = {
+  NORMAL: "normal",
+  PENDING: "pending",
+  CONVERTING: "converting",
+  FAILED: "failed",
+  INACTIVE: "inactive",
+} as const;
+
+export type RecordingStatus = (typeof RecordingStatus)[keyof typeof RecordingStatus];
 
 /** 录音列表请求参数 */
 export interface RecordingListRequest {

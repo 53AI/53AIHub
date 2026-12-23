@@ -137,7 +137,10 @@ export const getLastTimeAsMonth = (
   timeOfDay?: 'start' | 'end'
 ): string => {
   const date = new Date()
-  date.setMonth(date.getMonth() - month)
+  const day = date.getDate()
+  date.setMonth(date.getMonth() - month, 1)
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
+  date.setDate(Math.min(day, lastDay))
   if (timeOfDay === 'start') {
     date.setHours(0, 0, 0, 0)
   } else if (timeOfDay === 'end') {
@@ -177,8 +180,7 @@ export const getCurrentQuarter = (
   timeOfDay?: 'start' | 'end'
 ): string => {
   const date = new Date()
-  date.setMonth(Math.floor(date.getMonth() / 3) * 3)
-  date.setDate(1)
+  date.setMonth(Math.floor(date.getMonth() / 3) * 3, 1)
   if (timeOfDay === 'start') {
     date.setHours(0, 0, 0, 0)
   } else if (timeOfDay === 'end') {
@@ -198,8 +200,7 @@ export const getCurrentYear = (
   timeOfDay?: 'start' | 'end'
 ): string => {
   const date = new Date()
-  date.setMonth(0)
-  date.setDate(1)
+  date.setMonth(0, 1)
   if (timeOfDay === 'start') {
     date.setHours(0, 0, 0, 0)
   } else if (timeOfDay === 'end') {

@@ -3,6 +3,7 @@ import { handleError } from '../../errorHandler'
 import type {
   WikiDocumentQueueParams,
   WikiDocumentQueueResponse,
+  WikiDocumentQueueCountResponse,
   WikiDocumentPagesResponse,
   WikiCategory,
   WikiCategoryListResponse,
@@ -117,6 +118,10 @@ export const wikiApi = {
     return request.get('/api/wiki/queue/documents', { params }).then((res) => res.data).catch(handleError)
   },
 
+  queueDocumentCount(params: { space_id: string; library_id?: string; keyword?: string; refresh?: boolean }): Promise<WikiDocumentQueueCountResponse> {
+    return request.get('/api/wiki/queue/documents/count', { params }).then((res) => res.data).catch(handleError)
+  },
+
   documentPages(fileId: string, params: { space_id: string; page: number; size: number }): Promise<WikiDocumentPagesResponse> {
     return request.get(`/api/wiki/queue/documents/${fileId}/pages`, { params }).then((res) => res.data).catch(handleError)
   },
@@ -227,4 +232,4 @@ export type {
   WikiVersionsListResponse,
 } from './types'
 
-export type { WikiDocumentStatus, WikiDocumentQueueItem, WikiDocumentQueueParams, WikiDocumentQueueResponse, WikiDocumentPageItem, WikiDocumentPagesResponse } from './types'
+export type { WikiDocumentStatus, WikiDocumentQueueItem, WikiDocumentQueueParams, WikiDocumentQueueResponse, WikiDocumentQueueCountResponse, WikiDocumentPageItem, WikiDocumentPagesResponse } from './types'

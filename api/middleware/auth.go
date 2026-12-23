@@ -76,6 +76,15 @@ func authRequestContext(ctxs []context.Context) context.Context {
 }
 
 func UserTokenAuth(role int64) func(c *gin.Context) {
+	return userTokenAuth(role, 0)
+}
+
+// InternalUserDirectoryAuth allows internal members and enterprise admins to read the directory.
+func InternalUserDirectoryAuth() func(c *gin.Context) {
+	return userTokenAuth(model.RoleCommonUser, model.UserTypeInternal)
+}
+
+func userTokenAuth(role int64, requiredUserType int) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		token := c.Request.Header.Get("Authorization")
 		token = strings.Replace(token, "Bearer ", "", 1)
@@ -107,6 +116,12 @@ func UserTokenAuth(role int64) func(c *gin.Context) {
 				c.JSON(http.StatusUnauthorized, model.UnauthorizedError.ToResponse(nil))
 			}
 
+			c.Abort()
+			return
+		}
+
+		if requiredUserType > 0 && user.Type != requiredUserType && !model.IsAdmin(user.Role) {
+			c.JSON(http.StatusForbidden, model.ForbiddenError.ToResponse(nil))
 			c.Abort()
 			return
 		}

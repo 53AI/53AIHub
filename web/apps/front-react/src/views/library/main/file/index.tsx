@@ -17,6 +17,8 @@ import {
   useInlineEdit,
 } from "../../composables/useInlineEdit";
 import { CatalogRefContext, useFileViewFullscreen } from "../index";
+import { SidePanel } from "@km/shared-components-react";
+import { PANEL_OVERLAY_BREAKPOINT } from "../panelBreakpoint";
 import agentsApi from "@/api/modules/agents";
 import { AGENT_USAGES } from "@/constants/agent";
 import { FullscreenToggle } from "@/components/FullscreenToggle";
@@ -34,7 +36,6 @@ interface FileViewState {
 export function LibraryFileView() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { id, fid } = useParams<{ id: string; fid: string }>();
   const catalogRef = useContext(CatalogRefContext);
 
   const [state, setState] = useState<FileViewState>({
@@ -53,9 +54,9 @@ export function LibraryFileView() {
   } = useInlineEdit();
 
   // Subscribe to store state correctly using selectors
-  const files = useLibraryStore((state) => state.files);
-  const currentFileId = useLibraryStore((state) => state.currentFileId);
-  const currentFile = files.find((item) => item.id === currentFileId);
+  // 走 store getter：深链接直达的文件可能不在按层加载的 files 中，
+  // getter 会优先读详情缓存，避免标题栏与内容区整块空白。
+  const currentFile = useLibraryStore((state) => state.currentFile());
   const assistantVisible = useLibraryStore((state) => state.assistantVisible);
   const setAssistantVisible = useLibraryStore((state) => state.setAssistantVisible);
 
@@ -237,14 +238,22 @@ export function LibraryFileView() {
               </div>
             )}
 
-            {state.showPermission && (
+            <SidePanel
+              side="right"
+              width={320}
+              open={state.showPermission}
+              overlayBreakpoint={PANEL_OVERLAY_BREAKPOINT}
+              onClose={() =>
+                setState((s) => ({ ...s, showPermission: false }))
+              }
+            >
               <PermissionSetting
-                className="w-[320px] flex-none border-l"
+                className="h-full w-full border-l"
                 onClose={() =>
                   setState((s) => ({ ...s, showPermission: false }))
                 }
               />
-            )}
+            </SidePanel>
           </div>
         )}
       </div>

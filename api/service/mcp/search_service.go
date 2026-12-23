@@ -224,8 +224,28 @@ func (s *SearchService) searchFileNameByDatabase(eid, userID int64, req *FileNam
 		for i, fileID := range recentFileIDs {
 			rankMap[fileID] = i
 		}
+		files = sortFilesByTitleHitThenRank(files, rankMap, req.Query)
+		if offset >= len(files) {
+			files = []model.File{}
+		} else {
+			end := offset + size
+			if end > len(files) {
+				end = len(files)
+			}
+			files = files[offset:end]
+		}
+	} else {
+		// 先取全部命中，再按「标题命中优先、组内按更新时间」稳定排序，最后在 Go 侧分页。
+		// 避免用方言相关的 SQL 截取 basename，兼容 MySQL/PostgreSQL/SQLite。
+		if err := query.Order("updated_time DESC").Find(&files).Error; err != nil {
+			return nil, fmt.Errorf("数据库搜索失败: %v", err)
+		}
 		sort.SliceStable(files, func(i, j int) bool {
-			return rankMap[files[i].ID] < rankMap[files[j].ID]
+			hi, hj := fileHitsTitle(files[i], req.Query), fileHitsTitle(files[j], req.Query)
+			if hi != hj {
+				return hi
+			}
+			return files[i].UpdatedTime > files[j].UpdatedTime
 		})
 		if offset >= len(files) {
 			files = []model.File{}
@@ -236,8 +256,6 @@ func (s *SearchService) searchFileNameByDatabase(eid, userID int64, req *FileNam
 			}
 			files = files[offset:end]
 		}
-	} else if err := query.Order("updated_time DESC").Offset(offset).Limit(size).Find(&files).Error; err != nil {
-		return nil, fmt.Errorf("数据库搜索失败: %v", err)
 	}
 
 	results := make([]es.FileNameSearchResult, 0, len(files))

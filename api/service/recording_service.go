@@ -311,8 +311,8 @@ func (s *RecordingService) RecoverPendingFinalizingJobs(ctx context.Context) (in
 	return s.finalizeSvc.RecoverPendingFinalizingJobs(ctx)
 }
 
-func (s *RecordingService) RequestFinalize(ctx context.Context, userID int64, jobID int64) (*model.RecordingJob, error) {
-	return s.finalizeSvc.RequestFinalize(ctx, userID, jobID)
+func (s *RecordingService) RequestFinalize(ctx context.Context, userID int64, jobID int64, clientTranscriptJSON ...string) (*model.RecordingJob, error) {
+	return s.finalizeSvc.RequestFinalize(ctx, userID, jobID, clientTranscriptJSON...)
 }
 
 func (s *RecordingService) CompleteFinalize(ctx context.Context, userID int64, jobID int64) (*model.File, error) {

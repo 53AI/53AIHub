@@ -1076,7 +1076,7 @@ func detectSingleTopFolder(files []*zip.File) string {
 	seenRootFile := false
 
 	for _, file := range files {
-		if file == nil {
+		if file == nil || file.FileInfo().IsDir() {
 			continue
 		}
 		entryName := strings.ReplaceAll(strings.TrimSpace(file.Name), "\\", "/")

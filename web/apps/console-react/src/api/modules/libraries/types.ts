@@ -22,7 +22,10 @@ export interface LibraryListResponse {
 }
 
 export interface LibraryListRequest {
-  space_id: string
+  space_id?: string
+  view?: 'user' | 'admin'
+  status?: number
+  with_file_count?: number
   offset: number
   limit: number
   keyword?: string
@@ -39,4 +42,3 @@ export interface LibraryDisplayItem extends Omit<LibraryItem, 'created_time' | '
   created_time: string
   updated_time: string
 }
-

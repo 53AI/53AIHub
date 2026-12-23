@@ -11,17 +11,15 @@ import { GroupTabs, type GroupTabsRef } from "@/components/GroupTabs";
 import { GROUP_TYPE } from "@/constants/group";
 import { eventBus } from "@km/shared-utils";
 import { t } from "@/locales";
-import { api_host } from "@/utils/config";
 import { useListState, useScopeDictionary } from "@/hooks";
 import ScopeDisplay from "@/components/ScopeDisplay";
 import { PromptBasicInfo, type PromptBasicInfoRef } from "./create/components/PromptBasicInfo";
-
-const DEFAULT_LOGO = `${api_host}/api/images/prompt/logo.png`;
+import { DEFAULT_PROMPT_LOGO } from "./constants";
 
 const DEFAULT_CREATE_FORM = {
   name: "",
   description: "",
-  logo: DEFAULT_LOGO,
+  logo: DEFAULT_PROMPT_LOGO,
   group_ids: [] as number[],
 };
 
@@ -108,7 +106,7 @@ export function PromptPage() {
         item.group_ids = item.group_ids || [];
         item.group_names = [];
         item.scopes = item.scopes || [];
-        item.logo = item.logo || DEFAULT_LOGO;
+        item.logo = item.logo || DEFAULT_PROMPT_LOGO;
         item.group_ids.forEach((id: number) => {
           if (groupOpts[id]) item.group_names.push(groupOpts[id]);
         });
@@ -376,7 +374,6 @@ export function PromptPage() {
           current: filterForm.page,
           pageSize: filterForm.pageSize,
           total: tableTotal,
-          showSizeChanger: true,
           showTotal: (total) => t("table_footer_text", { total }),
         }}
         onChange={handleTableChange}

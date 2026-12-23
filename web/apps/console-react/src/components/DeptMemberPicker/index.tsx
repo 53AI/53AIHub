@@ -76,6 +76,49 @@ interface TreeNode {
   group_name?: string;
 }
 
+/**
+ * 把成员挂到部门树对应节点下。
+ *
+ * 兜底：成员的 dept_id_list 若与树中任何部门都不匹配（例如成员部门来自另一个
+ * 同步来源、部门被删除、或被权限过滤），原 findData 会把它静默丢弃，导致该
+ * 成员在选择器里完全消失。这里把这些“孤儿成员”回退挂到根节点(did=0)，保证
+ * 列表数据里的每个成员都能被看到、被选中。
+ *
+ * 既有行为保持不变：dept_id_list 为空的成员挂根节点；命中多个部门的成员挂到
+ * 所有匹配节点。
+ */
+function buildTreeWithUsers(deptTree: TreeNode[], users: TreeNode[]): TreeNode[] {
+  const deptDidSet = new Set<number>();
+  const collectDid = (nodes: TreeNode[]) => {
+    nodes.forEach((node) => {
+      if (typeof node.did === "number") deptDidSet.add(node.did);
+      if (node.children) collectDid(node.children);
+    });
+  };
+  collectDid(deptTree);
+
+  const attach = (node: TreeNode): TreeNode => {
+    const children = (node.children || []).map((child) => attach(child));
+    users.forEach((user) => {
+      const deptIdList = user.dept_id_list || [];
+      // 成员的所有部门都不在这棵树上 → 视为孤儿，挂到根节点
+      const isOrphan =
+        deptIdList.length > 0 &&
+        !deptIdList.some((did) => deptDidSet.has(did));
+      const shouldAttach =
+        deptIdList.includes(node.did as number) ||
+        (!deptIdList.length && node.did === 0) ||
+        (isOrphan && node.did === 0);
+      if (shouldAttach) {
+        children.push(JSON.parse(JSON.stringify(user)));
+      }
+    });
+    return { ...node, children };
+  };
+
+  return deptTree.map((node) => attach(node));
+}
+
 function DeptMemberPickerInner(
   props: DeptMemberPickerProps,
   ref: React.ForwardedRef<DeptMemberPickerRef>,
@@ -113,7 +156,7 @@ function DeptMemberPickerInner(
   );
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [rootData, setRootData] = useState<TreeNode>({} as TreeNode);
+  const [, setRootData] = useState<TreeNode>({} as TreeNode);
   const [visibleCount, setVisibleCount] = useState<number | null>(null); // null 表示未检测，显示全部
   const ulRef = useRef<HTMLUListElement>(null);
 
@@ -158,7 +201,9 @@ function DeptMemberPickerInner(
   // unmount 时清理所有 in-flight timers
   useEffect(() => {
     return () => {
-      pendingTimersRef.current.forEach((id) => clearTimeout(id));
+      pendingTimersRef.current.forEach((id) => {
+        clearTimeout(id);
+      });
       pendingTimersRef.current.clear();
     };
   }, []);
@@ -328,18 +373,8 @@ function DeptMemberPickerInner(
         try {
           const dict = await fetchDictionary();
 
-          // 构建包含用户的树（复用现有的 buildTreeWithUsers 逻辑）
-          const findData = (data: any = {}): TreeNode => {
-            const children = (data.children || []).map((item: any) => findData(item));
-            dict.users.forEach((item: any) => {
-              const deptIdList = item.dept_id_list || [];
-              if (deptIdList.includes(data.did) || (!deptIdList.length && data.did === 0)) {
-                children.push(JSON.parse(JSON.stringify(item)));
-              }
-            });
-            return { ...data, children };
-          };
-          const treeWithUsers = dict.deptTree.map((item: any) => findData(item));
+          // 构建包含用户的树（孤儿成员回退挂到根节点，见 buildTreeWithUsers）
+          const treeWithUsers = buildTreeWithUsers(dict.deptTree, dict.users);
           setTreeData(treeWithUsers);
           setGroupData(dict.groups);
           setRootData(dict.deptTree[0] || {});
@@ -430,23 +465,7 @@ function DeptMemberPickerInner(
         const users = ["general", "user"].includes(type) ? dict.users : [];
 
         if (["general", "user"].includes(type) && users.length) {
-          const findData = (data: any = {}): TreeNode => {
-            const children = (data.children || []).map((item: any) =>
-              findData(item),
-            );
-            users.forEach((item: any) => {
-              const deptIdList = item.dept_id_list || [];
-              if (
-                deptIdList.includes(data.did) ||
-                (!deptIdList.length && data.did === 0)
-              ) {
-                children.push(JSON.parse(JSON.stringify(item)));
-              }
-            });
-            return { ...data, children };
-          };
-
-          setTreeData(dict.deptTree.map((item: any) => findData(item)));
+          setTreeData(buildTreeWithUsers(dict.deptTree, users));
         } else {
           // department 模式(或 general/user 无成员数据时)直接使用部门树
           // 修复: 此前缺少该分支, type="department" 时 treeData 永远为 [],
@@ -495,7 +514,9 @@ function DeptMemberPickerInner(
     }
     return () => {
       // deps 变化时清理 in-flight timer
-      pendingTimersRef.current.forEach((id) => clearTimeout(id));
+      pendingTimersRef.current.forEach((id) => {
+        clearTimeout(id);
+      });
       pendingTimersRef.current.clear();
     };
   }, [isScopeMode, defaultFirstValue, treeData.length, simpleValue]);
@@ -704,11 +725,6 @@ function DeptMemberPickerInner(
   // 移除选中项
   const handleRemove = (item: DeptMemberPickerValue) => {
     setSelectedValue(selectedValue.filter((i) => i.value !== item.value));
-  };
-
-  // 清空 - 与 Vue 的 handleClear 一致
-  const handleClear = () => {
-    setModelValue({ value: [] });
   };
 
   // 确认

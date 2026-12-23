@@ -15,7 +15,7 @@ import {
   useLocation,
   useSearchParams,
 } from "react-router-dom";
-import { Avatar, Skeleton, Spin, message } from "antd";
+import { Avatar, Skeleton, Spin, Typography, message } from "antd";
 import { SvgIcon, SafeImage } from "@km/shared-components-react";
 import { useLibraryStore } from "@/stores/modules/library";
 import { useUserStore } from "@/stores/modules/user";
@@ -28,6 +28,7 @@ import { FileUpload } from "./components/file-upload";
 import { ApplyDialog, type ApplyDialogRef } from "../components/apply";
 import { MoreDropdown } from "@/components/MoreDropdown";
 import { ProfileModal } from "@/views/profile";
+import { RecordingFloat } from "@/components/RecordingFloat";
 import { PERMISSION_TYPE } from "@/components/KMPermission/constant";
 import { LibraryPermission } from "../components/permission";
 import { eventBus, copyToClip } from "@km/shared-utils";
@@ -84,7 +85,7 @@ export function LibraryMainView() {
   const enterpriseStore = useEnterpriseStore();
   const isSoftStyle = useIsSoftStyle();
   const navigationStore = useNavigationStore();
-  const { isDevEnv } = useEnv();
+  useEnv();
 
   // Use selectors for reactive updates
   const assistantExpanded = useLibraryStore((state) => state.assistantExpanded);
@@ -166,7 +167,8 @@ export function LibraryMainView() {
     try {
       const store = useLibraryStore.getState();
       await store.setLibraryId(id);
-      await store.loadFilesAll();
+      // 目录树按层懒加载：进入知识库只拉根层，展开目录时再取子项
+      await store.loadDir("/");
     } finally {
       setLoading(false);
     }
@@ -610,9 +612,14 @@ export function LibraryMainView() {
                         className="border border-white"
                       />
                       <div className="flex-1 overflow-hidden cursor-pointer">
-                        <div className="text-sm font-medium text-[#1D1E1F] truncate">
+                        <Typography.Text
+                          ellipsis={{
+                            tooltip: userStore.info.nickname || userStore.info.username,
+                          }}
+                          className="!block text-sm font-medium text-[#1D1E1F]"
+                        >
                           {userStore.info.nickname || userStore.info.username}
-                        </div>
+                        </Typography.Text>
                         <div className="text-xs text-[#999999] truncate">
                           {enterpriseStore.display_name}
                         </div>
@@ -654,6 +661,9 @@ export function LibraryMainView() {
 
             {/* 权限申请对话框 */}
             <ApplyDialog ref={applyRef} onSubmit={handleApplySubmit} />
+
+            {/* 录音浮层 */}
+            <RecordingFloat />
           </div>
         </div>
 

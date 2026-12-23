@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/53AI/53AIHub/common"
-	"github.com/53AI/53AIHub/common/keystone"
 	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/model"
 	rag "github.com/53AI/53AIHub/service/rag"
@@ -419,19 +418,6 @@ func (s *RecordingAdminService) CreateFileSummary(ctx context.Context, fileID, t
 	// 异步生成总结内容，回填数据
 	go s.fillSummaryContent(context.Background(), summary, config, template)
 
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskCreated(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("recording-summary-%d-%d", fileID, templateID),
-			TaskType:       "RECORDING_PIPELINE",
-			StageKey:       "custom_template_summary",
-			ServiceKey:     "recording-pipeline",
-			StartedAt:      time.Now().UTC(),
-			Metadata: map[string]string{
-				"fileId":     strconv.FormatInt(fileID, 10),
-				"templateId": strconv.FormatInt(templateID, 10),
-			},
-		})
-	}
 	return summary, nil
 }
 
@@ -450,17 +436,7 @@ func (s *RecordingAdminService) fillSummaryContent(ctx context.Context, summary 
 	})
 	if err != nil {
 		logger.Errorf(ctx, "【总结】转写压缩失败 summaryID=%d err=%v", summary.ID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-summary-%d-%d", summary.FileID, summary.TemplateID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "custom_template_summary",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "TEMPLATE_SUMMARY_FAILED",
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		summary.Status = "failed"
 		model.UpdateRecordingFileSummary(summary)
 		return
@@ -469,17 +445,7 @@ func (s *RecordingAdminService) fillSummaryContent(ctx context.Context, summary 
 	channel, err := model.GetChannelByID(config.InferenceModelID)
 	if err != nil {
 		logger.Errorf(ctx, "【总结】推理模型渠道不存在 summaryID=%d err=%v", summary.ID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-summary-%d-%d", summary.FileID, summary.TemplateID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "custom_template_summary",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "TEMPLATE_SUMMARY_FAILED",
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		summary.Status = "failed"
 		model.UpdateRecordingFileSummary(summary)
 		return
@@ -506,33 +472,14 @@ func (s *RecordingAdminService) fillSummaryContent(ctx context.Context, summary 
 	summaryResult, err, _ := generator.TestChannel(ctxTimeout, channel, request)
 	if err != nil {
 		logger.Errorf(ctx, "【总结】调用推理模型生成失败 summaryID=%d err=%v", summary.ID, err)
-		if client := keystone.GlobalClient; client != nil {
-			client.ReportTaskStageCompleted(keystone.TaskEvent{
-				ExternalTaskID: fmt.Sprintf("recording-summary-%d-%d", summary.FileID, summary.TemplateID),
-				TaskType:       "RECORDING_PIPELINE",
-				StageKey:       "custom_template_summary",
-				StageStatus:    keystone.TaskStatusFailed,
-				FailureCode:    "TEMPLATE_SUMMARY_FAILED",
-				ServiceKey:     "recording-pipeline",
-				FinishedAt:     time.Now().UTC(),
-			})
-		}
+
 		summary.Status = "failed"
 		model.UpdateRecordingFileSummary(summary)
 		return
 	}
 
 	summary.SummaryContent = model.LongText(summaryResult)
-	if client := keystone.GlobalClient; client != nil {
-		client.ReportTaskStageCompleted(keystone.TaskEvent{
-			ExternalTaskID: fmt.Sprintf("recording-summary-%d-%d", summary.FileID, summary.TemplateID),
-			TaskType:       "RECORDING_PIPELINE",
-			StageKey:       "custom_template_summary",
-			StageStatus:    keystone.TaskStatusSucceeded,
-			ServiceKey:     "recording-pipeline",
-			FinishedAt:     time.Now().UTC(),
-		})
-	}
+
 	summary.Status = "completed"
 	if err := model.UpdateRecordingFileSummary(summary); err != nil {
 		logger.Errorf(ctx, "【总结】保存结果失败 summaryID=%d err=%v", summary.ID, err)
@@ -591,8 +538,9 @@ func (s *RecordingAdminService) ListFileSummaries(ctx context.Context, fileID in
 	return result, nil
 }
 
-// DeleteFileSummary deletes a file summary.
-func (s *RecordingAdminService) DeleteFileSummary(ctx context.Context, summaryID int64) error {
+// DeleteFileSummary 删除文件总结。userID>0 时要求调用者对该录音文件有编辑权限；
+// userID=0 表示管理员调用，跳过创建者校验（管理员接口已有独立鉴权）。
+func (s *RecordingAdminService) DeleteFileSummary(ctx context.Context, userID, summaryID int64) error {
 	summary, err := model.GetRecordingFileSummaryByID(summaryID)
 	if err != nil {
 		return fmt.Errorf("总结记录不存在: %w", err)
@@ -601,11 +549,13 @@ func (s *RecordingAdminService) DeleteFileSummary(ctx context.Context, summaryID
 		return fmt.Errorf("系统转写记录不能作为总结删除")
 	}
 
-	file, err := model.GetFileByID(s.eid, summary.FileID)
-	if err != nil {
-		return fmt.Errorf("文件不存在或无权操作: %w", err)
+	if userID > 0 {
+		if _, err := GetAccessibleRecordingFile(ctx, s.eid, userID, summary.FileID, true); err != nil {
+			return err
+		}
+	} else if _, err := model.GetFileByID(s.eid, summary.FileID); err != nil {
+		return fmt.Errorf("文件不存在: %w", err)
 	}
-	_ = file
 
 	return model.DeleteRecordingFileSummary(summaryID)
 }

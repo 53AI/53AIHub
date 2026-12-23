@@ -131,6 +131,12 @@ func (s *ActionRuntimeService) PreviewInsightActionOpportunities(ctx context.Con
 		}
 		return nil, err
 	}
+	// 预览要对齐真实行动的发言人上下文，但禁止触发历史快照落库。
+
+	background.MaterialContext, err = recordingActionMaterialContext(ctx, eid, userID, file, background.MaterialContext, false)
+	if err != nil {
+		return nil, err
+	}
 	version := ""
 	if file.InsightGeneration > 0 {
 		version = strconv.FormatInt(file.InsightGeneration, 10)
@@ -143,13 +149,15 @@ func (s *ActionRuntimeService) PreviewInsightActionOpportunities(ctx context.Con
 		SourceType: ActionOpportunitySourceInsight, SourceID: insightIdentity.CanonicalID,
 		SourceInsightID: insightIdentity.CanonicalID, SourceMeetingID: meetingIdentity.CanonicalID,
 		InsightGeneration: file.InsightGeneration, InsightSummary: insight, MaterialContext: background.MaterialContext,
-		SourceRefs: sourceRefs,
+
+		ContextOnly: actionOpportunityPersonalizationContextForMeeting(ctx, eid, userID, file.ID, *background),
+		SourceRefs:  sourceRefs,
 		EvidenceRefs: []actionsystem.EvidenceRef{
 			{SourceType: model.SourceTypeInsight, SourceID: insightIdentity.CanonicalID, Excerpt: truncateActionText(insight, maxOpportunityExcerpt)},
 			{SourceType: model.SourceTypeMeeting, SourceID: meetingIdentity.CanonicalID, Excerpt: truncateActionText(background.MaterialContext, maxOpportunityExcerpt)},
 		},
 	}
-	sum := sha256.Sum256([]byte(input.InsightSummary + "\x00" + input.MaterialContext + "\x00" + input.SourceInsightID + "\x00" + input.SourceMeetingID))
+	sum := sha256.Sum256([]byte(input.InsightSummary + "\x00" + input.MaterialContext + "\x00" + input.ContextOnly + "\x00" + input.SourceInsightID + "\x00" + input.SourceMeetingID))
 	result := &ActionOpportunityPreviewResult{
 		InsightGeneration: file.InsightGeneration, InputHash: hex.EncodeToString(sum[:]),
 		ModelName: cfg.InferenceModelName, Existing: []*ActionOpportunityView{},

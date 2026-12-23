@@ -9,6 +9,7 @@ import {
   Dropdown,
   Image,
   Tooltip,
+  Typography,
 } from "antd";
 import {
   CloseOutlined,
@@ -28,9 +29,10 @@ import {
   RESOURCE_TYPE,
 } from "@/components/KMPermission/constant";
 import type { PermissionType } from "@/components/KMPermission/constant";
-import type { RawNotificationItem } from "@/api/modules/notifications/types";
+import type { NotificationListParams, RawNotificationItem } from "@/api/modules/notifications/types";
 import { getFormatTimeStamp } from "@km/shared-utils";
 import "./MessageCenter.css";
+
 import { SvgIcon } from "@km/shared-components-react";
 import { useResponsive } from "@/hooks/useResponsive";
 
@@ -46,6 +48,7 @@ const MESSAGE_TYPE = {
   mention_comment: "mention_comment",
 } as const;
 
+
 interface MessageCenterProps {
   externalOpen?: boolean;
   onExternalClose?: () => void;
@@ -59,6 +62,7 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
   const { isMobile } = useResponsive();
   const scrollRef = useRef<HTMLDivElement>(null);
   const offsetRef = useRef(0);
+  const readingNotificationIdsRef = useRef(new Set<number>());
 
   const [isOpen, setIsOpen] = useState(false);
   const [onlyUnread, setOnlyUnread] = useState(false);
@@ -67,20 +71,22 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
   const [loading, setLoading] = useState(false);
   const [markAllReadLoading, setMarkAllReadLoading] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [offset, setOffset] = useState(0);
+  const [, setOffset] = useState(0);
   const unreadCount = useNotificationStore((s) => s.unreadTotal);
+  const pendingActionTotal = useNotificationStore((s) => s.pendingActionTotal);
   const messageStats = useNotificationStore((s) => s.counts);
   const decreaseUnread = useNotificationStore((s) => s.decreaseUnread);
+  const decreasePendingAction = useNotificationStore((s) => s.decreasePendingAction);
   const clearUnread = useNotificationStore((s) => s.clearUnread);
   const refreshStats = useNotificationStore((s) => s.refresh);
   const refreshStatsDeferred = useNotificationStore((s) => s.refreshDeferred);
-
   const limit = 20;
 
   const tabs = useMemo(
     () => [
       { key: "all", label: "全部", count: unreadCount },
-      { key: "pending", label: "待处理", count: messageStats.pending },
+      // 待处理是审批任务数，不是未读通知数；查看后仍应保留，处理后才减少。
+      { key: "pending", label: "待处理", count: pendingActionTotal },
       {
         key: "mention_comment",
         label: "@与评论",
@@ -88,9 +94,8 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
       },
       { key: "system", label: "系统消息", count: messageStats.system },
     ],
-    [unreadCount, messageStats],
+    [unreadCount, pendingActionTotal, messageStats],
   );
-
   const filteredMessages = useMemo(() => {
     let filtered = messages;
 
@@ -99,8 +104,14 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
       filtered = filtered.filter((m) => m.type === activeTab);
     }
 
+    // 待处理列表只看审批状态；通知已读不代表申请已处理。
+    if (activeTab === MESSAGE_TYPE.pending) {
+      filtered = filtered.filter((m) => m.approval?.status === APPROVE_STATUS.pending);
+    }
+
     // 按未读状态过滤
-    if (onlyUnread) {
+    // 待处理是独立的申请队列，不受“只看未读”筛选影响。
+    if (onlyUnread && activeTab !== MESSAGE_TYPE.pending) {
       filtered = filtered.filter((m) => !m.is_read);
     }
 
@@ -153,7 +164,7 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
   // 获取消息列表
   const fetchMessages = useCallback(
     async (
-      reset: boolean,
+      reset = false,
       tabOverride?: string,
       onlyUnreadOverride?: boolean,
     ) => {
@@ -166,13 +177,14 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
         const currentOnlyUnread = onlyUnreadOverride ?? onlyUnread;
         const currentOffset = reset ? 0 : offsetRef.current;
 
-        const params: any = {
-          type: currentTab === "all" ? undefined : currentTab,
-          is_read: currentOnlyUnread ? "unread" : undefined,
+        const params: NotificationListParams = {
+          type: currentTab === "all" ? undefined : (currentTab as NotificationListParams["type"]),
+          // 待处理按审批状态筛选，不随 is_read 变化；其他消息可按未读筛选。
+          handled: currentTab === MESSAGE_TYPE.pending ? "pending" as const : undefined,
+          is_read: currentOnlyUnread && currentTab !== MESSAGE_TYPE.pending ? "unread" as const : undefined,
           offset: currentOffset,
           limit,
         };
-
         const response = await notificationsApi.list(params);
         const newMessages = response.list || [];
 
@@ -198,20 +210,29 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
     [activeTab, onlyUnread, loading, limit],
   );
 
-  // 标记消息为已读
+  // 标记消息为已读：只影响查看提醒，不改变申请的业务处理状态
   const markAsRead = async (notification: RawNotificationItem) => {
+    const notificationId = notification.id;
+    if (notification.is_read || readingNotificationIdsRef.current.has(notificationId)) return;
+
+    readingNotificationIdsRef.current.add(notificationId);
     try {
-      await notificationsApi.read(notification.id);
+      await notificationsApi.read(notificationId);
       notification.is_read = true;
-      // 本地先递减保证红点即时消失，再由服务端结果校正
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === notificationId ? { ...item, is_read: true } : item,
+        ),
+      );
       decreaseUnread(notification.type);
       fetchMessageStatsDeferred();
     } catch (error) {
       console.error("标记消息已读失败:", error);
+    } finally {
+      readingNotificationIdsRef.current.delete(notificationId);
     }
   };
-
-  // 更新消息状态
+  // 更新消息状态：仅更新审批状态，不修改消息已读状态
   const updateMessageStatus = (
     notificationId: number,
     status: number,
@@ -222,7 +243,6 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
         m.id === notificationId
           ? {
               ...m,
-              is_read: true,
               approval: {
                 ...m.approval,
                 status,
@@ -251,6 +271,8 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
         nickname: userStore.info.nickname,
         avatar: userStore.info.avatar,
       });
+      decreasePendingAction();
+      fetchMessageStatsDeferred();
 
       message.success("申请已通过");
     } catch (error) {
@@ -272,6 +294,8 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
         nickname: userStore.info.nickname,
         avatar: userStore.info.avatar,
       });
+      decreasePendingAction();
+      fetchMessageStatsDeferred();
 
       message.success("申请已拒绝");
     } catch (error) {
@@ -322,20 +346,12 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
     }
   };
 
-  // 处理消息悬停
-  const handleMessageHover = async (notification: RawNotificationItem) => {
+  // 查看消息时清除未读提醒；申请处理状态由审批结果单独决定
+  const handleMessageHover = (notification: RawNotificationItem) => {
     if (!notification.is_read) {
-      try {
-        await notificationsApi.read(notification.id);
-        notification.is_read = true;
-        decreaseUnread(notification.type);
-        fetchMessageStatsDeferred();
-      } catch (error) {
-        console.error("标记消息已读失败:", error);
-      }
+      void markAsRead(notification);
     }
   };
-
   // 处理关闭
   const handleClose = () => {
     if (externalOpen !== undefined) {
@@ -350,9 +366,12 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
     <>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1 mb-1">
-          <span className="text-sm font-medium text-[#1D1E1F] truncate">
+          <Typography.Text
+            ellipsis={{ tooltip: notification.sender?.nickname || "系统" }}
+            className="!text-sm !font-medium text-[#1D1E1F]"
+          >
             {notification.sender?.nickname || "系统"}
-          </span>
+          </Typography.Text>
           <span className="text-sm text-[#1D1E1F] whitespace-nowrap">
             {getResourceTypeName(
               notification.content_parsed?.resource_type ?? 0,
@@ -479,9 +498,14 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
     <div className="flex-1 min-w-0">
       <div className="flex items-center gap-1 mb-1">
         {notification.approval?.approver_info && (
-          <span className="text-sm font-medium text-[#1D1E1F] truncate">
+          <Typography.Text
+            ellipsis={{
+              tooltip: notification.approval?.approver_info?.nickname,
+            }}
+            className="!text-sm !font-medium text-[#1D1E1F]"
+          >
             {notification.approval.approver_info.nickname}
-          </span>
+          </Typography.Text>
         )}
         <span className="text-sm text-[#1D1E1F] whitespace-nowrap">
           {notification.approval?.status === APPROVE_STATUS.approved
@@ -548,13 +572,15 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
       <div className="flex-none flex items-center justify-between px-4 py-3 border-gray-100">
         <div className="flex items-center gap-3">
           <h3 className="text-base font-medium text-[#1D1E1F]">消息中心</h3>
-          <Checkbox
-            checked={onlyUnread}
-            onChange={(e) => setOnlyUnread(e.target.checked)}
-            className="text-sm text-[#666666]"
-          >
-            只看未读
-          </Checkbox>
+          {activeTab !== MESSAGE_TYPE.pending && (
+            <Checkbox
+              checked={onlyUnread}
+              onChange={(e) => setOnlyUnread(e.target.checked)}
+              className="text-sm text-[#666666]"
+            >
+              只看未读
+            </Checkbox>
+          )}
         </div>
         <div className="flex items-center">
           <Tooltip title="清空已读消息">
@@ -647,7 +673,7 @@ export function MessageCenter({ externalOpen, onExternalClose, anchor, children 
           )}
 
           {/* 空状态 */}
-          {!loading && messages.length === 0 && (
+          {!loading && filteredMessages.length === 0 && (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-3">
                 <MessageOutlined className="text-2xl text-gray-400" />

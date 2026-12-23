@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,7 +25,7 @@ const (
 
 type Question struct {
 	Type         string      `json:"type"`
-	Instructions string      `json:"instructions"`
+	Instructions interface{} `json:"instructions"`
 	Criteria     interface{} `json:"criteria,omitempty"`
 }
 
@@ -159,21 +160,26 @@ func (client *Client) Evaluate(ctx context.Context, channel *model.Channel, mode
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("decode decision response: %w", err)
 	}
-	if len(result.Answers) == 0 {
-		return nil, errors.New("decision API returned no answers")
+	if len(result.Answers) != len(questions) {
+		return nil, errors.New("decision API returned an unexpected answer count")
 	}
 	for id, question := range questions {
 		answer, ok := result.Answers[id]
 		if !ok || answer.Type != question.Type {
 			return nil, fmt.Errorf("invalid decision answer for %q", id)
 		}
-		if question.Type == "choice" {
+		switch question.Type {
+		case "choice":
 			criteria, ok := question.Criteria.(map[string]string)
 			if !ok {
 				return nil, fmt.Errorf("invalid criteria for %q", id)
 			}
 			if _, ok := criteria[answer.Choice]; !ok || answer.Confidence == nil || *answer.Confidence < 0 || *answer.Confidence > 1 {
 				return nil, fmt.Errorf("invalid choice or confidence for %q", id)
+			}
+		case "noul":
+			if answer.Noul == nil || math.IsNaN(*answer.Noul) || math.IsInf(*answer.Noul, 0) || *answer.Noul < 0 || *answer.Noul > 1 {
+				return nil, fmt.Errorf("invalid noul score for %q", id)
 			}
 		}
 	}
@@ -187,24 +193,40 @@ type breakerState struct {
 	until    time.Time
 }
 
-var breakers = struct {
+type CircuitBreaker struct {
 	sync.Mutex
 	states map[int64]breakerState
-}{states: make(map[int64]breakerState)}
+}
+
+var intentBreaker CircuitBreaker
 
 func IsAvailable(channelID int64) bool {
+	return intentBreaker.IsAvailable(channelID)
+}
+
+func RecordResult(channelID int64, err error) {
+	intentBreaker.RecordResult(channelID, err)
+}
+
+func (breakers *CircuitBreaker) IsAvailable(channelID int64) bool {
 	breakers.Lock()
 	defer breakers.Unlock()
 	state := breakers.states[channelID]
 	return !time.Now().Before(state.until)
 }
 
-func RecordResult(channelID int64, err error) {
+func (breakers *CircuitBreaker) RecordResult(channelID int64, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	breakers.Lock()
 	defer breakers.Unlock()
 	if err == nil {
 		delete(breakers.states, channelID)
 		return
+	}
+	if breakers.states == nil {
+		breakers.states = make(map[int64]breakerState)
 	}
 	state := breakers.states[channelID]
 	state.failures++

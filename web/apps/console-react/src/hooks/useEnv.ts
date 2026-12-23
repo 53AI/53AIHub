@@ -31,6 +31,23 @@ export function isDevEnvPure(): boolean {
   return !isWorkEnvPure() && !isRcEnvPure()
 }
 
+/**
+ * 前台站点地址（纯函数版，可在 React 组件外调用）。
+ * hook 版 getFrontBaseUrl 与 utils/wecom 的失败提示共用这一份逻辑。
+ */
+export function resolveFrontBaseUrl(): string | undefined {
+  if (_isOpLocal || _isPrivatePrem) return window.location.origin
+  const domain = useEnterpriseStore.getState().info.domain
+  if (isDevEnvPure()) return domain?.replace('.km.53ai.com', '.kmtest.53ai.com')
+  return domain
+}
+
+/** 前台首页地址（纯函数版），本地/私有化部署带 hash 路由前缀。 */
+export function resolveFrontHomeUrl(): string {
+  const baseUrl = (resolveFrontBaseUrl() || window.location.origin).replace(/\/$/, '')
+  return _isOpLocal || _isPrivatePrem ? `${baseUrl}/#/index` : baseUrl
+}
+
 export function useEnv() {
   const { host, origin } = typeof window !== 'undefined' ? window.location : { host: '', origin: '' }
   const enterpriseStore = useEnterpriseStore()
@@ -54,19 +71,20 @@ export function useEnv() {
 
   const isPrivatePremEnv = useMemo(() => _isPrivatePrem, [])
 
+  // 与纯函数版共用同一份规则，避免 hook 与非 hook 场景两套算法漂移。
   const getFrontBaseUrl = useCallback(() => {
+    const domain = enterpriseStore.info.domain
     if (isOpLocalEnv || isPrivatePremEnv) {
       return origin
     }
-    const domain = enterpriseStore.info.domain
     if (isDevEnv) return domain?.replace('.km.53ai.com', '.kmtest.53ai.com')
     return domain
   }, [isOpLocalEnv, isPrivatePremEnv, isDevEnv, origin, enterpriseStore.info.domain])
 
-  const getFrontHomeUrl = useCallback(() => {
-    const baseUrl = getFrontBaseUrl()
-    return isOpLocalEnv || isPrivatePremEnv ? `${baseUrl}/#/index` : baseUrl
-  }, [getFrontBaseUrl, isOpLocalEnv, isPrivatePremEnv])
+  const getFrontHomeUrl = useCallback(
+    () => resolveFrontHomeUrl(),
+    [],
+  )
 
   const buildFrontLibraryFileUrl = useCallback((libraryId: string, fileId: string) => {
     const baseUrl = getFrontBaseUrl()

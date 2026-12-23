@@ -4,22 +4,13 @@ import {
   ReloadOutlined,
   DeleteOutlined,
 } from "@ant-design/icons";
-import { Search, SafeImage } from "@km/shared-components-react";
+import { Header, Search, SafeImage } from "@km/shared-components-react";
 import { filesApi } from "@/api/modules/files";
-import { formatRecycleList, type RecycleListItem } from "@/api/modules/files/transform";
+import { formatRecycleList } from "@/api/modules/files/transform";
+import type { RecycleListItem } from "@/api/modules/files/types";
 import { useLibraryStore } from "@/stores/modules/library";
 import { EntityDisplay } from "@/components/EntityDisplay";
-import { Header } from "@/components/Header";
 import type { ColumnsType, TableProps } from "antd/es/table";
-
-interface RecycleListItem {
-  id: string;
-  name: string;
-  icon: string;
-  deleted_by: number;
-  deleted_time: string;
-  remaining_days: number;
-}
 
 export function LibraryRecycleSettingsView() {
   const libraryStore = useLibraryStore();
@@ -152,7 +143,7 @@ export function LibraryRecycleSettingsView() {
     loadList(kw);
   };
 
-  const handleTableChange: TableProps["onChange"] = (pag) => {
+  const handleTableChange: TableProps<RecycleListItem>["onChange"] = (pag) => {
     setPagination((prev) => ({
       ...prev,
       current: pag.current || 1,

@@ -2,7 +2,7 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { EditorRef, Pipeline } from '@km/shared-business/knowledge-pipeline'
 import { Editor } from '@km/shared-business/knowledge-pipeline'
 import { SvgIcon, SafeImage } from '@km/shared-components-react';
-import { createIconFileFromStatic } from '@km/shared-utils'
+import { buildPresetIconUrl } from '@km/shared-utils'
 import { Button, Drawer, Form, Image, Input, type InputRef, Select } from 'antd'
 import type { Strategy } from '@/api/modules/rag-strategy'
 import { IconPopover } from '@/components/Icon/popover'
@@ -215,6 +215,7 @@ interface RuleFormProps {
   lastInputRef: React.RefObject<InputRef>
   handleIconParams: (params: { icon: string; bgLight: string; bgDark: string }) => void
   onRuleChange: React.Dispatch<React.SetStateAction<Partial<Strategy>>>
+  onPipelineUpdate: React.Dispatch<React.SetStateAction<Pipeline | null>>
   onToggleLogic: () => void
   onAddCondition: () => void
   onRemoveCondition: (index: number) => void
@@ -231,6 +232,7 @@ function RuleConfigurationForm({
   lastInputRef,
   handleIconParams,
   onRuleChange,
+  onPipelineUpdate,
   onToggleLogic,
   onAddCondition,
   onRemoveCondition,
@@ -239,7 +241,15 @@ function RuleConfigurationForm({
   return (
     <Form layout="vertical">
       <div className="flex items-start gap-4">
-        <IconPopover value={editingRule.icon || ''} showBg onIconParams={handleIconParams}>
+        <IconPopover
+          value={editingRule.icon || ''}
+          showBg
+          onIconParams={handleIconParams}
+          onChange={(url) => {
+            onRuleChange((prev) => ({ ...prev, icon: url }))
+            onPipelineUpdate((prev) => (prev ? { ...prev, icon: url } : prev))
+          }}
+        >
           <div className="size-[60px] border border-gray-200 rounded-lg flex items-center justify-center shadow-sm cursor-pointer transition-all hover:shadow-md">
             {editingRule.icon ? (
               <Image
@@ -311,15 +321,12 @@ export function RuleEditorDrawer({
   const canAddCondition = matchers.length < 5
 
   // Handle icon params
-  const handleIconParams = async (params: { icon: string; bgLight: string; bgDark: string }) => {
+  const handleIconParams = (params: { icon: string; bgLight: string; bgDark: string }) => {
     let iconUrl = params.icon
     if (params.icon && params.bgLight && params.bgDark) {
-      const file = await createIconFileFromStatic(params.icon, params.bgLight, params.bgDark, {
-        size: 100,
-        iconPadding: 24,
+      iconUrl = buildPresetIconUrl(params.icon, params.bgLight, params.bgDark, {
         radius: 10
       })
-      iconUrl = URL.createObjectURL(file)
     }
     onRuleChange((prev) => ({ ...prev, icon: iconUrl }))
     onPipelineUpdate((prev) => (prev ? { ...prev, icon: iconUrl } : prev))
@@ -370,6 +377,7 @@ export function RuleEditorDrawer({
           lastInputRef={lastInputRef}
           handleIconParams={handleIconParams}
           onRuleChange={onRuleChange}
+          onPipelineUpdate={onPipelineUpdate}
           onToggleLogic={onToggleLogic}
           onAddCondition={onAddCondition}
           onRemoveCondition={onRemoveCondition}

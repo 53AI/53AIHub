@@ -15,6 +15,7 @@ import (
 	"github.com/53AI/53AIHub/common/tokenlimit"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/rag"
+	"github.com/go-sql-driver/mysql"
 	relaymodel "github.com/songquanpeng/one-api/relay/model"
 	"gorm.io/gorm"
 )
@@ -792,30 +793,65 @@ func publishWikiPageVersion(tx *gorm.DB, page *model.WikiPage, version *model.Wi
 	return upsertWikiPageLog(tx, page, version.ID, page.UpdaterID, "publish", "", meta)
 }
 
+// isWikiRetryableTxErr 判定数据库事务的临时冲突是否可重试（死锁、锁等待超时、PostgreSQL 序列化失败）。
+func isWikiRetryableTxErr(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1213 || mysqlErr.Number == 1205
+	}
+	var sqlState interface{ SQLState() string }
+	return errors.As(err, &sqlState) && (sqlState.SQLState() == "40P01" || sqlState.SQLState() == "40001")
+}
+
+// isWikiRetryableErr 判定 wiki 页面编译的临时冲突：事务死锁/锁等待超时 + 版本冲突。
+func isWikiRetryableErr(err error) bool {
+	return isWikiRetryableTxErr(err) || isWikiCompilationConflictErr(err)
+}
+
+// retryWikiTxn 对临时冲突做退避重试；onRetry 用于在重试前记录 slug 等上下文。
+func retryWikiTxn(ctx context.Context, maxRetries int, fn func() error, onRetry func(attempt int, delay time.Duration)) error {
+	for attempt := 0; ; attempt++ {
+		err := fn()
+		if err == nil || attempt >= maxRetries || !isWikiRetryableErr(err) {
+			return err
+		}
+		delay := time.Duration(50*(1<<attempt)+time.Now().UnixNano()%50) * time.Millisecond
+		if onRetry != nil {
+			onRetry(attempt+1, delay)
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // reduceSlugUpdatesWithRetry 对单个 slug 的编译进行有限次重试。
-// 版本冲突（"during compilation"）是并发 wiki 生成的临时竞争，重试可恢复；
+// 版本冲突（"during compilation"）与数据库事务临时冲突（死锁/锁等待超时）均可恢复；
 // 其他错误直接返回，由调用方决定是否跳过。
 func (s *WikiIngestV2Service) reduceSlugUpdatesWithRetry(ctx context.Context, eid, libraryID, spaceID int64, slug string, updates []WikiSlugUpdate, maxRetries int) (bool, error) {
-	changed, err := s.reduceSlugUpdates(ctx, eid, libraryID, spaceID, slug, updates)
-	if err == nil || !isWikiCompilationConflictErr(err) {
-		return changed, err
+	var changed bool
+	fn := func() error {
+		var err error
+		if s.reduceSlugUpdatesForTest != nil {
+			changed, err = s.reduceSlugUpdatesForTest(ctx, eid, libraryID, spaceID, slug, updates)
+		} else {
+			changed, err = s.reduceSlugUpdates(ctx, eid, libraryID, spaceID, slug, updates)
+		}
+		return err
 	}
-	for attempt := 1; attempt <= maxRetries; attempt++ {
+	onRetry := func(attempt int, delay time.Duration) {
 		if s.checkpoint != nil {
 			delete(s.checkpoint.CompiledResults, slug)
 		}
-		sleepDuration := time.Duration(attempt*200) * time.Millisecond
-		logger.Warnf(ctx, "【Wiki生成】 编译 slug=%s 版本冲突，第%d次重试(等待%v)...", slug, attempt, sleepDuration)
-		time.Sleep(sleepDuration)
-		changed, retryErr := s.reduceSlugUpdates(ctx, eid, libraryID, spaceID, slug, updates)
-		if retryErr == nil {
-			logger.Infof(ctx, "【Wiki生成】 编译 slug=%s 第%d次重试成功", slug, attempt)
-			return changed, nil
-		}
-		if !isWikiCompilationConflictErr(retryErr) {
-			return changed, retryErr
-		}
-		err = retryErr
+		logger.Warnf(ctx, "【Wiki生成】 编译 slug=%s 遇到临时冲突，第%d次重试(等待%v)...", slug, attempt, delay)
 	}
-	return changed, fmt.Errorf("wiki compilation retry exhausted after %d attempts: %w", maxRetries, err)
+	err := retryWikiTxn(ctx, maxRetries, fn, onRetry)
+	if err != nil && isWikiCompilationConflictErr(err) {
+		return changed, fmt.Errorf("wiki compilation retry exhausted after %d attempts: %w", maxRetries, err)
+	}
+	return changed, err
 }

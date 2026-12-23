@@ -804,7 +804,7 @@ func GetPromptGroups(c *gin.Context) {
 	// 获取所有分组信息
 	var groups []*model.Group
 	if len(groupIDs) > 0 {
-		err = model.DB.Where("group_id IN (?)", groupIDs).Find(&groups).Error
+		err = model.DB.Where("group_id IN (?) AND eid = ?", groupIDs, eid).Find(&groups).Error
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
 			return

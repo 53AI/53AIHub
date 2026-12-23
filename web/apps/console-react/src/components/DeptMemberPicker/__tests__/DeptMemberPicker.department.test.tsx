@@ -132,4 +132,52 @@ describe('DeptMemberPicker department mode (tree in modal)', () => {
     expect(await screen.findByText('研发部', { selector: 'div' })).toBeInTheDocument()
     expect(await screen.findByText('张三', { selector: 'div' })).toBeInTheDocument()
   })
+
+  /**
+   * 复现"佛山院黄永志"不显示的 bug:
+   * 该用户 dept_id_list=[379],部门来自另一个同步来源(from=1),而部门树只拉了
+   * from=0 的节点,旧 findData 命中不了任何节点 → 用户被静默丢弃。
+   * 修复后 buildTreeWithUsers 把孤儿成员回退挂到根节点,应正常显示。
+   */
+  it('shows orphan users whose dept_id_list is missing from the tree', async () => {
+    vi.mocked(loadScopeDictionary).mockReturnValueOnce(
+      Promise.resolve({
+        treeData: [
+          {
+            value: 0,
+            label: '全部成员',
+            did: 0,
+            children: [{ value: 5, label: '研发部', did: 5, children: [] }],
+          },
+        ],
+        users: [
+          {
+            value: 3191,
+            nickname: '佛山院黄永志',
+            user_id: 3191,
+            dept_id_list: [379], // 部门来自另一同步来源,不在 from=0 的树里
+            children: [],
+          } as any,
+        ],
+        groups: [],
+      }) as any
+    )
+
+    render(
+      <DeptMemberPicker
+        type="user"
+        value={[]}
+        onChange={vi.fn()}
+      />
+    )
+
+    await flushMicrotasksOnly()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'action_add' }))
+    })
+
+    // 修复前: 命中不了树里任何部门 → 用户不显示;修复后: 回退挂根节点 → 显示
+    expect(await screen.findByText('佛山院黄永志', { selector: 'div' })).toBeInTheDocument()
+  })
 })

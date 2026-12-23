@@ -2,11 +2,17 @@ package service
 
 import (
 	"context"
-	"path/filepath"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/53AI/53AIHub/common"
+	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/model"
 	"gorm.io/gorm"
 )
@@ -15,6 +21,8 @@ type WikiDocumentQueueRequest struct {
 	Eid, UserID, SpaceID, LibraryID int64
 	Status, Keyword                 string
 	Page, Size                      int
+	IsAdmin                         bool
+	sharedStats                     bool
 }
 
 type WikiDocumentPageCounts struct {
@@ -34,6 +42,7 @@ type WikiDocumentQueueItem struct {
 	LibraryName      string                 `json:"library_name"`
 	Status           string                 `json:"status"`
 	GenerationStatus string                 `json:"generation_status"`
+	FailureCode      string                 `json:"failure_code,omitempty"`
 	GenerationTaskID *int64                 `json:"generation_task_id,omitempty"`
 	PageCounts       WikiDocumentPageCounts `json:"page_counts"`
 	FailureSummary   string                 `json:"failure_summary"`
@@ -50,6 +59,7 @@ type WikiDocumentQueuePage struct {
 	PageStatus          string `json:"page_status"`
 	CurrentVersionID    *int64 `json:"current_version_id,omitempty"`
 	VectorizationStatus string `json:"vectorization_status"`
+	FailureCode         string `json:"failure_code,omitempty"`
 	VectorizationTaskID *int64 `json:"vectorization_task_id,omitempty"`
 	FailureSummary      string `json:"failure_summary"`
 	RetryCount          int    `json:"retry_count"`
@@ -58,11 +68,14 @@ type WikiDocumentQueuePage struct {
 }
 
 type WikiDocumentQueueResponse struct {
-	Items        []WikiDocumentQueueItem `json:"items"`
-	Total        int64                   `json:"total"`
-	StatusCounts map[string]int64        `json:"status_counts"`
-	Page         int                     `json:"page"`
-	Size         int                     `json:"size"`
+	Items []WikiDocumentQueueItem `json:"items"`
+	Page  int                     `json:"page"`
+	Size  int                     `json:"size"`
+}
+
+type WikiDocumentQueueCountResponse struct {
+	Total        int64            `json:"total"`
+	StatusCounts map[string]int64 `json:"status_counts"`
 }
 
 type WikiDocumentQueuePagesResponse struct {
@@ -83,9 +96,13 @@ type wikiDocumentFile struct {
 	ID          int64
 	LibraryID   int64
 	LibraryName string
-	Title       string
 	Path        string
 	UpdatedTime int64
+	// QueueUpdatedTime 是 files.wiki_queue_updated_time，队列排序与游标分页都用它。
+	QueueUpdatedTime int64
+	// Status 是 files.wiki_queue_status，统计接口直接按它累加，列表也必须采信它，
+	// 否则同一份数据在两侧会给出不同状态。
+	Status string
 }
 
 type wikiDocumentProjection struct {
@@ -96,51 +113,386 @@ type wikiDocumentProjection struct {
 
 const wikiDocumentIDBatchSize = 400
 
+// 队列查询统一列集合：queue_updated_time 用于游标分页，title 优先取上传文件名。
+const wikiDocumentQueueFileColumns = "files.id, files.library_id, files.path, files.updated_time, files.wiki_queue_status AS status, files.wiki_queue_updated_time AS queue_updated_time, libraries.name AS library_name"
+
+// 每轮窗口大小：SQL 过滤后仍需投影判定权限/关键字，窗口越大轮数越少但单轮越重。
+const (
+	wikiDocumentQueueWindowFactor = 4
+	wikiDocumentQueueMinWindow    = 40
+	wikiDocumentQueueMaxWindow    = 200
+)
+
 func (s *WikiDocumentQueueService) List(ctx context.Context, req WikiDocumentQueueRequest) (*WikiDocumentQueueResponse, error) {
 	req.Page, req.Size = wikiDocumentPagination(req.Page, req.Size, 10)
-	result := &WikiDocumentQueueResponse{Items: []WikiDocumentQueueItem{}, StatusCounts: map[string]int64{"failed": 0, "pending": 0, "processing": 0, "success": 0, "waiting": 0}, Page: req.Page, Size: req.Size}
-	var documents []WikiDocumentQueueItem
-	var cursor int64
+	result := &WikiDocumentQueueResponse{Items: []WikiDocumentQueueItem{}, Page: req.Page, Size: req.Size}
+	keyword := strings.ToLower(strings.TrimSpace(req.Keyword))
+	offset, matched := (req.Page-1)*req.Size, 0
+	window := req.Size * wikiDocumentQueueWindowFactor
+	if window < wikiDocumentQueueMinWindow {
+		window = wikiDocumentQueueMinWindow
+	}
+	if window > wikiDocumentQueueMaxWindow {
+		window = wikiDocumentQueueMaxWindow
+	}
+	var cursor wikiDocumentFile
 	for {
-		var files []wikiDocumentFile
-		if err := s.candidates(ctx, req).Where("files.id > ?", cursor).Order("files.id ASC").Limit(wikiRetryQueueScanBatchSize).Find(&files).Error; err != nil {
+		files, err := s.queueWindow(ctx, req, cursor, window)
+		if err != nil {
 			return nil, err
 		}
 		if len(files) == 0 {
-			break
+			return result, nil
 		}
-		cursor = files[len(files)-1].ID
+		cursor = files[len(files)-1]
 		projections, err := s.project(ctx, req, files)
 		if err != nil {
 			return nil, err
 		}
-		keyword := strings.ToLower(strings.TrimSpace(req.Keyword))
-		for _, p := range projections {
-			if keyword != "" && !strings.Contains(p.searchable, keyword) {
+		for _, projection := range projections {
+			// 状态现在与 SQL 同源（files.wiki_queue_status），这里仅防御投影异常。
+			if req.Status != "" && req.Status != projection.document.Status {
 				continue
 			}
-			result.StatusCounts[p.document.Status]++
-			if req.Status == "" || req.Status == p.document.Status {
-				documents = append(documents, p.document)
+			if keyword != "" && !strings.Contains(projection.searchable, keyword) {
+				continue
+			}
+			if matched >= offset {
+				result.Items = append(result.Items, projection.document)
+			}
+			matched++
+			if len(result.Items) == req.Size {
+				return result, nil
+			}
+		}
+		if len(files) < window {
+			return result, nil
+		}
+	}
+}
+
+// InitWikiDocumentQueueStatsCache 注册统计缓存失效钩子，main.go 调用。
+// 队列状态列每次被重算就推进版本号，统计缓存 key 带版本，旧缓存自然过期，无需 SCAN。
+func InitWikiDocumentQueueStatsCache() {
+	model.SetWikiQueueStatsInvalidator(invalidateWikiDocumentQueueStats)
+}
+
+const wikiDocumentQueueStatsVersionKey = "wiki:document_queue:count_ver:%d"
+
+func invalidateWikiDocumentQueueStats(eid int64) {
+	if !common.RedisEnabled || eid <= 0 {
+		return
+	}
+	if _, err := common.RedisIncr(fmt.Sprintf(wikiDocumentQueueStatsVersionKey, eid)); err != nil {
+		logger.SysWarnf("【Wiki文档队列】租户%d统计缓存版本推进失败：%v", eid, err)
+	}
+}
+
+func wikiDocumentQueueStatsVersion(eid int64) int64 {
+	if !common.RedisEnabled || eid <= 0 {
+		return 0
+	}
+	version, err := common.RedisGetInt64(fmt.Sprintf(wikiDocumentQueueStatsVersionKey, eid))
+	if err != nil {
+		return 0
+	}
+	return version
+}
+
+type wikiDocumentCountFlight struct {
+	done    chan struct{}
+	refresh bool
+	result  *WikiDocumentQueueCountResponse
+	err     error
+}
+
+var wikiDocumentCountFlights = struct {
+	sync.Mutex
+	active map[string]*wikiDocumentCountFlight
+}{active: make(map[string]*wikiDocumentCountFlight)}
+
+func (s *WikiDocumentQueueService) Count(ctx context.Context, req WikiDocumentQueueRequest, refresh bool) (*WikiDocumentQueueCountResponse, error) {
+	allowed, _, err := WikiSpaceStatsAccess(ctx, s.db, req.Eid, req.SpaceID, req.UserID, req.IsAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, ErrWikiSpaceForbidden
+	}
+	req.sharedStats = true
+	req.Keyword = strings.ToLower(strings.TrimSpace(req.Keyword))
+	// 统计返回全部状态的分项，状态筛选只影响列表；与缓存 key 口径保持一致。
+	req.Status = ""
+	// 管理整个空间所有知识库的用户共享相同统计口径，缓存按租户、空间、库筛选和关键字隔离。
+	key := fmt.Sprintf("wiki:document_queue:count:%d:%d:%d:%x:%d", req.Eid, req.SpaceID, req.LibraryID, sha256.Sum256([]byte(req.Keyword)), wikiDocumentQueueStatsVersion(req.Eid))
+	readCache := func() *WikiDocumentQueueCountResponse {
+		payload, err := common.RedisGetWithCtx(ctx, key)
+		if err != nil {
+			return nil
+		}
+		var result WikiDocumentQueueCountResponse
+		if json.Unmarshal([]byte(payload), &result) != nil || result.StatusCounts == nil {
+			return nil
+		}
+		return &result
+	}
+	if !refresh {
+		if cached := readCache(); cached != nil {
+			return cached, nil
+		}
+	}
+	compute := func() (*WikiDocumentQueueCountResponse, error) {
+		if !refresh {
+			if cached := readCache(); cached != nil {
+				return cached, nil
+			}
+		}
+		result, err := s.countVisibleDocuments(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		payload, _ := json.Marshal(result)
+		_ = common.RedisSetWithCtx(ctx, key, string(payload), 30*time.Second)
+		return result, nil
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		wikiDocumentCountFlights.Lock()
+		flight := wikiDocumentCountFlights.active[key]
+		leader := flight == nil || (refresh && !flight.refresh)
+		var previous *wikiDocumentCountFlight
+		if leader {
+			previous = flight
+			flight = &wikiDocumentCountFlight{done: make(chan struct{}), refresh: refresh}
+			wikiDocumentCountFlights.active[key] = flight
+		}
+		wikiDocumentCountFlights.Unlock()
+		if !leader {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-flight.done:
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if errors.Is(flight.err, context.Canceled) || errors.Is(flight.err, context.DeadlineExceeded) {
+				continue
+			}
+			return flight.result, flight.err
+		}
+		// Reserve refresh before waiting, so concurrent refresh requests share this fresh scan.
+		if previous != nil {
+			select {
+			case <-previous.done:
+			case <-ctx.Done():
+			}
+		}
+		flight.err = ctx.Err()
+		if flight.err == nil {
+			flight.result, flight.err = compute()
+		}
+		wikiDocumentCountFlights.Lock()
+		if wikiDocumentCountFlights.active[key] == flight {
+			delete(wikiDocumentCountFlights.active, key)
+			if previous != nil {
+				select {
+				case <-previous.done:
+				default:
+					// A cancelled queued refresh must leave the ordinary calculation registered.
+					wikiDocumentCountFlights.active[key] = previous
+				}
+			}
+		}
+		close(flight.done)
+		wikiDocumentCountFlights.Unlock()
+		return flight.result, flight.err
+	}
+}
+
+// wikiDocumentQueueCountRow 统计只需要文档 ID、所属知识库（权限快照分组）、状态与路径（关键字匹配）。
+type wikiDocumentQueueCountRow struct {
+	ID        int64
+	LibraryID int64
+	Path      string
+	Status    string
+}
+
+// wikiQueuePageVisibility 描述某批文档关联页面在当前用户下的可见性。
+type wikiQueuePageVisibility struct {
+	visiblePages map[int64][]string // fileID -> 可见页面标题
+}
+
+// loadVisiblePageTitles 批量加载文档关联页面，返回每个文档下当前用户可见页面的标题。
+// 与 project() 口径一致：页面 ACL 不足 VIEW_ONLY 的页面既不计入可见性，也不参与关键字匹配。
+func (s *WikiDocumentQueueService) loadVisiblePageTitles(ctx context.Context, req WikiDocumentQueueRequest, fileIDs []int64) (*wikiQueuePageVisibility, error) {
+	result := &wikiQueuePageVisibility{visiblePages: make(map[int64][]string, len(fileIDs))}
+	if len(fileIDs) == 0 {
+		return result, nil
+	}
+	db := s.db.WithContext(ctx)
+	var sources []model.WikiPageSource
+	if err := db.Select("source_file_id, page_id").
+		Where("eid = ? AND source_file_id IN ?", req.Eid, fileIDs).
+		Find(&sources).Error; err != nil {
+		return nil, err
+	}
+	if len(sources) == 0 {
+		return result, nil
+	}
+	pagesByFile := make(map[int64][]int64, len(sources))
+	pageIDs := make([]int64, 0, len(sources))
+	seenPage := make(map[int64]struct{}, len(sources))
+	for _, source := range sources {
+		pagesByFile[source.SourceFileID] = append(pagesByFile[source.SourceFileID], source.PageID)
+		if _, ok := seenPage[source.PageID]; !ok {
+			seenPage[source.PageID] = struct{}{}
+			pageIDs = append(pageIDs, source.PageID)
+		}
+	}
+	var pages []model.WikiPage
+	if err := db.Select("id, eid, space_id, library_id, current_version_id, title, slug, page_type, status, updated_time").
+		Where("eid = ? AND space_id = ? AND id IN ?", req.Eid, req.SpaceID, pageIDs).
+		Find(&pages).Error; err != nil {
+		return nil, err
+	}
+	if len(pages) == 0 {
+		return result, nil
+	}
+	pagePermissions := make(map[int64]int, len(pages))
+	if !req.sharedStats {
+		permissions, err := batchGetWikiPermissionsWithPages(req.Eid, model.RESOURCE_TYPE_WIKI_PAGE, pages, req.UserID, ctx)
+		if err != nil {
+			return nil, err
+		}
+		pagePermissions = permissions
+	} else {
+		for _, page := range pages {
+			pagePermissions[page.ID] = model.PERMISSION_MANAGE
+		}
+	}
+	titles := make(map[int64]string, len(pages))
+	for _, page := range pages {
+		if pagePermissions[page.ID] >= model.PERMISSION_VIEW_ONLY {
+			titles[page.ID] = page.Title
+		}
+	}
+	for fileID, ids := range pagesByFile {
+		for _, pageID := range ids {
+			if title, ok := titles[pageID]; ok {
+				result.visiblePages[fileID] = append(result.visiblePages[fileID], title)
 			}
 		}
 	}
-	sort.Slice(documents, func(i, j int) bool {
-		if documents[i].UpdatedTime == documents[j].UpdatedTime {
-			return documents[i].FileID > documents[j].FileID
-		}
-		return documents[i].UpdatedTime > documents[j].UpdatedTime
-	})
-	result.Total = int64(len(documents))
-	start, end := wikiDocumentRange(req.Page, req.Size, len(documents))
-	result.Items = append(result.Items, documents[start:end]...)
 	return result, nil
+}
+
+// countVisibleDocuments 统计当前用户可见的队列文档数。
+// 只读取 files 的队列列并按库解析文件/页面权限快照，不再为每个文档做 project()
+// （生成任务、版本、分片）投影，避免一次统计打出上千条 SQL。
+func (s *WikiDocumentQueueService) countVisibleDocuments(ctx context.Context, req WikiDocumentQueueRequest) (*WikiDocumentQueueCountResponse, error) {
+	result := &WikiDocumentQueueCountResponse{StatusCounts: map[string]int64{"failed": 0, "pending": 0, "processing": 0, "success": 0, "waiting": 0}}
+	keyword := strings.ToLower(strings.TrimSpace(req.Keyword))
+	var cursor int64
+	for {
+		var rows []wikiDocumentQueueCountRow
+		if err := s.queueFiles(ctx, req).
+			Select("files.id, files.library_id, files.path, files.wiki_queue_status AS status").
+			Where("files.id > ?", cursor).Order("files.id ASC").
+			Limit(wikiRetryQueueScanBatchSize).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 {
+			return result, nil
+		}
+		cursor = rows[len(rows)-1].ID
+		files := make([]wikiDocumentFile, 0, len(rows))
+		for _, row := range rows {
+			files = append(files, wikiDocumentFile{ID: row.ID, LibraryID: row.LibraryID})
+		}
+		permissions := make(map[int64]int, len(files))
+		if !req.sharedStats {
+			filePermissions, err := s.filePermissions(ctx, req, files)
+			if err != nil {
+				return nil, err
+			}
+			permissions = filePermissions
+		} else {
+			for _, file := range files {
+				permissions[file.ID] = model.PERMISSION_MANAGE
+			}
+		}
+		visibleIDs := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			if permissions[row.ID] >= model.PERMISSION_VIEW_ONLY {
+				visibleIDs = append(visibleIDs, row.ID)
+			}
+		}
+		if len(visibleIDs) == 0 {
+			continue
+		}
+		// 可见性与关键字都要按“当前用户可见的页面”判定，和 List 的 project() 口径一致：
+		// 有生成任务的文档直接可见；只有页面任务的文档要求至少一个可见关联页面。
+		pages, err := s.loadVisiblePageTitles(ctx, req, visibleIDs)
+		if err != nil {
+			return nil, err
+		}
+		generated, err := s.generationTaskFiles(ctx, req, visibleIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if permissions[row.ID] < model.PERMISSION_VIEW_ONLY {
+				continue
+			}
+			visiblePages := pages.visiblePages[row.ID]
+			if !generated[row.ID] && len(visiblePages) == 0 {
+				continue
+			}
+			if keyword != "" && !strings.Contains(strings.ToLower(row.Path), keyword) && !wikiQueueTitlesMatch(visiblePages, keyword) {
+				continue
+			}
+			result.Total++
+			result.StatusCounts[row.Status]++
+		}
+	}
+}
+
+// generationTaskFiles 返回存在 Wiki 生成任务的文档集合。
+func (s *WikiDocumentQueueService) generationTaskFiles(ctx context.Context, req WikiDocumentQueueRequest, fileIDs []int64) (map[int64]bool, error) {
+	result := make(map[int64]bool, len(fileIDs))
+	if len(fileIDs) == 0 {
+		return result, nil
+	}
+	var ids []int64
+	if err := s.db.WithContext(ctx).Table("rag_jobs").Distinct("related_id").
+		Where("eid = ? AND type = ? AND related_id IN ?", req.Eid, model.WikiPageGenerationJobType, fileIDs).
+		Pluck("related_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		result[id] = true
+	}
+	return result, nil
+}
+
+// wikiQueueTitlesMatch 判断任一可见页面标题是否命中关键字（大小写不敏感）。
+func wikiQueueTitlesMatch(titles []string, keyword string) bool {
+	for _, title := range titles {
+		if strings.Contains(strings.ToLower(title), keyword) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *WikiDocumentQueueService) Pages(ctx context.Context, req WikiDocumentQueueRequest, fileID int64) (*WikiDocumentQueuePagesResponse, error) {
 	req.Page, req.Size = wikiDocumentPagination(req.Page, req.Size, 20)
 	var files []wikiDocumentFile
-	if err := s.candidates(ctx, req).Where("files.id = ?", fileID).Find(&files).Error; err != nil {
+	if err := s.queueFiles(ctx, req).Select(wikiDocumentQueueFileColumns).
+		Where("files.id = ?", fileID).Find(&files).Error; err != nil {
 		return nil, err
 	}
 	projections, err := s.project(ctx, req, files)
@@ -155,22 +507,53 @@ func (s *WikiDocumentQueueService) Pages(ctx context.Context, req WikiDocumentQu
 	return &WikiDocumentQueuePagesResponse{Document: p.document, Items: append([]WikiDocumentQueuePage{}, p.pages[start:end]...), Total: int64(len(p.pages)), Page: req.Page, Size: req.Size}, nil
 }
 
-func (s *WikiDocumentQueueService) candidates(ctx context.Context, req WikiDocumentQueueRequest) *gorm.DB {
-	db := s.db.WithContext(ctx)
-	generated := db.Model(&model.RagJob{}).Select("related_id").Where("eid = ? AND type = ?", req.Eid, "wiki_page_generation")
-	indexed := db.Table("wiki_page_sources").Select("wiki_page_sources.source_file_id").
-		Joins("JOIN wiki_pages ON wiki_pages.id = wiki_page_sources.page_id AND wiki_pages.eid = wiki_page_sources.eid").
-		Joins("JOIN rag_jobs ON rag_jobs.related_id = wiki_pages.id AND rag_jobs.eid = wiki_pages.eid AND rag_jobs.type = ?", wikiPageVectorizationJobType).
-		Where("wiki_page_sources.eid = ? AND wiki_pages.space_id = ?", req.Eid, req.SpaceID)
-	q := db.Table("files").Select("files.id, files.library_id, files.path, files.updated_time, libraries.name AS library_name, COALESCE(NULLIF(upload_files.file_name, ''), files.path) AS title").
+// queueFiles 构造文档队列的基础查询。
+// 队列成员、状态与排序时间都由 files.wiki_queue_status / wiki_queue_updated_time 直接给出
+// （由 model.RefreshWikiQueueState 维护），因此这里不再做 rag_jobs 子查询与全量扫描。
+func (s *WikiDocumentQueueService) queueFiles(ctx context.Context, req WikiDocumentQueueRequest) *gorm.DB {
+	q := s.db.WithContext(ctx).Table("files").
 		Joins("JOIN libraries ON libraries.id = files.library_id AND libraries.eid = files.eid").
-		Joins("LEFT JOIN upload_files ON upload_files.id = files.upload_file_id AND upload_files.eid = files.eid").
-		Where("files.eid = ? AND libraries.space_id = ? AND files.is_deleted = ? AND files.type = ?", req.Eid, req.SpaceID, false, model.FILE_TYPE_FILE).
-		Where("files.id IN (?) OR files.id IN (?)", generated, indexed)
+		Where("files.eid = ? AND libraries.space_id = ? AND files.is_deleted = ? AND files.type = ?",
+			req.Eid, req.SpaceID, false, model.FILE_TYPE_FILE).
+		// wiki_queue_updated_time > 0 既排除不在队列的文档，又让 (eid, wiki_queue_updated_time)
+		// 索引直接给出 ORDER BY 需要的顺序，避免对整库文件 filesort。
+		Where("files.wiki_queue_updated_time > ?", 0)
 	if req.LibraryID > 0 {
 		q = q.Where("files.library_id = ?", req.LibraryID)
 	}
+	if status := strings.TrimSpace(req.Status); status != "" {
+		q = q.Where("files.wiki_queue_status = ?", status)
+	} else {
+		// 未指定状态时才需要排除空状态；指定状态时等式已覆盖，避免与 > 0 条件重复。
+		q = q.Where("files.wiki_queue_status <> ?", model.WikiQueueStatusNone)
+	}
+	if keyword := strings.ToLower(strings.TrimSpace(req.Keyword)); keyword != "" {
+		pattern := "%" + keyword + "%"
+		q = q.Where(
+			"(LOWER(files.path) LIKE ? OR EXISTS (?))",
+			pattern,
+			s.db.WithContext(ctx).Table("wiki_page_sources").
+				Select("1").
+				Joins("JOIN wiki_pages ON wiki_pages.id = wiki_page_sources.page_id AND wiki_pages.eid = wiki_page_sources.eid").
+				Where("wiki_page_sources.eid = ? AND wiki_page_sources.source_file_id = files.id", req.Eid).
+				Where("LOWER(wiki_pages.title) LIKE ?", pattern),
+		)
+	}
 	return q
+}
+
+// queueWindow 按队列时间倒序取一页窗口，使用 (wiki_queue_updated_time, id) 游标避免深分页重复扫描。
+func (s *WikiDocumentQueueService) queueWindow(ctx context.Context, req WikiDocumentQueueRequest, cursor wikiDocumentFile, limit int) ([]wikiDocumentFile, error) {
+	q := s.queueFiles(ctx, req).Select(wikiDocumentQueueFileColumns)
+	if cursor.ID != 0 {
+		q = q.Where("(files.wiki_queue_updated_time < ? OR (files.wiki_queue_updated_time = ? AND files.id < ?))",
+			cursor.QueueUpdatedTime, cursor.QueueUpdatedTime, cursor.ID)
+	}
+	var files []wikiDocumentFile
+	if err := q.Order("files.wiki_queue_updated_time DESC, files.id DESC").Limit(limit).Find(&files).Error; err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocumentQueueRequest, files []wikiDocumentFile) ([]wikiDocumentProjection, error) {
@@ -182,7 +565,7 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 	for _, f := range files {
 		fileIDs = append(fileIDs, f.ID)
 	}
-	permissions, err := common.BatchGetUserPermissions(req.Eid, model.RESOURCE_TYPE_FILE, fileIDs, req.UserID, ctx)
+	permissions, err := s.filePermissions(ctx, req, files)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +582,7 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 		return result, nil
 	}
 	db := s.db.WithContext(ctx)
-	latestGenerationIDs := db.Model(&model.RagJob{}).Select("MAX(job_id)").Where("eid = ? AND type = ? AND related_id IN ?", req.Eid, "wiki_page_generation", fileIDs).Group("related_id")
+	latestGenerationIDs := db.Model(&model.RagJob{}).Select("MAX(job_id)").Where("eid = ? AND type = ? AND related_id IN ?", req.Eid, model.WikiPageGenerationJobType, fileIDs).Group("related_id")
 	var generationJobs []model.RagJob
 	if err := db.Select("job_id, related_id, status, failure_reason, updated_time").Where("job_id IN (?)", latestGenerationIDs).Find(&generationJobs).Error; err != nil {
 		return nil, err
@@ -231,13 +614,9 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 	}); err != nil {
 		return nil, err
 	}
-	pageIDs = pageIDs[:0]
-	for _, p := range pages {
-		pageIDs = append(pageIDs, p.ID)
-	}
 	pagePerms := map[int64]int{}
-	if err := wikiDocumentIDBatches(pageIDs, func(ids []int64) error {
-		permissions, err := batchGetWikiPermissions(req.Eid, model.RESOURCE_TYPE_WIKI_PAGE, ids, req.UserID, ctx)
+	if err := wikiDocumentIDBatches(pages, func(batch []model.WikiPage) error {
+		permissions, err := batchGetWikiPermissionsWithPages(req.Eid, model.RESOURCE_TYPE_WIKI_PAGE, batch, req.UserID, ctx)
 		if err == nil {
 			for id, permission := range permissions {
 				pagePerms[id] = permission
@@ -323,7 +702,7 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 				item.UpdatedTime = job.UpdatedTime
 				item.RetryCount = wikiManualRetryCount(job.StartParameters)
 				if item.VectorizationStatus == "failed" {
-					item.FailureSummary = wikiDocumentFailure(job.Status, job.FailureReason)
+					item.FailureCode, item.FailureSummary = wikiFailureDisplay(model.WikiPageVectorizationJobType, job.Status, job.FailureReason)
 					item.RetryEligible = job.Status == model.RagJobStatusFailed && pagePerms[p.ID] >= model.PERMISSION_EDIT_KNOWLEDGE
 				}
 			}
@@ -339,18 +718,18 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 	}
 	for _, f := range files {
 		gen, hasGeneration := generations[f.ID]
-		p := wikiDocumentProjection{document: WikiDocumentQueueItem{FileID: f.ID, Title: filepath.Base(f.Title), LibraryID: f.LibraryID, LibraryName: f.LibraryName, GenerationStatus: "not_started", Status: "success", UpdatedTime: f.UpdatedTime, RetryTaskIDs: []int64{}}, pages: []WikiDocumentQueuePage{}}
+		// 状态直接取 files.wiki_queue_status：Count 统计读的就是这一列，
+		// 列表若改用实时重算的聚合状态，两侧就会给出不同数字（列表 0 行、统计仍有 1 条）。
+		p := wikiDocumentProjection{document: WikiDocumentQueueItem{FileID: f.ID, Title: model.FileDisplayName(f.Path), LibraryID: f.LibraryID, LibraryName: f.LibraryName, GenerationStatus: "not_started", Status: f.Status, UpdatedTime: f.UpdatedTime, RetryTaskIDs: []int64{}}, pages: []WikiDocumentQueuePage{}}
 		doc := &p.document
-		states := []string{}
 		hasVisibleTask := false
 		if hasGeneration {
 			id := gen.JobID
 			doc.GenerationTaskID = &id
 			doc.GenerationStatus = wikiDocumentStatus(gen.Status)
-			states = append(states, doc.GenerationStatus)
 			doc.UpdatedTime = gen.UpdatedTime
 			if doc.GenerationStatus == "failed" {
-				doc.FailureSummary = wikiDocumentFailure(gen.Status, gen.FailureReason)
+				doc.FailureCode, doc.FailureSummary = wikiFailureDisplay(model.WikiPageGenerationJobType, gen.Status, gen.FailureReason)
 				if gen.Status == model.RagJobStatusFailed && permissions[f.ID] >= model.PERMISSION_EDIT_KNOWLEDGE {
 					doc.RetryTaskIDs = append(doc.RetryTaskIDs, gen.JobID)
 				}
@@ -387,18 +766,11 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 			default:
 				doc.PageCounts.Pending++
 			}
-			state := item.VectorizationStatus
-			if state == "not_started" {
-				state = "pending"
-			}
-			if state != "not_required" {
-				states = append(states, state)
-			}
 			if item.UpdatedTime > doc.UpdatedTime {
 				doc.UpdatedTime = item.UpdatedTime
 			}
 			if doc.FailureSummary == "" && item.FailureSummary != "" {
-				doc.FailureSummary = item.FailureSummary
+				doc.FailureCode, doc.FailureSummary = item.FailureCode, item.FailureSummary
 			}
 			if doc.GenerationStatus != "failed" && item.RetryEligible {
 				doc.RetryTaskIDs = append(doc.RetryTaskIDs, *item.VectorizationTaskID)
@@ -408,7 +780,6 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 			continue
 		}
 		doc.PageCounts.Total = len(p.pages)
-		doc.Status = wikiDocumentAggregateStatus(states)
 		doc.RetryEligible = len(doc.RetryTaskIDs) > 0
 		sort.Slice(doc.RetryTaskIDs, func(i, j int) bool { return doc.RetryTaskIDs[i] < doc.RetryTaskIDs[j] })
 		search := []string{doc.Title, f.Path, doc.FailureSummary}
@@ -421,32 +792,60 @@ func (s *WikiDocumentQueueService) project(ctx context.Context, req WikiDocument
 	return result, nil
 }
 
-func wikiDocumentStatus(raw string) string {
-	switch raw {
-	case model.RagJobStatusCancelled:
-		return "failed"
-	case model.RagJobStatusPaused:
-		return "waiting"
-	default:
-		return raw
+// filePermissions 批量解析候选文件权限：按库加载 filetree/libperms 快照后在内存走父链判定，
+// 避免逐文件 file+permissions 查询（每文件 2 条 SQL）。快照不可用时该库回退 DB 批量路径。
+func (s *WikiDocumentQueueService) filePermissions(ctx context.Context, req WikiDocumentQueueRequest, files []wikiDocumentFile) (map[int64]int, error) {
+	perLibrary := make(map[int64][]int64, 4)
+	for _, f := range files {
+		perLibrary[f.LibraryID] = append(perLibrary[f.LibraryID], f.ID)
 	}
-}
-func wikiDocumentFailure(status, reason string) string {
-	if status == model.RagJobStatusCancelled {
-		return "任务已取消"
-	}
-	return wikiRetryQueueFailureSummary(reason)
-}
-func wikiDocumentAggregateStatus(states []string) string {
-	for _, status := range []string{"failed", "processing", "pending", "waiting"} {
-		for _, s := range states {
-			if s == status {
-				return status
+	result := make(map[int64]int, len(files))
+	for libraryID, fileIDs := range perLibrary {
+		permissions, ok, err := s.libraryFilePermissions(ctx, req, libraryID, fileIDs)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			permissions, err = common.BatchGetUserPermissions(req.Eid, model.RESOURCE_TYPE_FILE, fileIDs, req.UserID, ctx)
+			if err != nil {
+				return nil, err
 			}
 		}
+		for id, permission := range permissions {
+			result[id] = permission
+		}
 	}
-	return "success"
+	return result, nil
 }
+
+// libraryFilePermissions 单库快照批量解析；ok=false 表示该库不可用快照，调用方回退 DB。
+func (s *WikiDocumentQueueService) libraryFilePermissions(ctx context.Context, req WikiDocumentQueueRequest, libraryID int64, fileIDs []int64) (map[int64]int, bool, error) {
+	if libraryID <= 0 || !wikiLibraryFilesWithinSnapshotThreshold(ctx, s.db, req.Eid, libraryID) {
+		return nil, false, nil
+	}
+	tree, filePerms, err := loadCapabilitySnapshots(ctx, req.Eid, libraryID)
+	if err != nil {
+		logger.SysWarnf("【Wiki文档队列】知识库%d文件快照加载失败，回退DB批量路径：%v", libraryID, err)
+		return nil, false, nil
+	}
+	resolver, err := common.NewWikiPermissionResolver(req.Eid, req.UserID, ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	resolver.UseLibrarySnapshots(nil, nil, tree, filePerms)
+	permissions, err := resolver.BatchGetFilePermissions(fileIDs)
+	if err != nil {
+		logger.SysWarnf("【Wiki文档队列】知识库%d文件快照解析失败，回退DB批量路径：%v", libraryID, err)
+		return nil, false, nil
+	}
+	return permissions, true, nil
+}
+
+// wikiDocumentStatus 与 model.WikiQueueStatusFromJobStatus 同源，保证展示口径与队列状态列一致。
+func wikiDocumentStatus(raw string) string {
+	return model.WikiQueueStatusFromJobStatus(raw)
+}
+
 func wikiDocumentPagination(page, size, fallback int) (int, int) {
 	if page < 1 {
 		page = 1

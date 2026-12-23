@@ -202,7 +202,7 @@ export function ChunksPipeline({
           if (step.results) {
             stepResults = JSON.parse(step.results);
           }
-        } catch (e) {
+        } catch (_e) {
           // Ignore parse errors
         }
       }
@@ -982,7 +982,7 @@ export function ChunksPipeline({
   };
 
   return (
-    <div className="chunks-pipeline flex-none w-[420px] border-l flex flex-col bg-white">
+    <div className="chunks-pipeline h-full w-full border-l flex flex-col bg-white">
       {/* Header */}
       <div className="h-14 flex items-center justify-between px-5 border-b border-[#E5E7EB]">
         <h3 className="text-sm font-normal text-[#1D1E1F]">{title}</h3>

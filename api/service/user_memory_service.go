@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -91,6 +92,10 @@ func (s *UserMemoryService) GetUserSystemInfo(ctx context.Context, eid, userID i
 
 // FormatUserMemoryForPrompt 格式化用户记忆为 Prompt 片段（包含动态系统信息）
 func (s *UserMemoryService) FormatUserMemoryForPrompt(ctx context.Context, eid, userID int64) string {
+	return s.formatUserMemoryForPrompt(ctx, eid, userID, false)
+}
+
+func (s *UserMemoryService) formatUserMemoryForPrompt(ctx context.Context, eid, userID int64, knowledgeQA bool) string {
 	memory, err := model.GetUserMemory(eid, userID)
 	if err != nil || memory == nil {
 		return ""
@@ -99,6 +104,13 @@ func (s *UserMemoryService) FormatUserMemoryForPrompt(ctx context.Context, eid, 
 	nickname, department := s.GetUserSystemInfo(ctx, eid, userID)
 	smartItems, _ := memory.GetSmartMemoryItems()
 	customItems, _ := memory.GetCustomMemoryItems()
+	if knowledgeQA {
+		// 先区分来源，避免历史记录缺失来源时被归一化成用户主动输入。
+		smartItems = slices.DeleteFunc(smartItems, omitKnowledgeQAMemory)
+		customItems = slices.DeleteFunc(customItems, func(item model.MemoryItem) bool {
+			return item.Source != "" && omitKnowledgeQAMemory(item)
+		})
+	}
 	smartItems = model.NormalizeMemoryItemsForResponse(smartItems, "user_input", model.DefaultMaxUserSmartMemoryItems)
 	customItems = model.NormalizeMemoryItemsForResponse(customItems, "user_input", model.DefaultMaxUserCustomMemoryItems)
 

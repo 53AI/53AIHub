@@ -59,7 +59,7 @@ export function LibraryRecallView() {
 
   const [inputFocus, setInputFocus] = useState(false);
   const [inputValue, setInputValue] = useState("");
-  const [file, setFile] = useState<any>();
+  const [file] = useState<any>();
   const [topNum, setTopNum] = useState(0);
 
   const [isEmpty, setIsEmpty] = useState(true);
@@ -204,7 +204,7 @@ export function LibraryRecallView() {
       setLoading(false);
       setIsEmpty(!(newResultList.length > 0));
       refresh();
-    } catch (error) {
+    } catch (_error) {
       setLoading(false);
       setIsEmpty(true);
     }

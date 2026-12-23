@@ -205,6 +205,8 @@ func (s *AIGenerateIndexStep) Execute(parameters any) error {
 		return fmt.Errorf("%s", errMsg)
 	}
 
+	rag.NotifyRAGChunkChange(context.Background(), params.Eid, params.FileID, "legacy_ai_generate_index")
+
 	// 统计已处理的知识点分块数量
 	var count int64
 	err = s.DB.Model(&model.DocumentChunk{}).

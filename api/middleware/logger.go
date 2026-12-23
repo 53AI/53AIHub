@@ -81,10 +81,9 @@ func Logger() gin.HandlerFunc {
 		if !shouldSkipAccessLog(c.Request.Method, c.Request.URL.Path, status) {
 			logger.Infof(c.Request.Context(), "请求完成: method=%s path=%s status=%d cost=%s request_id=%s", c.Request.Method, c.Request.URL.Path, status, duration.String(), requestID)
 		}
-
 		if status >= http.StatusInternalServerError {
 			headers := formatHeadersRedacted(c.Request.Header)
-			query := c.Request.URL.RawQuery
+			query := logger.SanitizeQuery(c.Request.URL.RawQuery)
 			ip := c.ClientIP()
 			respBody := bw.body.String()
 			reqBody, _ := c.Get("log_request_body")
@@ -156,7 +155,7 @@ func Recovery() gin.HandlerFunc {
 			if r := recover(); r != nil {
 				status := http.StatusInternalServerError
 				ip := c.ClientIP()
-				query := c.Request.URL.RawQuery
+				query := logger.SanitizeQuery(c.Request.URL.RawQuery)
 				headers := formatHeadersRedacted(c.Request.Header)
 				reqBody, _ := c.Get("log_request_body")
 

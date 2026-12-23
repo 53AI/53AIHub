@@ -32,7 +32,7 @@ export function UserMemoryDetail({ agentId, file, onBack, onClose, fullscreen, o
 
   // 内容状态
   const [loading, setLoading] = useState(true);
-  const [content, setContent] = useState('');
+  const [, setContent] = useState('');
   const [savedContent, setSavedContent] = useState('');
 
   // 编辑状态

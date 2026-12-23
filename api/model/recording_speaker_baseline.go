@@ -134,6 +134,39 @@ func ListSpeakerBaselinesByContact(ctx context.Context, eid, contactID int64, li
 	return baselines, total, nil
 }
 
+// ListFinishedSpeakerBaselineIDs 列出本企业已切片完成的基准 ID（增量同步用）。
+//
+// 只回 ID 和归属人，不回音频细节：调用方（端侧声纹库同步）拿 ID 去逐条
+// 取音频算向量，不需要一次把全表结构搬过来。
+// afterID 游标为 0 表示从头开始。
+func ListFinishedSpeakerBaselineIDs(ctx context.Context, eid, afterID int64, limit int) ([]SpeakerBaselineRef, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var rows []RecordingSpeakerBaseline
+	q := DB.WithContext(ctx).Model(&RecordingSpeakerBaseline{}).
+		Select("id, contact_id").
+		Where("eid = ? AND is_deleted = ? AND storage_key <> ? AND storage_key NOT LIKE ? AND storage_key NOT LIKE ? AND storage_key NOT LIKE ?",
+			eid, false, "", SpeakerBaselinePendingPrefix+"%", SpeakerBaselineRetryPrefix+"%", SpeakerBaselineFailedPrefix+"%")
+	if afterID > 0 {
+		q = q.Where("id > ?", afterID)
+	}
+	if err := q.Order("id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	refs := make([]SpeakerBaselineRef, 0, len(rows))
+	for i := range rows {
+		refs = append(refs, SpeakerBaselineRef{ID: rows[i].ID, ContactID: rows[i].ContactID})
+	}
+	return refs, nil
+}
+
+// SpeakerBaselineRef 基准的最小身份信息（增量同步游标用）。
+type SpeakerBaselineRef struct {
+	ID        int64
+	ContactID int64
+}
+
 // GetSpeakerBaselineByID 按 ID 取未删除基准，企业维度隔离。
 func GetSpeakerBaselineByID(ctx context.Context, eid, id int64) (*RecordingSpeakerBaseline, error) {
 	var baseline RecordingSpeakerBaseline

@@ -25,7 +25,7 @@ export class UploadService {
    * @returns Promise<UploadResult>
    */
   static async uploadFile(options: UploadOptions): Promise<UploadResult> {
-    const { file, onProgress, onSuccess, onError } = options
+    const { file, onSuccess, onError } = options
 
     try {
       const res = await uploadApi.upload(file)

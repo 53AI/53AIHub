@@ -1,38 +1,39 @@
-export type {
-  AgentType,
-  ConfigKey,
-  GroupOption,
-  ModelOption,
-  ChannelOption,
-  AgentFormData,
-  Settings,
-  CustomConfig,
-  CompletionParams,
-  FileParseConfig,
-  ImageParseConfig,
-  SuggestedQuestion,
-  FieldItem,
-  RelateAgent,
-  PageLayoutProps,
-  ModelSelectProps,
-  GroupSelectProps,
-  IAgentCreateAdapter,
-  AdapterContextValue,
-  // CreateAgentDialog types
-  AgentTypeOption,
-  AgentPlatformOption,
-  CreateAgentDialogProps,
-  CreateAgentDialogResult,
-  AvatarSlotProps,
-  // Scope types
-  ScopeItem,
-} from './types'
+export type { AdapterProviderProps } from './context'
 
 export {
-  AdapterProvider,
   AdapterContext,
+  AdapterProvider,
   useAgentCreateAdapter,
-  useSupportedPlatforms,
+  useSupportedPlatforms
 } from './context'
-
-export type { AdapterProviderProps } from './context'
+export type {
+  AdapterContextValue,
+  AgentFormData,
+  AgentPlatformOption,
+  AgentType,
+  // CreateAgentDialog types
+  AgentTypeOption,
+  AvatarSlotProps,
+  ChannelOption,
+  CompletionParams,
+  ConfigKey,
+  CreateAgentDialogProps,
+  CreateAgentDialogResult,
+  CustomConfig,
+  FieldItem,
+  FileParseConfig,
+  GroupOption,
+  GroupSelectProps,
+  IAgentCreateAdapter,
+  ImageParseConfig,
+  KnowledgeScopeSetting,
+  KnowledgeScopeTreeNode,
+  ModelOption,
+  ModelSelectProps,
+  PageLayoutProps,
+  RelateAgent,
+  // Scope types
+  ScopeItem,
+  Settings,
+  SuggestedQuestion
+} from './types'

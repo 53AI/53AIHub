@@ -18,7 +18,7 @@ export function WecomLogin({
 
   const handleLogin = () => {
     const redirect_url = encodeURIComponent(
-      encodeURIComponent(`${window.location.origin}/?login_way=wecom_login`)
+      encodeURIComponent(`${window.location.origin}`)
     )
 
     if (isInMobile) {

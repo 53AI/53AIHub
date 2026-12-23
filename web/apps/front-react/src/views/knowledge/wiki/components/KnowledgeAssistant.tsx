@@ -65,7 +65,6 @@ function KnowledgeAssistant({ selectedItemId }: KnowledgeAssistantProps) {
   const setVisible = useKnowledgeAssistantStore((state) => state.setVisible);
   const spaceId = useSpaceStore((state) => state.spaceId);
 
-  const chatRef = useRef<any>(null);
   const locale = useEnterpriseStore((state) => state.language);
 
   // 真实的 agent 信息
@@ -112,7 +111,6 @@ function KnowledgeAssistant({ selectedItemId }: KnowledgeAssistantProps) {
       .then((res) => {
         if (!mounted) return;
         const title = res?.current_version?.title ?? res?.page?.title ?? "";
-        const body = res?.current_version?.body ?? res?.page?.body ?? "";
         const pageId = res?.page?.id ?? selectedItemId;
         const libraryId = res?.page?.library_id;
         setFileInfo({

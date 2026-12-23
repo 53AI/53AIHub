@@ -66,35 +66,38 @@ export const markdownPreview = (
   content = '',
   options: Partial<IVditorOptions> = {}
 ): Promise<void> => {
-  return new Promise(async (resolve) => {
-    await loadLib('vditor')
-    if (!element) element = document.createElement('div')
+  return new Promise<void>((resolve, reject) => {
+    void (async () => {
+      await loadLib('vditor')
+      let target = element
+      if (!target) target = document.createElement('div')
 
-    const originalAfter = options.after
+      const originalAfter = options.after
 
-    window.Vditor.preview(element, content, {
-      mode: 'light',
-      hljs: {
-        lineNumber: true,
-        style: 'github'
-      },
-      math: {
-        engine: 'MathJax',
-        inlineDigit: true,
-        macros: {}
-      },
-      markdown: {
-        toc: false,
-        mark: true,
-        footnotes: true,
-        autoSpace: true
-      },
-      cdn: window.$getPublicPath('/js/vditor'),
-      ...options,
-      after: () => {
-        originalAfter?.()
-        resolve()
-      }
-    })
+      window.Vditor.preview(target, content, {
+        mode: 'light',
+        hljs: {
+          lineNumber: true,
+          style: 'github'
+        },
+        math: {
+          engine: 'MathJax',
+          inlineDigit: true,
+          macros: {}
+        },
+        markdown: {
+          toc: false,
+          mark: true,
+          footnotes: true,
+          autoSpace: true
+        },
+        cdn: window.$getPublicPath('/js/vditor'),
+        ...options,
+        after: () => {
+          originalAfter?.()
+          resolve()
+        }
+      })
+    })().catch(reject)
   })
 }

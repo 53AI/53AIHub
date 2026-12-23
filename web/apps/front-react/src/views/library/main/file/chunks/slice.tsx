@@ -435,7 +435,7 @@ export function SliceView({ onStatusChange }: SliceViewProps) {
 
   // Fullscreen chunk preview
   const [fullscreenChunk, setFullscreenChunk] = useState<ChunkItem | null>(null);
-  const [fullscreenIndex, setFullscreenIndex] = useState(0);
+  const [, setFullscreenIndex] = useState(0);
   const handleFullscreen = useCallback((chunk: ChunkItem, index: number) => {
     setFullscreenChunk(chunk);
     setFullscreenIndex(index);

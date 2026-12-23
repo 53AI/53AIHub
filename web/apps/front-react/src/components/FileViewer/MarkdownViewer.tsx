@@ -40,7 +40,7 @@ const copyItem = {
 export default function MarkdownViewer({ url, content, containerClass, bgColor = '#fff', padding = 'p-6' }: MarkdownViewerProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [markdownContent, setMarkdownContent] = useState('')
+  const [, setMarkdownContent] = useState('')
   const previewRef = useRef<HTMLDivElement>(null)
   const highlighterInstanceRef = useRef<any>(null)
   const eventCallbackRef = useRef<Event[]>([])
@@ -106,7 +106,9 @@ export default function MarkdownViewer({ url, content, containerClass, bgColor =
     })
 
     // 处理积压的事件
-    eventCallbackRef.current.forEach(event => viewerEvent(event))
+    eventCallbackRef.current.forEach((event) => {
+      viewerEvent(event)
+    })
     eventCallbackRef.current = []
 
     highlighterInstanceRef.current.init()

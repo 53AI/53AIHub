@@ -46,6 +46,8 @@ func SupportedDeliverableFormats() []DeliverableFormat {
 
 // ParseDeliverableFormat 解析持久化值或请求里的格式字符串。空值按旧契约回落到
 // DOCX；其余未知值返回 false，由 Plan validation 报 unsupported_artifact_format。
+// LLM 可能给出 docx/xlsx/pptx 之外的别名（excel/word/ppt 等），这里一并归一到
+// 权威枚举，避免把"excel"判非法后又退回文件名猜格式。
 func ParseDeliverableFormat(value string) (DeliverableFormat, bool) {
 	format := DeliverableFormat(strings.ToLower(strings.TrimSpace(value)))
 	switch format {
@@ -53,6 +55,12 @@ func ParseDeliverableFormat(value string) (DeliverableFormat, bool) {
 		return DefaultDeliverableFormat, true
 	case FormatDOCX, FormatXLSX, FormatPPTX:
 		return format, true
+	case "excel", "xls", "sheet", "spreadsheet":
+		return FormatXLSX, true
+	case "word", "doc":
+		return FormatDOCX, true
+	case "ppt", "slides", "deck", "presentation":
+		return FormatPPTX, true
 	default:
 		return "", false
 	}
@@ -142,8 +150,9 @@ func deliverableSupported(title string) bool {
 	return true
 }
 
-// deliverableFormatFor 按标题选择格式（§6 default_mapping）。它不从文件名后缀
-// 反推：扩展名由 format 决定，而不是反过来。
+// deliverableFormatFor 按标题选择格式（§6 default_mapping），仅供没有显式 format
+// 的旧数据兼容。新数据在入口已强制 format 必填，不依赖文本猜测。
+// 不从文件名后缀反推：扩展名由 format 决定，而不是反过来。
 func deliverableFormatFor(title string) DeliverableFormat {
 	lower := strings.ToLower(strings.TrimSpace(title))
 	for _, item := range explicitFormatKeywords {
@@ -159,6 +168,16 @@ func deliverableFormatFor(title string) DeliverableFormat {
 		}
 	}
 	return DefaultDeliverableFormat
+}
+
+// resolveDeliverableFormat 新数据用权威 format 字段；旧数据（无 format）才按标题猜。
+func resolveDeliverableFormat(item Deliverable) DeliverableFormat {
+	if raw := strings.TrimSpace(string(item.Format)); raw != "" {
+		if format, ok := ParseDeliverableFormat(raw); ok {
+			return format
+		}
+	}
+	return deliverableFormatFor(item.Title)
 }
 
 // deliverableTitleWithoutFormatWords 把标题尾部的格式词剥掉，避免出现
@@ -203,20 +222,25 @@ func stripTrailingFormatWords(title string) string {
 // 标题与格式一起确定，多文件/CSV 之类的承诺仍然不进入用户可见方案。
 func primaryDeliverable(opportunity ActionOpportunity) []Deliverable {
 	for _, item := range opportunity.Deliverables {
-		title := strings.TrimSpace(item.Title)
-		if !deliverableSupported(title) {
-			continue
+		if deliverableSupported(strings.TrimSpace(item.Title)) {
+			return []Deliverable{newPrimaryDeliverable(item)}
 		}
-		return []Deliverable{newPrimaryDeliverable(title)}
 	}
+	// 交付物都被过滤掉时回落 objective 当标题：带上第一条 deliverable 的格式。
 	title := strings.TrimSpace(opportunity.Objective)
+	fallback := Deliverable{Title: title}
+	if len(opportunity.Deliverables) > 0 {
+		fallback.Format = opportunity.Deliverables[0].Format
+	}
 	if title == "" {
 		title = "行动成果文档"
+		fallback.Title = title
 	}
-	return []Deliverable{newPrimaryDeliverable(title)}
+	return []Deliverable{newPrimaryDeliverable(fallback)}
 }
 
-func newPrimaryDeliverable(title string) Deliverable {
+func newPrimaryDeliverable(item Deliverable) Deliverable {
+	title := item.Title
 	cleaned := deliverableTitleWithoutFormatWords(title)
 	if cleaned == "" {
 		cleaned = strings.TrimSpace(title)
@@ -224,7 +248,7 @@ func newPrimaryDeliverable(title string) Deliverable {
 	return Deliverable{
 		Type:      CapabilityDocumentGeneration,
 		Title:     cleaned,
-		Format:    deliverableFormatFor(title),
+		Format:    resolveDeliverableFormat(item),
 		IsPrimary: true,
 	}
 }

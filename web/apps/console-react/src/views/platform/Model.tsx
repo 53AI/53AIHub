@@ -44,7 +44,6 @@ export interface ChannelGroup {
 }
 
 export function PlatformModel() {
-  const modelSaveRef = useRef<{ open: (data?: any) => void }>(null);
   const modelSelectRef = useRef<ModelSelectDialogRef>(null);
   const modelSettingRef = useRef<ModelSettingDialogRef>(null);
 

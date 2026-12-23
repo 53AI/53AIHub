@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { Spin, Empty, Checkbox } from "antd";
+import { Spin, Empty, Checkbox, Typography } from "antd";
 import type { WikiPageItem } from "@/api/modules/wiki";
 import { wikiApi } from "@/api/modules/wiki";
 import { permissionsApi } from "@/api/modules/permissions";
@@ -108,7 +108,7 @@ export function KnowledgeSearch({
                   <div className="size-5 rounded flex items-center justify-center bg-[#4798F5] text-white">
                     <SvgIcon name="doc-detail" size={14} />
                   </div>
-                  <span className="flex-1 text-sm text-[#1D1E1F] truncate">{item.title}</span>
+                  <Typography.Text ellipsis={{ tooltip: item.title }} className="flex-1 text-sm text-[#1D1E1F]">{item.title}</Typography.Text>
                 </div>
               );
             })}

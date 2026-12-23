@@ -85,7 +85,7 @@ export function FileViewer({
     try {
       await copyToClip(url)
       message.success('文件链接已复制到剪贴板')
-    } catch (err) {
+    } catch (_err) {
       message.error('复制失败')
     }
   }

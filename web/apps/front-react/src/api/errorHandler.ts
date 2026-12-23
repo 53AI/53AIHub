@@ -93,6 +93,12 @@ export function handleError(error: ErrorResponse, options?: HandleErrorOptions):
   if (msg === 'feature not available: feature not available') {
     return Promise.reject(message.warning(window.$t('common.feature_not_available', { functionName: options?.functionName })))
   }
+  if (msg === 'feature not available: storage quota exceeded') {
+    return Promise.reject(message.warning(window.$t('common.storage_quota_exceeded')))
+  }
+  if (msg === 'feature not available: storage rule quota exceeded') {
+    return Promise.reject(message.warning(window.$t('common.storage_rule_quota_exceeded')))
+  }
   const messageMatch = RESPONSE_MESSAGE_MAP.get(msg || '')
   if (messageMatch) {
     if (messageMatch === 'not_tip') msg = ''

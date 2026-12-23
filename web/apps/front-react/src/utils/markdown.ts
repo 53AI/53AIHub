@@ -20,7 +20,7 @@ const isCodeBlockEnd = (line: string): boolean => {
  * 检测 HTML 注释开始 - 行内任一位置出现 `<!--`
  */
 const isHtmlCommentStart = (line: string): boolean => {
-  return line.includes('<!--')
+  return line.trimStart().startsWith('<!--')
 }
 
 /**
@@ -333,11 +333,7 @@ export const splitMarkdownIntoChunks = (
     minChunkLength?: number
   } = {}
 ): Array<{ content: string; id: number }> => {
-  const {
-    maxChunkLength = 5000,
-    maxChunkLines = 50,
-    minChunkLength = 500
-  } = options
+  const { maxChunkLength = 5000, maxChunkLines = 50, minChunkLength = 500 } = options
 
   const blocks = smartSplitMarkdown(content)
   const chunks: Array<{ content: string; id: number }> = []
@@ -401,15 +397,18 @@ export const splitMarkdownIntoChunks = (
 
   flushTextBuffer()
 
-  return chunks.reduce((acc, chunk) => {
-    const lastChunk = acc[acc.length - 1]
-    if (lastChunk && (lastChunk.content.length + chunk.content.length < maxChunkLength)) {
-      lastChunk.content += '\n\n' + chunk.content
-    } else {
-      acc.push({ content: chunk.content, id: chunk.id })
-    }
-    return acc
-  }, [] as Array<{ content: string; id: number }>)
+  return chunks.reduce(
+    (acc, chunk) => {
+      const lastChunk = acc[acc.length - 1]
+      if (lastChunk && lastChunk.content.length + chunk.content.length < maxChunkLength) {
+        lastChunk.content += '\n\n' + chunk.content
+      } else {
+        acc.push({ content: chunk.content, id: chunk.id })
+      }
+      return acc
+    },
+    [] as Array<{ content: string; id: number }>
+  )
 }
 
 /**
@@ -425,7 +424,7 @@ export const mdToText = (mdText: string) => {
   text = text.replace(/!\[([^\]]*)\]\([^)]+\)/g, '[图片$1]')
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
 
-  let prevText
+  let prevText: string
   let loopCount = 0
   do {
     prevText = text

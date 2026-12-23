@@ -1,12 +1,11 @@
-import { Form, Input, message } from "antd";
+import { Button, Form, Input, message, Tooltip } from "antd";
 import { EyeOutlined, EyeInvisibleOutlined } from "@ant-design/icons";
 import { useCallback, useImperativeHandle, useState, useEffect, useMemo } from "react";
 import IconPopover from "@/components/Icon/popover";
 import { spacesApi } from "@/api/modules/spaces";
 import type { SpaceItem } from "@/api/modules/spaces/types";
-import { uploadApi } from "@/api/modules/upload";
-import { buildPreviewUrl } from "@/utils/preview";
-import { createIconFileFromStatic } from "@km/shared-utils";
+import { confirmDeleteSpace } from "../../space-delete";
+import { buildPresetIconUrl } from "@km/shared-utils";
 import {
   VISIBILITY_TYPE,
   type VisibilityType,
@@ -42,6 +41,7 @@ const VISIBILITY_OPTIONS: VisibilityOption[] = [
 export interface BasicInfoTabProps {
   space: SpaceItem;
   onRefresh: () => Promise<void>;
+  onDeleted?: () => void;
   tabRef?: React.RefObject<TabActionsRef | null>;
   onStateChange?: TabStateChangeHandler;
 }
@@ -51,9 +51,10 @@ export function BasicInfoTab({
   onRefresh,
   tabRef,
   onStateChange,
+  onDeleted,
 }: BasicInfoTabProps) {
   const [form] = Form.useForm();
-  const [iconFile, setIconFile] = useState<File | string>(space.icon || "");
+  const [iconFile, setIconFile] = useState<string>(space.icon || "");
   const [visibility, setVisibility] = useState<VisibilityType>(
     (space.visibility as VisibilityType) ?? VISIBILITY_TYPE.public,
   );
@@ -74,16 +75,10 @@ export function BasicInfoTab({
   }, [space, form]);
 
   const onIconParams = useCallback(
-    async (data: { icon: string; bgLight: string; bgDark: string }) => {
+    (data: { icon: string; bgLight: string; bgDark: string }) => {
       try {
         if (data.icon && data.bgLight && data.bgDark) {
-          const file = (await createIconFileFromStatic(
-            data.icon,
-            data.bgLight,
-            data.bgDark,
-            { size: 100, iconPadding: 24 },
-          )) as File;
-          setIconFile(file);
+          setIconFile(buildPresetIconUrl(data.icon, data.bgLight, data.bgDark));
         } else {
           setIconFile("");
         }
@@ -94,18 +89,8 @@ export function BasicInfoTab({
     [],
   );
 
-  const uploadIcon = useCallback(async (file: File) => {
-    try {
-      const res: any = await uploadApi.upload(file);
-      return res?.data;
-    } catch (error) {
-      return {};
-    }
-  }, []);
-
   const iconDirty = useMemo(() => {
-    const current = typeof iconFile === "string" ? iconFile : "";
-    return current !== (space.icon || "");
+    return iconFile !== (space.icon || "");
   }, [iconFile, space.icon]);
 
   const visibilityDirty = useMemo(() => {
@@ -128,11 +113,7 @@ export function BasicInfoTab({
       setSaving(true);
       const values = await form.validateFields();
 
-      let icon = typeof iconFile === "string" ? iconFile : "";
-      if (iconFile && typeof iconFile !== "string") {
-        const res = await uploadIcon(iconFile);
-        icon = buildPreviewUrl(res?.preview_key) ?? "";
-      }
+      const icon = iconFile;
 
       await spacesApi.update(space.id, {
         name: values.name,
@@ -156,8 +137,23 @@ export function BasicInfoTab({
     visibility,
     space.id,
     onRefresh,
-    uploadIcon,
   ]);
+
+  const canDelete = useMemo(() => {
+    const isSystemSpace = Boolean(space.is_default);
+    const hasLibraries = (space.library_count ?? 0) > 0;
+    const notAllowed = isSystemSpace || hasLibraries;
+    const tipTitle = isSystemSpace
+      ? t("space.system_space_delete_tip")
+      : hasLibraries
+        ? t("space.delete_tip", { total: space.library_count })
+        : "";
+    return { notAllowed, tipTitle };
+  }, [space.is_default, space.library_count, t]);
+
+  const handleDelete = useCallback(() => {
+    confirmDeleteSpace(space, onDeleted);
+  }, [space, onDeleted]);
 
   useImperativeHandle(
     tabRef,
@@ -187,7 +183,7 @@ export function BasicInfoTab({
         {/* Icon + Name */}
         <div className="flex gap-4 items-center mb-[18px]">
           <IconPopover
-            value={typeof iconFile === "string" ? iconFile : ""}
+            value={iconFile}
             onChange={(url) => setIconFile(url)}
             onIconParams={onIconParams}
             className="w-[60px] h-[60px]"
@@ -254,6 +250,32 @@ export function BasicInfoTab({
         </div>
       </Form>
 
+      {/* Danger Zone */}
+      <div className="mt-12">
+        <div className="h-[82px] p-5 bg-[#FAFAFA] rounded-md flex items-center justify-between">
+          <div>
+            <p className="text-base text-[#1D1E1F]">
+              {t("space.basicInfo.danger_zone")}
+            </p>
+            <p className="text-sm text-[#999999] mt-1">
+              {t("space.basicInfo.delete_tip")}
+            </p>
+          </div>
+          {canDelete.notAllowed ? (
+            <Tooltip title={canDelete.tipTitle}>
+              <span>
+                <Button danger onClick={handleDelete} disabled>
+                  {t("action_delete")}
+                </Button>
+              </span>
+            </Tooltip>
+          ) : (
+            <Button danger onClick={handleDelete}>
+              {t("action_delete")}
+            </Button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

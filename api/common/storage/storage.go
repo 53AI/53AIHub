@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,17 @@ type Storage interface {
 	Delete(fileName string) error
 	Load(fileName string) ([]byte, error)
 	GetBasePath() string
+}
+
+// StorageStat 是可选的容量统计能力；未实现时调用方应跳过修复。
+type StorageStat interface {
+	Stat(fileName string) (int64, error)
+}
+
+// ObjectMover 是可选的对象搬运能力：把对象从 srcObjectKey 搬到 destObjectKey（复制后删除源）。
+// 用于聊天临时文件转正；LocalStorage 不实现，调用方应按「无需搬运」处理。
+type ObjectMover interface {
+	MoveObject(srcObjectKey, destObjectKey string) error
 }
 
 type LocalStorage struct {
@@ -104,7 +116,10 @@ func (l *LocalStorage) Save(file []byte, fileName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	fullPath := l.resolvePath(fileName)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path.Dir(fullPath), 0755); err != nil {
 		return fmt.Errorf("create dir error: %w", err)
 	}
@@ -126,7 +141,10 @@ func (l *LocalStorage) SaveFile(srcPath string, fileName string) error {
 	}
 	defer srcFile.Close()
 
-	fullPath := l.resolvePath(fileName)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path.Dir(fullPath), 0o755); err != nil {
 		return fmt.Errorf("create dir error: %w", err)
 	}
@@ -154,7 +172,10 @@ func (l *LocalStorage) SaveFromReader(r io.Reader, fileName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	fullPath := l.resolvePath(fileName)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(path.Dir(fullPath), 0755); err != nil {
 		return fmt.Errorf("create dir error: %w", err)
 	}
@@ -179,14 +200,22 @@ func (l *LocalStorage) SaveFromReader(r io.Reader, fileName string) error {
 func (l *LocalStorage) Exists(fileName string) bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	_, err := os.Stat(l.resolvePath(fileName))
-	return !os.IsNotExist(err)
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(fullPath)
+	return err == nil
 }
 
 func (l *LocalStorage) Delete(fileName string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	err := os.Remove(l.resolvePath(fileName))
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(fullPath)
 	if err != nil {
 		return fmt.Errorf("remove file error: %w", err)
 	}
@@ -196,7 +225,11 @@ func (l *LocalStorage) Delete(fileName string) error {
 func (l *LocalStorage) Load(fileName string) ([]byte, error) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	data, err := os.ReadFile(l.resolvePath(fileName))
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(fullPath)
 	if err != nil {
 		return nil, fmt.Errorf("read file error: %w", err)
 	}
@@ -219,28 +252,64 @@ func GetFileHash(file multipart.File) (string, error) {
 	return hex.EncodeToString(hashInBytes), nil
 }
 
+func (l *LocalStorage) Stat(fileName string) (int64, error) {
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return 0, err
+	}
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 func (l *LocalStorage) GetBasePath() string {
 	return l.BasePath
 }
 
-func (l *LocalStorage) resolvePath(fileName string) string {
-	trimmed := strings.TrimSpace(fileName)
-	if trimmed == "" {
-		return trimmed
+// Size 返回本地对象字节数。
+func (l *LocalStorage) Size(fileName string) (int64, error) {
+	fullPath, err := l.resolvePath(fileName)
+	if err != nil {
+		return 0, err
 	}
-
-	cleaned := filepath.Clean(trimmed)
-	if filepath.IsAbs(cleaned) || strings.TrimSpace(l.BasePath) == "" {
-		return cleaned
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return 0, err
 	}
+	return info.Size(), nil
+}
 
-	cleanBase := filepath.Clean(l.BasePath)
-	sep := string(os.PathSeparator)
-	if cleaned == cleanBase || strings.HasPrefix(cleaned, cleanBase+sep) {
-		return cleaned
+func (l *LocalStorage) resolvePath(fileName string) (string, error) {
+	name := strings.TrimSpace(fileName)
+	if name == "" || strings.TrimSpace(l.BasePath) == "" {
+		return "", fmt.Errorf("invalid local storage path")
 	}
-
-	return filepath.Join(cleanBase, cleaned)
+	base, err := filepath.Abs(l.BasePath)
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean(name)
+	var full string
+	if filepath.IsAbs(clean) {
+		full = clean
+	} else {
+		baseRelative := filepath.Clean(l.BasePath)
+		if clean == baseRelative || strings.HasPrefix(clean, baseRelative+string(os.PathSeparator)) {
+			full, err = filepath.Abs(clean)
+		} else {
+			full = filepath.Join(base, clean)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(base, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("invalid local storage path")
+	}
+	return full, nil
 }
 
 func (a *AliyunOSSStorage) Save(file []byte, fileName string) error {
@@ -300,11 +369,104 @@ func (a *AliyunOSSStorage) Delete(fileName string) error {
 	return nil
 }
 
+// MoveObject 通过 CopyObject + DeleteObject 把临时对象搬到正式路径。
+func (a *AliyunOSSStorage) MoveObject(srcObjectKey, destObjectKey string) error {
+	src := filepath.ToSlash(srcObjectKey)
+	dest := filepath.ToSlash(destObjectKey)
+	if _, err := a.bucket.CopyObject(src, dest); err != nil {
+		return fmt.Errorf("oss copy object error: %w", err)
+	}
+	if err := a.bucket.DeleteObject(src); err != nil {
+		return fmt.Errorf("oss delete source object error: %w", err)
+	}
+	return nil
+}
+
+func (a *AliyunOSSStorage) Stat(fileName string) (int64, error) {
+	return a.Size(fileName)
+}
+
+// Size 返回对象字节数。
+func (a *AliyunOSSStorage) Size(fileName string) (int64, error) {
+	props, err := a.bucket.GetObjectMeta(filepath.ToSlash(fileName))
+	if err != nil {
+		return 0, err
+	}
+	size, err := strconv.ParseInt(props.Get("Content-Length"), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return size, nil
+}
+
 func (a *AliyunOSSStorage) GetBasePath() string {
 	return a.BasePath
+}
+
+// SignedPutURL 生成对象的临时写入地址，供外部服务（如文档压缩器）直接上传结果，
+// 避免大文件在 KM 进程内中转。仅对象存储实现支持。
+func (a *AliyunOSSStorage) SignedPutURL(fileName string, expire time.Duration) (string, error) {
+	return a.bucket.SignURL(filepath.ToSlash(fileName), oss.HTTPPut, int64(expire.Seconds()))
 }
 
 // SignedURL 生成对象的临时读取地址，供 ffmpeg 按需 Range 读取而不必整段下载。
 func (a *AliyunOSSStorage) SignedURL(fileName string, expire time.Duration) (string, error) {
 	return a.bucket.SignURL(filepath.ToSlash(fileName), oss.HTTPGet, int64(expire.Seconds()))
+}
+
+const chatTempLifecycleRuleID = "53aihub-chat-temp-expire"
+
+// EnsurePrefixLifecycle 幂等确保 OSS Bucket 对指定前缀配置了自动过期 Lifecycle 规则。
+// 若 AccessKey 缺少 PutBucketLifecycle/GetBucketLifecycle 权限会返回 error，由调用方降级为 Warn 日志。
+func (a *AliyunOSSStorage) EnsurePrefixLifecycle(prefix string, expireDays int) error {
+	if a == nil || a.client == nil || strings.TrimSpace(a.BucketName) == "" {
+		return fmt.Errorf("oss client or bucket not initialized")
+	}
+	if expireDays <= 0 {
+		expireDays = 7
+	}
+	normalizedPrefix := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(prefix)), "/")
+	if normalizedPrefix == "" {
+		return fmt.Errorf("lifecycle prefix is empty")
+	}
+	if !strings.HasSuffix(normalizedPrefix, "/") {
+		normalizedPrefix += "/"
+	}
+
+	var existingRules []oss.LifecycleRule
+	res, err := a.client.GetBucketLifecycle(a.BucketName)
+	if err != nil {
+		var srvErr oss.ServiceError
+		if !(strings.Contains(err.Error(), "NoSuchLifecycle") || (srvErr.StatusCode == 404)) {
+			// 仅忽略 404 NoSuchLifecycle，其余权限/网络错误向上返回
+			if ossErr, ok := err.(oss.ServiceError); !ok || ossErr.StatusCode != 404 {
+				return fmt.Errorf("get oss lifecycle failed: %w", err)
+			}
+		}
+	} else {
+		existingRules = res.Rules
+	}
+
+	targetRule := oss.BuildLifecycleRuleByDays(chatTempLifecycleRuleID, normalizedPrefix, true, expireDays)
+	updated := false
+	for i := range existingRules {
+		if existingRules[i].ID == chatTempLifecycleRuleID || existingRules[i].Prefix == normalizedPrefix {
+			if existingRules[i].Prefix == normalizedPrefix &&
+				existingRules[i].Status == "Enabled" &&
+				existingRules[i].Expiration != nil &&
+				existingRules[i].Expiration.Days == expireDays {
+				return nil
+			}
+			existingRules[i] = targetRule
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		existingRules = append(existingRules, targetRule)
+	}
+	if err := a.client.SetBucketLifecycle(a.BucketName, existingRules); err != nil {
+		return fmt.Errorf("set oss lifecycle failed: %w", err)
+	}
+	return nil
 }

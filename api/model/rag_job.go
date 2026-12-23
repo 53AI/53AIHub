@@ -94,7 +94,7 @@ func IsWikiJobType(jobType string) bool {
 // pipeline whose progress must not be written into File's RAG status.
 func IsStandalonePipelineJobType(jobType string) bool {
 	switch strings.TrimSpace(jobType) {
-	case "wiki_page_generation", "wiki_page_vectorization", "graph_pipeline_generation", "generate_knowledge_map":
+	case "wiki_page_generation", "wiki_page_vectorization", "graph_pipeline_generation", "generate_knowledge_map", "rag_chunk_es_reconcile":
 		return true
 	default:
 		return false
@@ -150,6 +150,8 @@ func (job *RagJob) UpdateJobStatusToFailed(db *gorm.DB, reason string) error {
 	}).Error; err != nil {
 		return fmt.Errorf("更新job状态失败: %v", err)
 	}
+
+	RefreshWikiQueueStateForJobBestEffort(context.Background(), db, job)
 
 	// 更新相关的未完成步骤状态为失败
 	unfinishedStatuses := []string{RagJobStepStatusPending, RagJobStepStatusProcessing}

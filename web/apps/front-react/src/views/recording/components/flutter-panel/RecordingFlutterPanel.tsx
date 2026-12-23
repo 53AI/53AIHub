@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CloseOutlined } from '@ant-design/icons'
-import { Button, Spin } from 'antd'
+import { Button, Spin, Typography } from 'antd'
 import { SidePanel } from '@km/shared-components-react'
 import { useRecordingFlutterPanel } from '@/stores/modules/recording-flutter-panel'
 import { extractFlutterPath } from './panelPath'
@@ -108,7 +108,7 @@ export function RecordingFlutterPanel() {
       <div className="h-full p-2 pl-0">
         <div className="flex h-full flex-col rounded-2xl bg- border bg-white overflow-hidden">
           <div className="flex h-[52px] flex-none items-center justify-between gap-2 border-b border-[#E8EAED] px-4">
-            <span className="truncate text-sm font-medium text-[#1D1E1F]">{appTitle}</span>
+            <Typography.Text ellipsis={{ tooltip: appTitle }} className="text-sm font-medium text-[#1D1E1F]">{appTitle}</Typography.Text>
             <Button type="text" size="small" aria-label="关闭" icon={<CloseOutlined />} onClick={close} />
           </div>
           <div className="relative min-h-0 flex-1">

@@ -533,6 +533,10 @@ func respondRecordingEntityMemoryError(c *gin.Context, err error) bool {
 		c.JSON(http.StatusForbidden, model.ForbiddenError.ToNewErrorResponse("无权操作会议记忆"))
 	case errors.Is(err, service.ErrRecordingEntityMemoryNotFound):
 		c.JSON(http.StatusNotFound, model.ParamError.ToNewErrorResponse("记忆实体或事实不存在"))
+	case errors.Is(err, service.ErrRecordingSelfPersonProtected):
+		c.JSON(http.StatusConflict, model.ParamError.ToNewErrorResponse("该人物已设为本人，请先取消本人关联；融合时也可以选择本人作为保留目标"))
+	case errors.Is(err, service.ErrRecordingSelfPersonInvalid):
+		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("只能将当前用户自己的有效人物记忆设为本人"))
 	case errors.Is(err, service.ErrRecordingEntityMemoryHasFacts):
 		c.JSON(http.StatusBadRequest, model.ParamError.ToNewErrorResponse("请先删除该实体的全部有效事实"))
 	case errors.Is(err, service.ErrRecordingEntityMemoryDuplicate):

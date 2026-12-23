@@ -196,7 +196,7 @@ export function useKnowledgeSenderConfig(
 	const loadSpaceList = useSpaceStore((s) => s.loadSpaceList);
 
 	// ============ State ============
-	const [agentInfo, setAgentInfo] = useState<any>(currentAgent || null);
+	const [, setAgentInfo] = useState<any>(currentAgent || null);
 	const [agentModels, setAgentModels] = useState<
 		KnowledgeSenderConfig["agentModels"]
 	>([]);
@@ -721,15 +721,15 @@ export function useKnowledgeSenderConfig(
 			setSelectedMentionLinks([]);
 		} else {
 			const newLinks: any[] = [];
-			(next.selectedFiles || []).forEach((f) =>
-				newLinks.push(makeKnowledgeLink("file", f)),
-			);
-			(next.selectedLibraries || []).forEach((l) =>
-				newLinks.push(makeKnowledgeLink("library", l, { library_id: l.id })),
-			);
-			(next.selectedSpaces || []).forEach((s) =>
-				newLinks.push(makeKnowledgeLink("space", s)),
-			);
+			(next.selectedFiles || []).forEach((f) => {
+				newLinks.push(makeKnowledgeLink("file", f));
+			});
+			(next.selectedLibraries || []).forEach((l) => {
+				newLinks.push(makeKnowledgeLink("library", l, { library_id: l.id }));
+			});
+			(next.selectedSpaces || []).forEach((s) => {
+				newLinks.push(makeKnowledgeLink("space", s));
+			});
 			setSelectedMentionLinks(newLinks);
 		}
 	}, []);

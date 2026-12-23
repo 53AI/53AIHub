@@ -21,7 +21,6 @@ export function CreateNewEnterprise(props: CreateNewEnterpriseProps) {
   const enterpriseStore = useEnterpriseStore();
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [activeStep, setActiveStep] = useState<"form" | "waiting">("form");
   const [isAccountValid, setIsAccountValid] = useState(false);
   const [isAccountExists, setIsAccountExists] = useState(true);
@@ -128,7 +127,6 @@ export function CreateNewEnterprise(props: CreateNewEnterpriseProps) {
     }
 
     const values = form.getFieldsValue();
-    const { enterprise_name, domain, username, verify_code, password } = values;
 
     setSubmitting(true);
 
@@ -154,7 +152,7 @@ export function CreateNewEnterprise(props: CreateNewEnterpriseProps) {
       await createEnterprise(values);
       resetForm();
     } catch (error) {
-      console.log("error", error);
+      console.error("error", error);
     } finally {
       setSubmitting(false);
     }
@@ -183,17 +181,12 @@ export function CreateNewEnterprise(props: CreateNewEnterpriseProps) {
       }
       const access_token = (userStore.info as any).access_token;
       if (access_token) {
-        setLoading(true);
-        try {
-          // 待审核状态
-          const { list = [] } = await enterpriseStore.loadListData({
-            data: { status: 0 },
-          });
-          if (list.length > 0) {
-            setActiveStep("waiting");
-          }
-        } finally {
-          setLoading(false);
+        // 待审核状态
+        const { list = [] } = await enterpriseStore.loadListData({
+          data: { status: 0 },
+        });
+        if (list.length > 0) {
+          setActiveStep("waiting");
         }
       }
       if (localStorage.getItem("login_type")) {

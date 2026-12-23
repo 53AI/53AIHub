@@ -274,8 +274,8 @@ func buildRecordingTaxonomyV2UserPrompt(ctx context.Context, eid, userID, fileID
 
 // recordingTaxonomyV2Participants 从纪要 JSON 提取参与人（仅用于现场判断）。
 func recordingTaxonomyV2Participants(fileID int64) string {
-	summary, err := model.GetSummaryByTemplateID(fileID, 0)
-	if err != nil || summary == nil {
+	raw, err := loadCleanMinutesJSON(fileID)
+	if err != nil || raw == "" {
 		return ""
 	}
 	var payload struct {
@@ -286,7 +286,7 @@ func recordingTaxonomyV2Participants(fileID int64) string {
 			} `json:"participants"`
 		} `json:"meeting"`
 	}
-	if json.Unmarshal([]byte(summary.SummaryContent), &payload) != nil {
+	if json.Unmarshal([]byte(raw), &payload) != nil {
 		return ""
 	}
 	parts := make([]string, 0, len(payload.Meeting.Participants))

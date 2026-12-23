@@ -4,8 +4,6 @@
 
 import type { SDKToIframeMessage, IframeToSDKMessage, SDKConfig } from '../types';
 
-type MessageHandler = (payload: unknown) => void;
-
 export interface PostMessageHandlers {
   onReady?: () => void;
   onResize?: (size: { width: number; height: number }) => void;

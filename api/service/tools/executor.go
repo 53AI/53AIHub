@@ -45,6 +45,9 @@ const (
 	SandboxSessionIDKey      contextKey = "sandbox_session_id"
 	SandboxCWDKey            contextKey = "sandbox_cwd"
 	SandboxEnvVarsKey        contextKey = "sandbox_env_vars"
+	WebSearchHandlerKey      contextKey = "web_search_handler"
+	EmailHandlerKey          contextKey = "email_handler"
+	KnowledgeToolRuntimeKey  contextKey = "knowledge_tool_runtime"
 )
 
 // SandboxRequest represents the payload sent to the sandbox service
@@ -165,6 +168,15 @@ func ExecuteToolWithResult(ctx context.Context, name string, args map[string]int
 	case "web_fetch":
 		return executeWebFetch(ctx, args)
 
+	case "web-search":
+		return executeWebSearch(ctx, args)
+
+	case "email":
+		return executeEmail(ctx, args)
+
+	case "outbound_webhook":
+		return executeOutboundWebhook(ctx, args)
+
 	case "memory_search":
 		return executeMemorySearch(ctx, args)
 
@@ -179,6 +191,21 @@ func ExecuteToolWithResult(ctx context.Context, name string, args map[string]int
 
 	case "query_business_memory":
 		return executeQueryBusinessMemory(ctx, args)
+
+	case "search_knowledge_base":
+		return executeSearchKnowledgeBase(ctx, args)
+
+	case "read_document_section":
+		return executeReadDocumentSection(ctx, args)
+
+	case "search_wiki":
+		return executeSearchWiki(ctx, args)
+
+	case "list_knowledge_files":
+		return executeListKnowledgeFiles(ctx, args)
+
+	case "batch_extract_documents":
+		return executeBatchExtractDocuments(ctx, args)
 
 	default:
 		return nil, fmt.Errorf("tool execution not implemented for: %s", name)
@@ -2171,6 +2198,21 @@ func ExecuteToolStream(ctx context.Context, name string, args map[string]interfa
 			return executeWebFetch(ctx, args)
 		}, handler)
 
+	case "web-search":
+		return executeSyncToolStream(ctx, "web-search", func() (*ToolResult, error) {
+			return executeWebSearch(ctx, args)
+		}, handler)
+
+	case "email":
+		return executeSyncToolStream(ctx, "email", func() (*ToolResult, error) {
+			return executeEmail(ctx, args)
+		}, handler)
+
+	case "outbound_webhook":
+		return executeSyncToolStream(ctx, "outbound_webhook", func() (*ToolResult, error) {
+			return executeOutboundWebhook(ctx, args)
+		}, handler)
+
 	// 二号总裁探讨只读上下文工具（Phase 2B/2C）。
 	// 这三个工具此前只注册在非流式分发里，而 Relay 实际总是走流式路径，
 	// 导致「工具已注入模型、执行时却恒报 tool execution not implemented」，
@@ -2188,6 +2230,33 @@ func ExecuteToolStream(ctx context.Context, name string, args map[string]interfa
 	case "query_business_memory":
 		return executeSyncToolStream(ctx, "query_business_memory", func() (*ToolResult, error) {
 			return executeQueryBusinessMemory(ctx, args)
+		}, handler)
+
+	// Agentic RAG 只读知识库工具簇：同时注册到流式分发路径，
+	// 防止单工具调用走 ExecuteToolStream 时落入 default 报 tool execution not implemented。
+	case "search_knowledge_base":
+		return executeSyncToolStream(ctx, "search_knowledge_base", func() (*ToolResult, error) {
+			return executeSearchKnowledgeBase(ctx, args)
+		}, handler)
+
+	case "read_document_section":
+		return executeSyncToolStream(ctx, "read_document_section", func() (*ToolResult, error) {
+			return executeReadDocumentSection(ctx, args)
+		}, handler)
+
+	case "search_wiki":
+		return executeSyncToolStream(ctx, "search_wiki", func() (*ToolResult, error) {
+			return executeSearchWiki(ctx, args)
+		}, handler)
+
+	case "list_knowledge_files":
+		return executeSyncToolStream(ctx, "list_knowledge_files", func() (*ToolResult, error) {
+			return executeListKnowledgeFiles(ctx, args)
+		}, handler)
+
+	case "batch_extract_documents":
+		return executeSyncToolStream(ctx, "batch_extract_documents", func() (*ToolResult, error) {
+			return executeBatchExtractDocuments(ctx, args)
 		}, handler)
 
 	default:

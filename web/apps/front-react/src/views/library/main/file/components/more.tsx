@@ -7,6 +7,7 @@ import PermissionFile from "../../../components/permission/File";
 import { HistoryDrawer, HistoryDrawerRef } from "../../history";
 import { copyToClip } from "@km/shared-utils";
 import { buildUrl } from "@/utils/router";
+import { resolveFilePreviewUrl } from "@/hooks/useFilePreviewUrl";
 import { t } from "@/locales";
 import { MoreDropdown, MenuItem } from "@/components/MoreDropdown";
 import type { FileItem } from "@/api/modules/files/types";
@@ -53,7 +54,7 @@ export function FileMore({
           message.error("文件不存在或无法下载");
           return;
         }
-        const url = file.file_url;
+        const url = (await resolveFilePreviewUrl(file.id, file.file_url)) || file.file_url;
         try {
           const response = await fetch(url);
           if (!response.ok) {

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -508,6 +509,9 @@ func GetFile(c *gin.Context) {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			go func() {
 				elasticsearch.SyncFileToES(&model.File{ID: fileID}, "delete")
+				if err := service.EnqueueRAGChunkESReconcile(context.Background(), eid, fileID, "missing_file_cleanup"); err != nil {
+					logger.SysWarnf("【RAG分片索引】清理已删除文件的分片索引任务失败：%v", err)
+				}
 				logger.SysLogf("清理不存在文件的ES索引: fileID=%d", fileID)
 			}()
 		}
@@ -537,6 +541,10 @@ func GetFile(c *gin.Context) {
 		c.JSON(http.StatusForbidden, model.AuthFailed.ToResponse(err))
 		return
 	}
+	// Permission 是 gorm:"-" 的计算字段，GetFileByID 查出来恒为 0；
+	// 与 /api/files/all 的 filterFilesByPermission 保持一致，把实测权限写回响应，
+	// 否则前端拿到 0(none) 会误判为无权限（深链接预览空白/落到申请权限页）。
+	file.Permission = permisson
 
 	_ = file.LoadUploadFile()
 	_ = file.LoadLastBodyTime()
@@ -725,7 +733,236 @@ func GetAllFileList(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
 		return
 	}
+	// fields=light：列表场景去掉 AI 生成的长文本（summary/questions/knowledge_map/insight_summary），
+	// 详情页按需走 GET /api/files/:id，避免整库列表把 7MB 级文本带给前端
+	if strings.EqualFold(c.DefaultQuery("fields", ""), "light") {
+		applyLightFileFields(filteredFiles)
+	}
 	c.JSON(http.StatusOK, model.Success.ToResponseWithRequestID(filteredFiles, c.GetString(helper.RequestIdKey)))
+}
+
+// applyLightFileFields 列表场景瘦身：去掉 AI 长文本，并把 cleaning_rule_info 压成 {"status":...}。
+func applyLightFileFields(files []model.File) {
+	for i := range files {
+		files[i].Summary = ""
+		files[i].Questions = ""
+		files[i].KnowledgeMap = ""
+		files[i].InsightSummary = ""
+		files[i].CleaningRuleInfo = compactCleaningStatus(files[i].CleaningRuleInfo, files[i].RunStatus)
+	}
+}
+
+// compactCleaningStatus 把 cleaning_rule_info 压成只含 status 的最小 JSON，供列表场景使用。
+func compactCleaningStatus(cleaningRuleInfo, runStatus string) string {
+	status := strings.TrimSpace(runStatus)
+	if strings.TrimSpace(cleaningRuleInfo) != "" {
+		var raw struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(cleaningRuleInfo), &raw); err == nil && strings.TrimSpace(raw.Status) != "" {
+			status = raw.Status
+		}
+	}
+	if status == "" {
+		return ""
+	}
+	buf, err := json.Marshal(map[string]string{"status": status})
+	if err != nil {
+		return ""
+	}
+	return string(buf)
+}
+
+// CorpusFileListResponse 语料视图分页响应。
+type CorpusFileListResponse struct {
+	Entries []model.File `json:"entries"`
+	Total   int          `json:"total"`
+	HasMore bool         `json:"has_more"`
+}
+
+// GetCorpusFileList godoc
+// @Summary 语料视图分页（服务端筛选与分页）
+// @Description 按运行状态筛选知识库内文件，只返回当前用户可编辑语料（权限 >= 可编辑知识/语料）的文件，按更新时间倒序分页；替代前端全量拉取后本地分页
+// @Tags 文件管理
+// @Produce json
+// @Security BearerAuth
+// @Param library_id query int true "知识库ID"
+// @Param run_status query string false "运行状态，逗号分隔"
+// @Param offset query int false "偏移" default(0)
+// @Param limit query int false "单页数量，最大 200" default(30)
+// @Param fields query string false "传 light 时去掉 AI 长文本"
+// @Success 200 {object} model.CommonResponse{data=CorpusFileListResponse}
+// @Router /api/files/corpus [get]
+func GetCorpusFileList(c *gin.Context) {
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+
+	libraryID, err := strconv.ParseInt(c.Query("library_id"), 10, 64)
+	if err != nil || libraryID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("知识库ID不能为空")))
+		return
+	}
+	if _, ok := requireLibraryPermission(c, eid, userID, libraryID, model.PERMISSION_VIEW_ONLY, "无权限访问此知识库", c.Request.Context()); !ok {
+		return
+	}
+
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if offset < 0 {
+		offset = 0
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "30"))
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 200 {
+		limit = 200
+	}
+
+	var runStatusValues []string
+	if runStatus := strings.TrimSpace(c.Query("run_status")); runStatus != "" {
+		runStatusValues = strings.Split(runStatus, ",")
+	}
+
+	ids, err := model.GetCorpusFileIDs(eid, libraryID, runStatusValues)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
+		return
+	}
+	// 语料视图口径：仅「可编辑语料」的文件（>= PERMISSION_EDIT_ALL）
+	permissions, err := service.BatchGetUserPermissions(eid, model.RESOURCE_TYPE_FILE, ids, userID, c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
+		return
+	}
+	editableIDs := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if permissions[id] >= model.PERMISSION_EDIT_ALL {
+			editableIDs = append(editableIDs, id)
+		}
+	}
+	total := len(editableIDs)
+	pageIDs := []int64{}
+	if offset < total {
+		end := offset + limit
+		if end > total {
+			end = total
+		}
+		pageIDs = editableIDs[offset:end]
+	}
+
+	files, err := model.GetFilesByIDsPreserveOrder(eid, pageIDs)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
+		return
+	}
+	for i := range files {
+		files[i].Permission = permissions[files[i].ID]
+	}
+	if strings.EqualFold(c.DefaultQuery("fields", ""), "light") {
+		applyLightFileFields(files)
+	}
+
+	c.JSON(http.StatusOK, model.Success.ToResponse(CorpusFileListResponse{
+		Entries: files,
+		Total:   total,
+		HasMore: offset+limit < total,
+	}))
+}
+
+// GetFileIDList godoc
+// @Summary 获取知识库文件 ID 清单
+// @Description 按知识库（可按类型/运行状态过滤）返回文件 id 列表，供前端跨页全选与批量操作；仅返回 id，体积恒定
+// @Tags 文件管理
+// @Produce json
+// @Security BearerAuth
+// @Param library_id query int true "知识库ID"
+// @Param run_status query string false "运行状态，逗号分隔"
+// @Param type query string false "dir/folder 或 file"
+// @Success 200 {object} model.CommonResponse{data=[]int64}
+// @Router /api/files/ids [get]
+func GetFileIDList(c *gin.Context) {
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+
+	libraryID, err := strconv.ParseInt(c.Query("library_id"), 10, 64)
+	if err != nil || libraryID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("知识库ID不能为空")))
+		return
+	}
+	if _, ok := requireLibraryPermission(c, eid, userID, libraryID, model.PERMISSION_VIEW_ONLY, "无权限访问此知识库", c.Request.Context()); !ok {
+		return
+	}
+
+	var fileType *int
+	if typeStr := strings.TrimSpace(c.Query("type")); typeStr != "" {
+		parsed, parseErr := parseFileTypeFilter(typeStr)
+		if parseErr != nil {
+			c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(parseErr))
+			return
+		}
+		fileType = parsed
+	}
+	var runStatusValues []string
+	if runStatus := strings.TrimSpace(c.Query("run_status")); runStatus != "" {
+		runStatusValues = strings.Split(runStatus, ",")
+	}
+
+	ids, err := model.GetFileIDsByLibrary(eid, libraryID, fileType, runStatusValues)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
+		return
+	}
+	// permission_min：只回当前用户权限达到该级别的文件（语料视图全选 = 400）
+	if minStr := strings.TrimSpace(c.Query("permission_min")); minStr != "" {
+		if minPerm, parseErr := strconv.Atoi(minStr); parseErr == nil && minPerm > 0 {
+			permissions, permErr := service.BatchGetUserPermissions(eid, model.RESOURCE_TYPE_FILE, ids, userID, c.Request.Context())
+			if permErr != nil {
+				c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(permErr))
+				return
+			}
+			filtered := make([]int64, 0, len(ids))
+			for _, id := range ids {
+				if permissions[id] >= minPerm {
+					filtered = append(filtered, id)
+				}
+			}
+			ids = filtered
+		}
+	}
+	c.JSON(http.StatusOK, model.Success.ToResponse(ids))
+}
+
+// GetFileStatusSnapshots godoc
+// @Summary 获取知识库文件状态快照（轮询专用）
+// @Description 只返回 id / updated_time / run_status / cleaning_rule_info 的轻量快照，供前端增量轮询替代整库全量拉取；updated_after>0 时只返回该时间之后有变化的行
+// @Tags 文件管理
+// @Produce json
+// @Security BearerAuth
+// @Param library_id query int true "知识库ID"
+// @Param updated_after query int false "只返回更新时间大于该毫秒时间戳的行，0 表示全量轻量快照"
+// @Success 200 {object} model.CommonResponse{data=[]model.FileStatusSnapshot}
+// @Router /api/files/status [get]
+func GetFileStatusSnapshots(c *gin.Context) {
+	eid := config.GetEID(c)
+	userID := config.GetUserId(c)
+
+	libraryID, err := strconv.ParseInt(c.Query("library_id"), 10, 64)
+	if err != nil || libraryID <= 0 {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("知识库ID不能为空")))
+		return
+	}
+
+	if _, ok := requireLibraryPermission(c, eid, userID, libraryID, model.PERMISSION_VIEW_ONLY, "无权限访问此知识库", c.Request.Context()); !ok {
+		return
+	}
+
+	updatedAfter, _ := strconv.ParseInt(c.DefaultQuery("updated_after", "0"), 10, 64)
+	snapshots, err := model.GetFileStatusSnapshots(eid, libraryID, updatedAfter)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
+		return
+	}
+	c.JSON(http.StatusOK, model.Success.ToResponseWithRequestID(snapshots, c.GetString(helper.RequestIdKey)))
 }
 
 // GetFileChildrenList godoc
@@ -808,7 +1045,8 @@ func GetFileChildrenList(c *gin.Context) {
 		runStatusValues = strings.Split(req.RunStatus, ",")
 	}
 
-	files, total, err := model.GetFilesByParentPathAndLibraryWithFilter(
+	withTotal := c.DefaultQuery("with_total", "1") == "1"
+	files, total, hasMore, err := model.GetFilesByParentPathAndLibraryWithFilter(
 		eid,
 		req.LibraryID,
 		req.Path,
@@ -817,6 +1055,7 @@ func GetFileChildrenList(c *gin.Context) {
 		limit,
 		fileType,
 		runStatusValues,
+		withTotal,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
@@ -828,11 +1067,17 @@ func GetFileChildrenList(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, model.FileError.ToResponse(err))
 		return
 	}
+	if strings.EqualFold(c.DefaultQuery("fields", ""), "light") {
+		applyLightFileFields(filteredFiles)
+	}
 
 	response := FileChildrenResponse{
 		Entries: filteredFiles,
 	}
-	if offset+limit < int(total) {
+	if withTotal {
+		hasMore = offset+limit < int(total)
+	}
+	if hasMore {
 		response.NextPageToken = encodePageToken(offset + limit)
 	}
 	if offset-limit >= 0 {
@@ -890,6 +1135,16 @@ func GetRagFileRunStats(c *gin.Context) {
 	}
 
 	if _, ok := requireLibraryPermission(c, eid, userID, libraryID, model.PERMISSION_VIEW_ONLY, "无权限访问此知识库"); !ok {
+		return
+	}
+	// 数据统计仅知识库管理员可见（空间管理员继承到库上的权限同样计入）
+	permission, permErr := service.GetUserPermission(eid, model.RESOURCE_TYPE_LIBRARY, libraryID, userID, c.Request.Context())
+	if permErr != nil {
+		c.JSON(http.StatusInternalServerError, model.SystemError.ToResponse(permErr))
+		return
+	}
+	if permission < model.PERMISSION_MANAGE {
+		c.JSON(http.StatusForbidden, model.ForbiddenError.WithMessage("仅知识库管理员可查看数据统计"))
 		return
 	}
 	summary, err := model.GetRagFileRunStatsSummary(eid, &libraryID)

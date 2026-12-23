@@ -1,6 +1,8 @@
 module.exports = {
   extends: ['@commitlint/config-conventional'],
   rules: {
+    // scope 必填：每条提交都要写清影响范围，如 feat(front-react): xxx
+    'scope-empty': [2, 'never'],
     // 类型枚举，git提交type必须是以下类型
     'type-enum': [
       2,

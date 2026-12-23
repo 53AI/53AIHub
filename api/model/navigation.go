@@ -1,6 +1,11 @@
 package model
 
-import "errors"
+import (
+	"errors"
+	"time"
+
+	"gorm.io/gorm"
+)
 
 type Navigation struct {
 	NavigationID int64              `json:"navigation_id" gorm:"primaryKey;autoIncrement;comment:自增id"`
@@ -105,6 +110,76 @@ func BatchUpdateNavigationSort(sortList []struct {
 	}
 
 	return tx.Commit().Error
+}
+
+type defaultNavigationSeed struct {
+	Name     string
+	JumpPath string
+	Sort     int
+	Icon     string
+	Config   string
+}
+
+// DefaultNavigationSeeds 企业默认系统导航清单（含 /research）。
+// /knowledge 由前端按版本与部署开关过滤显示，清单本身保持一份。
+func DefaultNavigationSeeds() []defaultNavigationSeed {
+	return []defaultNavigationSeed{
+		{Name: "首页", JumpPath: "/index", Sort: 9999, Icon: "/static/images/icon/icon34.png", Config: `{"target":1,"seo_title":"","seo_keywords":"","seo_description":""}`},
+		{Name: "智能体", JumpPath: "/agent", Sort: 9997, Icon: "/static/images/icon/icon33.png", Config: `{"target":1,"seo_title":"","seo_keywords":"","seo_description":""}`},
+		{Name: "知识库", JumpPath: "/knowledge", Sort: 9998, Icon: "/static/images/icon/icon5.png", Config: `{"target":1,"seo_title":"","seo_keywords":"","seo_description":""}`},
+		{Name: "提示词", JumpPath: "/prompt", Sort: 9996, Icon: "/static/images/icon/icon32.png", Config: `{"target":1,"seo_title":"","seo_keywords":"","seo_description":""}`},
+		{Name: "AI工具", JumpPath: "/toolkit", Sort: 9996, Icon: "/static/images/icon/icon10.png", Config: `{"target":1,"seo_title":"","seo_keywords":"","seo_description":""}`},
+		{Name: "技能库", JumpPath: "/skills", Sort: 9998, Icon: "/static/images/icon/icon35.png", Config: `{"target":1,"seo_title":"","seo_keywords":"","seo_description":""}`},
+		{Name: "定时任务", JumpPath: "/research", Sort: 9994, Icon: "/static/images/icon/icon31.png", Config: `{"target":1}`},
+	}
+}
+
+// EnsureDefaultNavigations 幂等补齐企业默认导航，只插入缺失的 jump_path，
+// 不覆盖用户已有导航的名称、排序、图标或启用状态，供初始化与存量企业补漏共用。
+func EnsureDefaultNavigations(tx *gorm.DB, eid int64) error {
+	if tx == nil {
+		return errors.New("db is nil")
+	}
+	if eid <= 0 {
+		return errors.New("eid不能为空")
+	}
+	var existingPaths []string
+	if err := tx.Model(&Navigation{}).Where("eid = ?", eid).Pluck("jump_path", &existingPaths).Error; err != nil {
+		return err
+	}
+	existing := make(map[string]bool, len(existingPaths))
+	for _, path := range existingPaths {
+		existing[path] = true
+	}
+	now := time.Now().UnixMilli()
+	for _, seed := range DefaultNavigationSeeds() {
+		if existing[seed.JumpPath] {
+			continue
+		}
+		icon := seed.Icon
+		if icon == "" {
+			icon = "/static/images/navigation/default.svg"
+		}
+		nav := Navigation{
+			Eid:      eid,
+			Name:     seed.Name,
+			JumpPath: seed.JumpPath,
+			Type:     NavigationTypeSystemBuiltIn,
+			Sort:     seed.Sort,
+			Icon:     icon,
+			Config:   seed.Config,
+			Status:   NavigationStatusEnabled,
+			BaseModel: BaseModel{
+				CreatedTime: now,
+				UpdatedTime: now,
+			},
+		}
+		if err := tx.Create(&nav).Error; err != nil {
+			return err
+		}
+		existing[seed.JumpPath] = true
+	}
+	return nil
 }
 
 func GetNavigationsByEid(eid int64) ([]*Navigation, error) {

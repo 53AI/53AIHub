@@ -69,7 +69,7 @@ export const EditDrawer = forwardRef<EditDrawerRef, EditDrawerProps>(
     const [visible, setVisible] = useState(false);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-    const [curChunk, setCurChunk] = useState<KnowledgeChunk | null>(null);
+    const [, setCurChunk] = useState<KnowledgeChunk | null>(null);
     const [drawerFile, setDrawerFile] = useState<FileItem | null>(null);
 
     const [knowledge, setKnowledge] = useState<KnowledgeChunk>({

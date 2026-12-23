@@ -33,17 +33,6 @@ const CHUNK_MODE = {
 
 const HEADER_TYPES = ['h1', 'h2', 'h3', 'h4', 'h5'] as const
 
-const getHeaderLabel = (type: string) => {
-  const map: Record<string, string> = {
-    h1: t('knowledge.chunk.header_h1'),
-    h2: t('knowledge.chunk.header_h2'),
-    h3: t('knowledge.chunk.header_h3'),
-    h4: t('knowledge.chunk.header_h4'),
-    h5: t('knowledge.chunk.header_h5'),
-  }
-  return map[type] || type
-}
-
 const getCommonLabel = (value: string) => {
   const map: Record<string, string> = {
     '\\n': t('knowledge.chunk.newline_1'),
@@ -158,12 +147,6 @@ export function KnowledgeChunkPage() {
     return CONFIG.commonList.map(item => ({ label: getCommonLabel(item.value), value: item.value }))
       .concat(customItems.map(item => ({ label: item, value: item })))
   }, [setting.index_chunking_input])
-
-  // Get heading label
-  const getHeadingLabel = (type: 'knowledge' | 'index') => {
-    const chunkHead = type === 'knowledge' ? 'knowledge_chunking_head' : 'index_chunking_head'
-    return getHeaderLabel(setting[chunkHead])
-  }
 
   // Load chunk setting list
   const loadChunkSettingList = async () => {

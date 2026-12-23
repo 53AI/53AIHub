@@ -1,7 +1,6 @@
 import type { MockRoute } from '../router'
 
 const ok = (data: any) => ({ code: 0, message: 'ok', data })
-const now = Math.floor(Date.now() / 1000)
 
 export const enterpriseConfigRoutes: MockRoute[] = [
   {

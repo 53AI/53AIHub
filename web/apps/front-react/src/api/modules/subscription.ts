@@ -111,7 +111,7 @@ export const subscriptionApi = {
         item.year_info = JSON.parse(
           JSON.stringify(
             item.relations.find(
-              (row: any = {}) => row.type == 1 && row.time_unit === TIME_UNIT.YEAR
+              (row: any = {}) => Number(row.type) === 1 && row.time_unit === TIME_UNIT.YEAR
             ) || {}
           )
         )
@@ -128,7 +128,7 @@ export const subscriptionApi = {
         item.month_info = JSON.parse(
           JSON.stringify(
             item.relations.find(
-              (row: any = {}) => row.type == 1 && row.time_unit === TIME_UNIT.MONTH
+              (row: any = {}) => Number(row.type) === 1 && row.time_unit === TIME_UNIT.MONTH
             ) || {}
           )
         )
@@ -143,7 +143,7 @@ export const subscriptionApi = {
 
         // 处理信用月度信息
         item.credit_month_info = JSON.parse(
-          JSON.stringify(item.relations.find((row: any = {}) => row.type == 2) || {})
+          JSON.stringify(item.relations.find((row: any = {}) => Number(row.type) === 2) || {})
         )
         item.credit_month_info.amount = Number(item.credit_month_info.amount || 0)
           .toFixed(2)
@@ -162,7 +162,7 @@ export const subscriptionApi = {
         count,
         list: subscription_list
       }
-    } catch(e) {
+    } catch(_e) {
       return {
         count: 0,
         list: []

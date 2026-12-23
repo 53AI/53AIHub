@@ -70,14 +70,12 @@ export const useSkill = (options: UseSkillOptions) => {
     editorRef,
     enabled = false,
     triggerCode = '/',
-    list: externalList = [],
     suggestions = [],
     searchKeyword: externalSearchKeyword,
     searchLoading = false,
     onSearch,
     onSelect,
     onRemove,
-    onOpenLibrary,
     onInput,
     onClickOutside,
     onBeforeActivate,
@@ -296,7 +294,10 @@ export const useSkill = (options: UseSkillOptions) => {
       (onInsertInput as any)(input, cursor);
     } else {
       // Fallback:直接 DOM 操作,placeholder 不会自动更新,可能换行
-      if (typeof console !== 'undefined' && process.env.NODE_ENV !== 'production') {
+      // 不判断开发/生产环境：本包源码会被其他包的 tsconfig 连带编译，
+      // 那些上下文既无 @types/node（process）也无 vite/client（import.meta.env），
+      // 任何环境读取都会产生类型错误；而该告警本身值得在任何环境出现。
+      if (typeof console !== 'undefined') {
         // eslint-disable-next-line no-console
         console.warn('[Sender] useSkill.activateSkillInput: onInsertInput 未提供,placeholder 与 chip 布局可能异常');
       }
@@ -568,7 +569,9 @@ export const useSkill = (options: UseSkillOptions) => {
   const clearSkillTags = useCallback(() => {
     if (!editorRef.current) return;
     const skillTags = editorRef.current.querySelectorAll('.skill-tag');
-    skillTags.forEach((tag) => tag.remove());
+    skillTags.forEach((tag) => {
+      tag.remove();
+    });
     onInput?.();
   }, [editorRef, onInput]);
 
@@ -576,7 +579,7 @@ export const useSkill = (options: UseSkillOptions) => {
    * 处理输入（检查 / 触发）
    * // SYNC: useMention.handleInputCheck
    */
-  const handleInputCheck = useCallback((event?: React.KeyboardEvent) => {
+  const handleInputCheck = useCallback(() => {
     if (!enabled) return;
 
     const cursor = getCursor();

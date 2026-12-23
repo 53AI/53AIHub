@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/logger"
+	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/service/hub_adaptor/custom"
 	"github.com/gin-gonic/gin"
 	"github.com/songquanpeng/one-api/relay/adaptor/openai"
@@ -71,7 +72,7 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 
 	// 默认使用Bot模式
 	request.User = a.meta.Config.UserID
-	return ConvertRequest(*request, a.meta, a.CustomConfig), nil
+	return ConvertRequest(*request, a.meta, a.CustomConfig, config.GetEID(c)), nil
 }
 
 func (a *Adaptor) ConvertImageRequest(request *model.ImageRequest) (any, error) {

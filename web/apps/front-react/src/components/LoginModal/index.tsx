@@ -49,6 +49,7 @@ const LOGIN_WAY = {
 
 const LOGIN_WAY_LIST = [
   { icon: "wechat", label: "wechat_login", value: LOGIN_WAY.wechat_login },
+  { icon: "wecom", label: "wecom_login", value: LOGIN_WAY.wecom_login },
   { icon: "safe", label: "password_login", value: LOGIN_WAY.password_login },
   { icon: "iphone", label: "message_login", value: LOGIN_WAY.message_login },
 ];
@@ -270,7 +271,7 @@ export const LoginModal = forwardRef<LoginModalRef, LoginModalProps>(
             message.success(t("status.login_success"));
             agentStore.loadAgentList();
             setIsVisible(false);
-          } catch (regError) {
+          } catch (_regError) {
             // handleError already showed the message
           }
         } else {
@@ -316,7 +317,7 @@ export const LoginModal = forwardRef<LoginModalRef, LoginModalProps>(
         message.success(t("status.login_success"));
         agentStore.loadAgentList();
         close();
-      } catch (error) {
+      } catch (_error) {
         setOauthData(data);
         setLoginWay(LOGIN_WAY.bind_mobile);
       }

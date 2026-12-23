@@ -67,7 +67,7 @@ func (l *requestIDLogger) Trace(ctx context.Context, begin time.Time, fc func() 
 	l.inner.Trace(ctx, begin, wrapped, err)
 }
 
-// ParamsFilter 委托 inner，保持 DEBUG_SQL 展开行为不变。
+// ParamsFilter 决定是否把绑定参数交给 Dialector.Explain 展开成字面量。
 func (l *requestIDLogger) ParamsFilter(ctx context.Context, sql string, params ...interface{}) (string, []interface{}) {
 	if filter, ok := l.inner.(gorm.ParamsFilter); ok {
 		return filter.ParamsFilter(ctx, sql, params...)

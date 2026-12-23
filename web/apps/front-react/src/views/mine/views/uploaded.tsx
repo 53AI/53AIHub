@@ -79,7 +79,6 @@ export default function UploadedView({
     isEmpty,
     hasMore,
     breadcrumb,
-    currentPath,
     searchFiles,
     loadFiles,
     handleRowClick,
@@ -157,7 +156,7 @@ export default function UploadedView({
       loadFiles(true, !moveToSourceItem.isfolder, moveToSourceItem.isfolder)
       setMoveToModalVisible(false)
       setMoveToSourceItem(null)
-    } catch (error) {
+    } catch (_error) {
       message.error(t('mine.move_failed'))
     }
   }, [moveToSourceItem, loadFiles])

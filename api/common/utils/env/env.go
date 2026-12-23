@@ -5,8 +5,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joho/godotenv"
 	_ "github.com/joho/godotenv/autoload"
 )
+
+func init() {
+	// 本地启动使用 .envkm；godotenv 不覆盖已存在的环境变量，
+	// 因此脚本注入的环境（及 autoload 加载的 .env）优先，.envkm 仅作补充。
+	_ = godotenv.Load(".envkm")
+}
 
 func Int(env string, defaultValue int) int {
 	if env == "" || os.Getenv(env) == "" {

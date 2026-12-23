@@ -10,6 +10,16 @@ vi.mock('antd', () => ({
   },
 }))
 
+// 只 mock 文案入口：`@/locales` 会经 shared-business 间接拉进 shared-components-react
+// （那里需要完整 antd 的 Dropdown 等导出），只测上传钩子时没必要付这份代价。
+vi.mock('@/locales', () => ({
+  t: (key: string, params?: Record<string, unknown>) => {
+    if (!params) return key
+    const pairs = Object.entries(params).map(([k, v]) => `${k}=${v}`)
+    return `${key} ${pairs.join(' ')}`
+  },
+}))
+
 vi.mock('@/api/modules/recording', () => ({
   recordingApi: {
     importAudio: vi.fn(),
@@ -88,13 +98,14 @@ describe('useAudioImport — 文件大小上限校验', () => {
     })
 
     expect(message.warning).toHaveBeenCalledTimes(1)
-    expect((message.warning as any).mock.calls[0][0]).toMatch(/200\s*MB/)
-    expect((message.warning as any).mock.calls[0][0]).toContain('big.mp3')
+    const warned = (message.warning as any).mock.calls[0][0] as string
+    expect(warned).toContain('size=200')
+    expect(warned).toContain('big.mp3')
     expect(recordingApi.importAudio).not.toHaveBeenCalled()
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 
-  it('200MB 上限：恰等上限边界允许上传', async () => {
+  it('200MB 上限：恰等上限边界允许上传（上限语义是"不能大于"）', async () => {
     ;(recordingApi.importAudio as any).mockResolvedValue({
       batch_id: 'b1',
       upload_token: 't1',
@@ -136,7 +147,7 @@ describe('useAudioImport — 文件大小上限校验', () => {
     })
 
     expect(message.warning).toHaveBeenCalledTimes(1)
-    expect((message.warning as any).mock.calls[0][0]).toMatch(/10\s*MB/)
+    expect((message.warning as any).mock.calls[0][0]).toContain('size=10')
     expect(recordingApi.importAudio).not.toHaveBeenCalled()
   })
 
@@ -172,5 +183,52 @@ describe('useAudioImport — 文件大小上限校验', () => {
     )
     expect(recordingApi.importAudio).toHaveBeenCalledTimes(1)
     expect(filesApi.batchUploadFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('全部因超限被拒时，错误文案说清是超限而不是"没有有效音频"', async () => {
+    const { result } = renderHook(() =>
+      useAudioImport({
+        ensureLibraryId: mockEnsureLibraryId,
+        currentPath: '/',
+        onSuccess: mockOnSuccess,
+      }),
+    )
+
+    await act(async () => {
+      await result.current.handleFileChange(
+        makeChangeEvent([
+          makeFile('a.mp3', 250 * 1024 * 1024),
+          makeFile('b.mp3', 300 * 1024 * 1024),
+        ]),
+      )
+    })
+
+    expect(message.error).toHaveBeenCalledTimes(1)
+    expect((message.error as any).mock.calls[0][0]).toContain(
+      'file.file_exceed_only',
+    )
+    expect(recordingApi.importAudio).not.toHaveBeenCalled()
+  })
+
+  it('全部因格式不支持被拒时，仍走"没有有效音频"文案', async () => {
+    const { result } = renderHook(() =>
+      useAudioImport({
+        ensureLibraryId: mockEnsureLibraryId,
+        currentPath: '/',
+        onSuccess: mockOnSuccess,
+      }),
+    )
+
+    await act(async () => {
+      await result.current.handleFileChange(
+        makeChangeEvent([makeFile('a.txt', 1024), makeFile('b.pdf', 2048)]),
+      )
+    })
+
+    expect(message.error).toHaveBeenCalledTimes(1)
+    expect((message.error as any).mock.calls[0][0]).toContain(
+      'mine.no_audio_to_import',
+    )
+    expect(recordingApi.importAudio).not.toHaveBeenCalled()
   })
 })

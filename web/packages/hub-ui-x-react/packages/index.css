@@ -422,15 +422,16 @@ html {
   font-size: 12px;
   padding: 0px 4px;
   min-width: 18px;
-  height: 18px;
   border-radius: 18px;
   margin: 0 2px;
-  cursor: pointer;
   background-color: rgb(200, 201, 204);
-  display: inline-flex;
-  vertical-align: middle;
-  align-items: center;
-  justify-content: center;
+  /* 用 line-height 撑高而不是固定 height：
+     inline-flex + 固定高 + vertical-align:middle 会让盒子越出行盒，
+     被祖先 overflow:hidden/auto 裁掉上沿，低分辨率下更明显。 */
+  display: inline-block;
+  line-height: 18px;
+  text-align: center;
+  vertical-align: baseline;
 }
 
 .source-reference:hover {

@@ -161,5 +161,11 @@ func (sm *ServiceManager) reprocessRetrievalChunk(eid, fileID int64, indexMaxLen
 		cfg.IndexMaxLength = indexMaxLength
 	}
 
-	return sm.chunkerService.ReindexDocumentWithConfig(eid, fileID, cfg)
+	if err := sm.chunkerService.ReindexDocumentWithConfig(eid, fileID, cfg); err != nil {
+		return err
+	}
+	if err := EnqueueRAGChunkESReconcile(context.Background(), eid, fileID, "reprocess_retrieval"); err != nil {
+		logger.SysLogf("【RAG分片索引】重拆检索分片后的同步任务失败：%v", err)
+	}
+	return nil
 }

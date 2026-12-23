@@ -1,4 +1,3 @@
-import { getPublicPath } from '@/utils/config'
 
 // 解析工具配置元数据
 export type ParserConfig = {
@@ -23,7 +22,7 @@ const PARSER_CONFIGS: ParserConfig[] = [
     name: '基础解析',
     desc: '微软官方文档转换工具',
     detailedDesc: '支持 PDF、Word、Excel、PPT 等快速转化成 Markdown，本地运行无数据隐私风险。',
-    icon: getPublicPath('/images/tools/markitdown.png'),
+    icon: '/images/tools/markitdown.png',
     category: 'document',
     formFields: [],
     displayFields: [],
@@ -32,9 +31,52 @@ const PARSER_CONFIGS: ParserConfig[] = [
     supportedExts: ['csv', 'doc', 'docx', 'md', 'pdf', 'ppt', 'pptx', 'xls', 'xlsx'],
   },
   {
+    key: 'builtin',
+    name: 'DocReader',
+    desc: '支持复杂格式docx/pdf/xlsx，需单独容器',
+    detailedDesc: '',
+    icon: '/images/tools/builtin.png',
+    category: 'document',
+    formFields: [],
+    displayFields: [],
+    isSystem: true,
+    supportedExts: ['csv', 'doc', 'docx', 'md', 'pdf', 'ppt', 'pptx', 'xls', 'xlsx'],
+  },
+  {
+    key: 'textin',
+    name: 'Textin',
+    icon: '/images/tools/textin.png',
+    category: 'document',
+    desc: '支持复杂版面与扫描件',
+    detailedDesc: '企业级 OCR 引擎，在扫描件识别、复杂表格还原以及手写体识别方面表现优异。',
+    description: `
+      <p class="mb-3">通过调用Textin的服务开放接口,实现对文件内容的解析。</p>
+      <ol class="list-decimal list-inside space-y-1">
+        <li>
+          前往Textin工作台(<a
+            href="https://www.textin.com/console/dashboard/overview"
+            target="_blank"
+            class="text-brand"
+            >https://www.textin.com/console/dashboard/overview</a
+          >):
+        </li>
+        <li>在【账号与开发者信息】下,复制「x-ti-app-id」和「x-ti-secret-code」;</li>
+      </ol>
+    `,
+    formFields: [
+      { key: 'x-ti-app-id', label: 'x-ti-app-id' },
+      { key: 'x-ti-secret-code', label: 'x-ti-secret-code' },
+    ],
+    displayFields: [
+      { key: 'x-ti-app-id', label: 'x-ti-app-id' },
+      { key: 'x-ti-secret-code', label: 'x-ti-secret-code', isSecret: true },
+    ],
+    supportedExts: ['csv', 'doc', 'docx', 'md', 'pdf', 'ppt', 'pptx', 'xls', 'xlsx']
+  },
+  {
     key: 'mineru.net',
     name: 'MinerU 云服务',
-    icon: getPublicPath('/images/tools/mineru.png'),
+    icon: '/images/tools/mineru.png',
     category: 'document',
     desc: '专用于论文与多栏 PDF',
     detailedDesc:
@@ -55,7 +97,7 @@ const PARSER_CONFIGS: ParserConfig[] = [
   {
     key: 'mineru.local',
     name: 'MinerU 私有部署',
-    icon: getPublicPath('/images/tools/mineru.png'),
+    icon: '/images/tools/mineru.png',
     category: 'document',
     desc: '专用于论文与多栏 PDF',
     detailedDesc:
@@ -69,7 +111,71 @@ const PARSER_CONFIGS: ParserConfig[] = [
       { key: 'api_key', label: 'Token', isSecret: true },
     ],
     supportedExts: ['pdf'], // 不支持 xls、md、html、doc、ppt
-  }
+  },
+  {
+    key: 'paddlepaddle_pp-ocrv5',
+    name: 'PP-OCRV5',
+    category: 'document',
+    desc: '百度开源引擎',
+    detailedDesc: '基于百度开源的 PP-OCRV5 技术，高性能的中英文识别引擎，适合各种通用场景。',
+    icon: '/images/tools/paddlepaddle.png',
+
+    formFields: [
+      { key: 'api_url', label: '服务器地址' },
+      { key: 'token', label: 'Token' },
+    ],
+    displayFields: [
+      { key: 'api_url', label: '服务器地址' },
+      { key: 'token', label: 'Token', isSecret: true },
+    ],
+    supportedExts: ['pdf'],
+  },
+  {
+    key: 'paddlepaddle_pp-structurev3',
+    name: 'PP-StructureV3',
+    icon: '/images/tools/paddlepaddle.png',
+    category: 'document',
+    desc: '百度开源引擎',
+    detailedDesc: '超轻量级 OCR 系统，支持 80+ 种语言、复杂版面分析(PP-Structure) 及表格还原',
+    formFields: [
+      { key: 'api_url', label: '服务器地址' },
+      { key: 'token', label: 'Token' },
+    ],
+    displayFields: [
+      { key: 'api_url', label: '服务器地址' },
+      { key: 'token', label: 'Token', isSecret: true },
+    ],
+    supportedExts: ['pdf'],
+  },
+  {
+    key: 'paddlepaddle_paddleocr-vl',
+    name: 'PaddleOCR-VL',
+    icon: '/images/tools/paddlepaddle.png',
+    category: 'document',
+    desc: '百度开源引擎',
+    detailedDesc: '基于百度开源的 PaddleOCR 技术，高性能的中英文识别引擎，适合各种通用场景。',
+    formFields: [
+      { key: 'api_url', label: '服务器地址' },
+      { key: 'token', label: 'Token' },
+    ],
+    displayFields: [
+      { key: 'api_url', label: '服务器地址' },
+      { key: 'token', label: 'Token', isSecret: true },
+    ],
+    supportedExts: ['pdf'],
+  },
+  {
+    key: 'recording_voice',
+    name: '语音解析',
+    icon: '/images/tools/voice.png',
+    category: 'audio',
+    desc: '语音识别模型解析',
+    detailedDesc: '使用语音识别模型解析录音文件，自动转写音频文本。',
+    description: '',
+    supportedExts: ['mp3', 'm4a'],
+    formFields: [],
+    displayFields: [],
+  },
 ] as const
 
 export type ParserKeys = (typeof PARSER_CONFIGS)[number]['key']
@@ -118,6 +224,112 @@ export type ParserOption = {
 }
 
 export const PARSER_BUSINESS_OPTIONS: Record<string, ParserOption[]> = {
+  textin: [
+    {
+      key: 'page_start',
+      label: '解析起始页',
+      type: 'number',
+      defaultValue: 1,
+      min: 1,
+      placeholder: '起始页码',
+    },
+    {
+      key: 'page_end',
+      label: '解析结束页',
+      type: 'number',
+      defaultValue: 1000,
+      min: 1,
+      placeholder: '结束页码',
+    },
+    {
+      key: 'parse_mode',
+      label: '解析模式',
+      type: 'select',
+      defaultValue: 'auto',
+      options: [
+        { label: 'auto(综合识别)', value: 'auto' },
+        { label: 'scan(扫描件)', value: 'scan' },
+        { label: 'text(电子文档)', value: 'text' },
+      ],
+    },
+    {
+      key: 'dpi',
+      label: 'DPI',
+      type: 'select',
+      defaultValue: 144,
+      options: [
+        { label: '72 DPI', value: 72 },
+        { label: '96 DPI', value: 96 },
+        { label: '144 DPI (推荐)', value: 144 },
+        { label: '300 DPI', value: 300 },
+      ],
+    },
+    {
+      key: 'table_flavor',
+      label: '表格格式',
+      type: 'select',
+      defaultValue: 'md',
+      options: [
+        { label: 'Markdown格式', value: 'md' },
+        { label: 'HTML格式', value: 'html' },
+        { label: '无表格', value: 'none' },
+      ],
+    },
+    {
+      key: 'image_output',
+      label: '图片获取',
+      type: 'select',
+      defaultValue: 'whole_page',
+      options: [
+        { label: '整页图像', value: 'whole_page' },
+        { label: '切片图像', value: 'crop' },
+        { label: '无', value: 'none' },
+      ],
+    },
+    {
+      key: 'ignored_text_mode',
+      label: '非正文文本处理',
+      type: 'select',
+      defaultValue: 'comment',
+      options: [
+        { label: '注释格式', value: 'comment' },
+        { label: '移除', value: 'remove' },
+        { label: '保留', value: 'keep' },
+      ],
+    },
+    {
+      key: 'formula_level',
+      label: '公式识别等级',
+      type: 'select',
+      defaultValue: 'high',
+      options: [
+        { label: '全识别', value: 'high' },
+        { label: '仅行间公式', value: 'inline' },
+        { label: '不识别', value: 'none' },
+      ],
+    },
+    {
+      key: 'generate_title',
+      label: '生成标题',
+      desc: '是否在markdown中生成标题层级',
+      type: 'switch',
+      defaultValue: true,
+    },
+    {
+      key: 'merge_paragraph',
+      label: '段落表格合并',
+      desc: '进行段落合并和表格合并',
+      type: 'switch',
+      defaultValue: true,
+    },
+    {
+      key: 'image_analysis',
+      label: '图像分析',
+      desc: '利用大模型对文档中的子图进行分析',
+      type: 'switch',
+      defaultValue: false,
+    },
+  ],
   'mineru.net': [
     {
       key: 'pages',

@@ -1,7 +1,7 @@
 /**
  * Store 测试 - 完整覆盖
  */
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentFormStore } from '../store'
 import { getInitialFormData } from '../types'
 
@@ -19,27 +19,27 @@ vi.mock('@/api/modules/agent', () => ({
       prompt: '你是一个助手',
       settings: {
         opening_statement: '你好',
-        suggested_questions: [{ id: '1', content: '问题1' }],
+        suggested_questions: [{ id: '1', content: '问题1' }]
       },
       custom_config: {
         agent_type: 'prompt',
-        channel_id: 1,
-      },
+        channel_id: 1
+      }
     }),
     save: vi.fn().mockResolvedValue({
       agent_id: 123,
-      name: '保存的Agent',
-    }),
-  },
+      name: '保存的Agent'
+    })
+  }
 }))
 
 vi.mock('@/api/modules/group', () => ({
   groupApi: {
     list: vi.fn().mockResolvedValue([
       { group_id: 1, group_name: '分组1' },
-      { group_id: 2, group_name: '分组2' },
-    ]),
-  },
+      { group_id: 2, group_name: '分组2' }
+    ])
+  }
 }))
 
 vi.mock('@/stores', () => ({
@@ -48,18 +48,18 @@ vi.mock('@/stores', () => ({
       info: {
         is_independent: false,
         is_industry: false,
-        is_enterprise: true,
-      },
-    }),
-  },
+        is_enterprise: true
+      }
+    })
+  }
 }))
 
 vi.mock('@/constants/platform/channel', () => ({
   CHANNEL_TYPE_VALUE_MAP: new Map([
     ['prompt', 1],
     ['coze_agent_cn', 2],
-    ['tencent', 3],
-  ]),
+    ['tencent', 3]
+  ])
 }))
 
 vi.mock('@/constants/platform/config', () => ({
@@ -68,17 +68,17 @@ vi.mock('@/constants/platform/config', () => ({
       prompt: { id: 'prompt', icon: 'prompt-icon', mode: 'chat' },
       coze_agent_cn: { id: 'coze_agent_cn', icon: 'coze-icon', mode: 'chat' },
       tencent: { id: 'tencent', icon: 'tencent-icon', mode: 'chat' },
-      '53ai_agent': { id: '53ai_agent', icon: '53ai-icon', mode: 'completion' },
+      '53ai_agent': { id: '53ai_agent', icon: '53ai-icon', mode: 'completion' }
     }
     return configs[type] || configs.prompt
   }),
   BACKEND_AGENT_TYPE: {
     AGENT: 'agent',
-    WORKFLOW: 'workflow',
+    WORKFLOW: 'workflow'
   },
   AGENT_MODES: {
     CHAT: 'chat',
-    COMPLETION: 'completion',
+    COMPLETION: 'completion'
   },
   AGENT_TYPES: {
     PROMPT: 'prompt',
@@ -87,20 +87,20 @@ vi.mock('@/constants/platform/config', () => ({
     APP_BUILDER: 'app_builder',
     TENCENT: 'tencent',
     '53AI_AGENT': '53ai_agent',
-    '53AI_WORKFLOW': '53ai_workflow',
-  },
+    '53AI_WORKFLOW': '53ai_workflow'
+  }
 }))
 
 vi.mock('@/constants/group', () => ({
   GROUP_TYPE: {
-    AGENT: 1,
-  },
+    AGENT: 1
+  }
 }))
 
 vi.mock('antd', () => ({
   message: {
-    success: vi.fn(),
-  },
+    success: vi.fn()
+  }
 }))
 
 describe('useAgentFormStore', () => {
@@ -113,10 +113,10 @@ describe('useAgentFormStore', () => {
       is_new: false,
       loading: false,
       saving: false,
-      initializing: false,  // 新增：与 store.ts 初始值保持一致
-      agent_data: {},  // 修复：与 store.ts 初始值保持一致
+      initializing: false, // 新增：与 store.ts 初始值保持一致
+      agent_data: {}, // 修复：与 store.ts 初始值保持一致
       group_options: [],
-      support_image: false,
+      support_image: false
     })
     vi.clearAllMocks()
   })
@@ -135,9 +135,9 @@ describe('useAgentFormStore', () => {
       expect(state.is_new).toBe(false)
       expect(state.loading).toBe(false)
       expect(state.saving).toBe(false)
-      expect(state.initializing).toBe(false)  // 新增：验证 initializing 初始值
+      expect(state.initializing).toBe(false) // 新增：验证 initializing 初始值
       expect(state.support_image).toBe(false)
-      expect(state.agent_data).toEqual({})  // 修复：与 store.ts 初始值保持一致
+      expect(state.agent_data).toEqual({}) // 修复：与 store.ts 初始值保持一致
       expect(state.group_options).toEqual([])
     })
 
@@ -226,8 +226,8 @@ describe('useAgentFormStore', () => {
         form_data: {
           ...useAgentFormStore.getState().form_data,
           name: '新名称',
-          group_id: 5,
-        },
+          group_id: 5
+        }
       })
 
       const { form_data } = useAgentFormStore.getState()
@@ -242,9 +242,9 @@ describe('useAgentFormStore', () => {
           settings: {
             ...useAgentFormStore.getState().form_data.settings,
             opening_statement: '新的开场白',
-            suggested_questions: [{ id: '1', content: '问题1' }],
-          },
-        },
+            suggested_questions: [{ id: '1', content: '问题1' }]
+          }
+        }
       })
 
       const { form_data } = useAgentFormStore.getState()
@@ -259,9 +259,9 @@ describe('useAgentFormStore', () => {
           custom_config: {
             ...useAgentFormStore.getState().form_data.custom_config,
             channel_id: 10,
-            coze_bot_id: 'bot-123',
-          },
-        },
+            coze_bot_id: 'bot-123'
+          }
+        }
       })
 
       const { form_data } = useAgentFormStore.getState()
@@ -276,9 +276,7 @@ describe('useAgentFormStore', () => {
     })
 
     it('应能更新 group_options', () => {
-      const mockOptions = [
-        { value: 1, label: '分组1', group_id: 1, group_name: '分组1' },
-      ]
+      const mockOptions = [{ value: 1, label: '分组1', group_id: 1, group_name: '分组1' }]
       useAgentFormStore.setState({ group_options: mockOptions })
       expect(useAgentFormStore.getState().group_options).toEqual(mockOptions)
     })
@@ -301,10 +299,10 @@ describe('useAgentFormStore', () => {
 
   // ============ getSupportFile 测试 ============
   describe('getSupportFile', () => {
-    it('prompt 类型应返回 false', () => {
+    it('prompt 类型应返回 true', () => {
       useAgentFormStore.setState({ agent_type: 'prompt' })
       const support = useAgentFormStore.getState().getSupportFile()
-      expect(support).toBe(false)
+      expect(support).toBe(true)
     })
 
     it('非 prompt 类型应返回 true', () => {
@@ -371,12 +369,12 @@ describe('useAgentFormStore', () => {
           model: 'gpt-4',
           prompt: '你是一个助手',
           settings: {
-            opening_statement: '你好',
+            opening_statement: '你好'
           },
           custom_config: {
-            channel_id: 1,
-          },
-        },
+            channel_id: 1
+          }
+        }
       })
 
       useAgentFormStore.getState().updateFormData()
@@ -391,7 +389,7 @@ describe('useAgentFormStore', () => {
     it('应正确处理空的 agent_data（空对象）', () => {
       useAgentFormStore.setState({
         agent_data: {},
-        agent_type: 'prompt',
+        agent_type: 'prompt'
       })
 
       useAgentFormStore.getState().updateFormData()
@@ -412,10 +410,10 @@ describe('useAgentFormStore', () => {
             image_parse: { vision: true, enable: true },
             relate_agents: [{ agent_id: 1, name: '关联应用' }],
             input_fields: [],
-            output_fields: [],
-          },
+            output_fields: []
+          }
         },
-        agent_type: 'prompt',
+        agent_type: 'prompt'
       })
 
       useAgentFormStore.getState().updateFormData()
@@ -432,10 +430,10 @@ describe('useAgentFormStore', () => {
           model: 'gpt-4',
           channel_type: 1,
           custom_config: {
-            channel_id: 10,
-          },
+            channel_id: 10
+          }
         },
-        agent_type: 'prompt',
+        agent_type: 'prompt'
       })
 
       useAgentFormStore.getState().updateFormData()
@@ -447,7 +445,7 @@ describe('useAgentFormStore', () => {
     it('非 prompt 类型应设置 support_image 为 true', () => {
       useAgentFormStore.setState({
         agent_data: {},
-        agent_type: 'coze_agent_cn',
+        agent_type: 'coze_agent_cn'
       })
 
       useAgentFormStore.getState().updateFormData()
@@ -459,10 +457,10 @@ describe('useAgentFormStore', () => {
       useAgentFormStore.setState({
         agent_data: {
           settings: {
-            image_parse: { vision: true, enable: false },
-          },
+            image_parse: { vision: true, enable: false }
+          }
         },
-        agent_type: 'prompt',
+        agent_type: 'prompt'
       })
 
       useAgentFormStore.getState().updateFormData()
@@ -486,8 +484,8 @@ describe('useAgentFormStore', () => {
       useAgentFormStore.setState({
         form_data: {
           ...useAgentFormStore.getState().form_data,
-          group_id: 0,
-        },
+          group_id: 0
+        }
       })
 
       await useAgentFormStore.getState().loadGroupOptions()
@@ -500,8 +498,8 @@ describe('useAgentFormStore', () => {
       useAgentFormStore.setState({
         form_data: {
           ...useAgentFormStore.getState().form_data,
-          group_id: 999,
-        },
+          group_id: 999
+        }
       })
 
       await useAgentFormStore.getState().loadGroupOptions()
@@ -523,11 +521,11 @@ describe('useAgentFormStore', () => {
         saving: true,
         form_data: {
           ...getInitialFormData(),
-          name: '测试名称',
+          name: '测试名称'
         },
         agent_data: { test: true },
         group_options: [{ value: 1, label: '测试' }],
-        support_image: true,
+        support_image: true
       })
 
       useAgentFormStore.getState().resetState()
@@ -556,8 +554,8 @@ describe('useAgentFormStore', () => {
           name: '新Agent',
           group_id: 1,
           description: '描述',
-          model: '1_53aikm_gpt-4_53aikm_1',
-        },
+          model: '1_53aikm_gpt-4_53aikm_1'
+        }
       })
 
       const result = await useAgentFormStore.getState().saveAgentData()
@@ -569,7 +567,7 @@ describe('useAgentFormStore', () => {
     it('保存过程中应设置 saving 状态', async () => {
       useAgentFormStore.setState({
         agent_type: 'prompt',
-        form_data: getInitialFormData(),
+        form_data: getInitialFormData()
       })
 
       await useAgentFormStore.getState().saveAgentData()
@@ -582,7 +580,7 @@ describe('useAgentFormStore', () => {
 
       useAgentFormStore.setState({
         agent_type: 'prompt',
-        form_data: getInitialFormData(),
+        form_data: getInitialFormData()
       })
 
       await useAgentFormStore.getState().saveAgentData({ hideToast: true })
@@ -595,7 +593,7 @@ describe('useAgentFormStore', () => {
 
       useAgentFormStore.setState({
         agent_type: 'prompt',
-        form_data: getInitialFormData(),
+        form_data: getInitialFormData()
       })
 
       await useAgentFormStore.getState().saveAgentData({ hideToast: false })
@@ -610,9 +608,9 @@ describe('useAgentFormStore', () => {
           ...getInitialFormData(),
           custom_config: {
             ...getInitialFormData().custom_config,
-            coze_bot_id: 'bot-456',
-          },
-        },
+            coze_bot_id: 'bot-456'
+          }
+        }
       })
 
       await useAgentFormStore.getState().saveAgentData()
@@ -629,9 +627,9 @@ describe('useAgentFormStore', () => {
           ...getInitialFormData(),
           custom_config: {
             ...getInitialFormData().custom_config,
-            tencent_bot_id: 'tencent-789',
-          },
-        },
+            tencent_bot_id: 'tencent-789'
+          }
+        }
       })
 
       await useAgentFormStore.getState().saveAgentData()
@@ -643,7 +641,7 @@ describe('useAgentFormStore', () => {
     it('completion 模式应设置 WORKFLOW 类型', async () => {
       useAgentFormStore.setState({
         agent_type: '53ai_agent', // mock 中配置为 completion 模式
-        form_data: getInitialFormData(),
+        form_data: getInitialFormData()
       })
 
       await useAgentFormStore.getState().saveAgentData()
@@ -660,8 +658,8 @@ describe('useAgentFormStore', () => {
       useAgentFormStore.setState({
         form_data: {
           ...useAgentFormStore.getState().form_data,
-          name: '选择器测试',
-        },
+          name: '选择器测试'
+        }
       })
 
       const name = useAgentFormStore.getState().form_data.name
@@ -674,9 +672,9 @@ describe('useAgentFormStore', () => {
           ...useAgentFormStore.getState().form_data,
           settings: {
             ...useAgentFormStore.getState().form_data.settings,
-            opening_statement: '嵌套字段测试',
-          },
-        },
+            opening_statement: '嵌套字段测试'
+          }
+        }
       })
 
       const openingStatement = useAgentFormStore.getState().form_data.settings.opening_statement
@@ -690,10 +688,10 @@ describe('useAgentFormStore', () => {
           custom_config: {
             ...useAgentFormStore.getState().form_data.custom_config,
             channel_config: {
-              key: 'value',
-            },
-          },
-        },
+              key: 'value'
+            }
+          }
+        }
       })
 
       const channelConfig = useAgentFormStore.getState().form_data.custom_config.channel_config

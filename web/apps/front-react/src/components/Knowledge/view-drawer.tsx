@@ -31,7 +31,7 @@ export const KnowledgeViewDrawer = forwardRef<ViewDrawerRef, ViewDrawerProps>(
     const [currentFile, setCurrentFile] = useState<FileItem>({} as FileItem);
     const [loading, setLoading] = useState(false);
     const [fileContent, setFileContent] = useState("");
-    const [fileExtension, setFileExtension] = useState("");
+    const [, setFileExtension] = useState("");
     const requestIdRef = useRef(0);
 
     const loadChunks = async (id: string) => {

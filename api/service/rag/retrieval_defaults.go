@@ -1,6 +1,7 @@
 package rag
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/53AI/53AIHub/model"
@@ -95,6 +96,9 @@ func CreateDefaultRetrievalChunksForFile(eid int64, fileID int64) error {
 	}
 
 	// createdTotal 可用于日志；此函数只需保证兜底创建已尝试完成
+	if createdTotal > 0 {
+		NotifyRAGChunkChange(context.Background(), eid, fileID, "default_retrieval_created")
+	}
 	return nil
 }
 

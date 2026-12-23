@@ -96,5 +96,5 @@ func ApplyUnsupportedSamplingParameters(request *model.GeneralOpenAIRequest, mod
 
 func isGPT4Model(modelName string) bool {
 	name := strings.ToLower(strings.TrimSpace(modelName))
-	return name == "gpt-4" || strings.HasPrefix(name, "gpt-4-") || strings.HasPrefix(name, "gpt-4.")
+	return name == "gpt-4o" || strings.HasPrefix(name, "gpt-4o-") || strings.HasPrefix(name, "chatgpt-4o-") || name == "gpt-4" || strings.HasPrefix(name, "gpt-4-") || strings.HasPrefix(name, "gpt-4.")
 }

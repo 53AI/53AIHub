@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Switch } from "antd";
 import { Layout } from "@/components/Layout";
-import { Header } from "@/components/Header";
+import { Header } from "@km/shared-components-react";
 import { t } from "@/locales";
 
 export default function Podcast() {

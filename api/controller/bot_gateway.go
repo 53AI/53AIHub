@@ -110,7 +110,7 @@ func BotGatewayWebhook(c *gin.Context) {
 		}
 	}
 	if binding == nil || !binding.Enabled {
-		logger.Warnf(c.Request.Context(), "【bot-gateway】未找到启用绑定，忽略: bot_id=%s provider=%s token=%q", payload.BotID, payload.Provider, payload.BotToken)
+		logger.Warnf(c.Request.Context(), "【bot-gateway】未找到启用绑定，忽略: bot_id=%s provider=%s token_fingerprint=%s", payload.BotID, payload.Provider, sha256Hex(payload.BotToken)[:8])
 		c.Status(http.StatusOK)
 		return
 	}

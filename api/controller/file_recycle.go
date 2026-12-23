@@ -214,7 +214,7 @@ func HardDeleteFile(c *gin.Context) {
 		return
 	}
 
-	file, _ := model.GetFileByID(eid, fileID)
+	file, err := model.GetFileByID(eid, fileID)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, model.ParamError.ToResponse(errors.New("无效的文件ID")))
 		return

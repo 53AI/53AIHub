@@ -68,13 +68,6 @@ export const AddDialog = forwardRef<AddDialogRef, AddDialogProps>(
       return userOptions.find(item => item.value === userId) || {}
     }, [userOptions, userId])
 
-    // 计算金额
-    const computedAmountValue = useMemo(() => {
-      const { amount = 0 } = activeTimeOption
-      const duration = form.getFieldValue('subscription_duration') || 1
-      return Number(Number(amount) * duration)
-    }, [activeTimeOption, form])
-
     // 订阅版本选项
     const subscriptionRadioOptions = useMemo(() => {
       return subscriptionOptions.map(item => ({

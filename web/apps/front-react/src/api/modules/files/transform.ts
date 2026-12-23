@@ -53,11 +53,11 @@ export const formatFileInfo = (fileName: string, isfolder: boolean = false) : { 
     const commonExtensions = ['pdf', 'txt', 'csv', 'epub', 'xml', ...docExts, ...excelExts, ...pptExts,  ...htmlExts, ...audioExts, ...imageExts, ...videoExts, ...zipExts]
 
     if (parts.length >= 3) {
-      const lastPart = parts[parts.length - 1]
-      const secondLastPart = parts[parts.length - 2]
+      const lastPart = (parts[parts.length - 1] || '').toLowerCase()
+      const secondLastPart = (parts[parts.length - 2] || '').toLowerCase()
 
       if (lastPart === 'md' && commonExtensions.includes(secondLastPart)) {
-        // 双重扩展名：取倒数第二个作为真正的扩展名
+        // 双重扩展名：取倒数第二个作为真正的扩展名（统一小写，展示名保留原始大小写）
         file_ext = secondLastPart
         displayName = parts.slice(0, -1).join('.')
       } else {
@@ -67,7 +67,7 @@ export const formatFileInfo = (fileName: string, isfolder: boolean = false) : { 
       }
 
     } else {
-      file_ext = parts.slice(-1)[0] || ''
+      file_ext = parts.length > 1 ? (parts[parts.length - 1] || '').toLowerCase() : ''
       displayName = file_name
     }
 
@@ -118,8 +118,8 @@ export const formatFile = (file: RawFileItem): FileItem => {
 
   const { ext: file_ext, mime: file_mime, fname: displayName, icon: file_icon } = formatFileInfo(fileName, isfolder)
 
-  // 兼容文件名包含.的情况
-  const urlFileName = file_ext && !displayName.includes(file_ext)
+  // 兼容文件名包含.的情况（扩展名统一小写，展示名可能保留大写，需忽略大小写比较）
+  const urlFileName = file_ext && !displayName.toLowerCase().includes(file_ext)
     ? `${displayName}.${file_ext}`
     : displayName;
 

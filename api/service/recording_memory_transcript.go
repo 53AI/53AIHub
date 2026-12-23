@@ -223,6 +223,7 @@ func buildRecordingSpeakerEntities(md string, allowedTypes map[string]bool) []re
 			},
 		}
 		if evidence := collectClaimSegments(lines); len(evidence) > 0 {
+			item.identityEvidenceSegmentIDs = evidence
 			item.attributes[recordingEntityIdentityEvidenceKey] = strings.Join(evidence, ",")
 		}
 		items = append(items, item)
@@ -276,7 +277,7 @@ func NormalizeRecordingContentForLLM(content string) string {
 		return BuildMinutesMarkdown(content)
 	case recordingContentTranscriptJSON:
 		if md, err := RenderTranscriptMarkdown(content, ""); err == nil && md != "" {
-			return md
+			return StripTranscriptContactComments(md)
 		}
 	}
 	return content

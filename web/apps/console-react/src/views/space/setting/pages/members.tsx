@@ -330,6 +330,7 @@ export function MembersTab({ space, onRefresh: _onRefresh }: MembersTabProps) {
       {
         title: t("operation"),
         key: "operation",
+        align: "right" as const,
         width: 80,
         render: (_, record) => {
           const creatorLocked = isCreator(record.subject_id);

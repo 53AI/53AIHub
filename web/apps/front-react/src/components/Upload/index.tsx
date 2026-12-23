@@ -64,7 +64,7 @@ export const UploadComponent = forwardRef<UploadComponentRef, UploadComponentPro
   ) => {
     const uploadRef = useRef<any>(null)
     const [fileList, setFileList] = useState<UploadFile[]>([])
-    const [uploadingCount, setUploadingCount] = useState(0)
+    const [, setUploadingCount] = useState(0)
     const firstTypeRef = useRef('')
 
     const isOverLimit = (data: File) => {
@@ -149,10 +149,6 @@ export const UploadComponent = forwardRef<UploadComponentRef, UploadComponentPro
 
     const handleProgress = (event: any) => {
       onProgress?.(event.file, event.percent)
-    }
-
-    const handleExceed = () => {
-      message.warning(`最多上传 ${limit} 个文件`)
     }
 
     const triggerUpload = () => {

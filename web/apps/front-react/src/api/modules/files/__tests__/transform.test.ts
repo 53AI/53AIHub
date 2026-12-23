@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildFileTree, formatFileSearchResult } from "../transform";
+import { buildFileTree, formatFileInfo, formatFileSearchResult } from "../transform";
 import type { TreeBuildNode } from "../types";
 
 /** 测试用节点：buildFileTree 只要求 TreeBuildNode，额外字段用于断言排序依据 */
@@ -102,5 +102,33 @@ describe("formatFileSearchResult location", () => {
       type: 0,
     });
     expect(result.location).toBe("空间/知识库");
+  });
+});
+
+describe("formatFileInfo 扩展名识别", () => {
+  const cases = [
+    ["DLT 1602-2016 发电厂纯水脱气氢电导率在线测量方法.PDF.md", "pdf", "DLT 1602-2016 发电厂纯水脱气氢电导率在线测量方法.PDF"],
+    ["报告.Pdf.md", "pdf", "报告.Pdf"],
+    ["报告.pdf.md", "pdf", "报告.pdf"],
+    ["说明.DOCX.md", "docx", "说明.DOCX"],
+    ["表格.XLSX.md", "xlsx", "表格.XLSX"],
+    ["演示.PPTX.md", "pptx", "演示.PPTX"],
+    ["图片.PNG.md", "png", "图片.PNG"],
+    ["录音.M4A.md", "m4a", "录音.M4A"],
+    ["视频.MP4.md", "mp4", "视频.MP4"],
+    ["压缩包.ZIP.md", "zip", "压缩包.ZIP"],
+    ["笔记.md", "md", "笔记.md"],
+    ["v0.3.1.md", "md", "v0.3.1"],
+  ] as const;
+
+  it.each(cases)("%s -> ext=%s", (name, ext, fname) => {
+    expect(formatFileInfo(name)).toMatchObject({ ext, fname });
+  });
+
+  it("大写扩展名按小写类型归一 mime", () => {
+    expect(formatFileInfo("说明.DOCX.md").mime).toBe("doc");
+    expect(formatFileInfo("演示.PPTX.md").mime).toBe("ppt");
+    expect(formatFileInfo("录音.M4A.md").mime).toBe("mp3");
+    expect(formatFileInfo("图片.PNG.md").mime).toBe("unknown");
   });
 });

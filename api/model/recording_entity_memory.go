@@ -77,14 +77,17 @@ func (RecordingMemoryFact) TableName() string {
 	return "recording_memory_facts"
 }
 
-// RecordingMemoryEntityRelation 仅表示安心录实体之间的人工关联。
+// RecordingMemoryEntityRelation 表示安心录记忆实体之间的普通关联，可人工建立或由会议证据提取。
 type RecordingMemoryEntityRelation struct {
-	ID              int64  `json:"id" gorm:"primaryKey;autoIncrement"`
-	Eid             int64  `json:"eid" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation,priority:1;index"`
-	OwnerID         int64  `json:"owner_id" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation,priority:2;index"`
-	EntityID        int64  `json:"entity_id" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation,priority:3;index"`
-	RelatedEntityID int64  `json:"related_entity_id" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation,priority:4;index"`
-	RelationType    string `json:"relation_type" gorm:"size:32;not null;default:'related'"`
+	ID               int64    `json:"id" gorm:"primaryKey;autoIncrement"`
+	Eid              int64    `json:"eid" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation_source,priority:1;index"`
+	OwnerID          int64    `json:"owner_id" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation_source,priority:2;index"`
+	EntityID         int64    `json:"entity_id" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation_source,priority:3;index"`
+	RelatedEntityID  int64    `json:"related_entity_id" gorm:"not null;uniqueIndex:uniq_recording_memory_entity_relation_source,priority:4;index"`
+	RelationType     string   `json:"relation_type" gorm:"size:32;not null;default:'related';uniqueIndex:uniq_recording_memory_entity_relation_source,priority:5"`
+	SourceType       string   `json:"source_type" gorm:"size:16;default:'manual';uniqueIndex:uniq_recording_memory_entity_relation_source,priority:6"`
+	SourceFileID     int64    `json:"source_file_id" gorm:"default:0;uniqueIndex:uniq_recording_memory_entity_relation_source,priority:7"`
+	SourceSegmentIDs LongText `json:"source_segment_ids" gorm:"type:text"`
 	BaseModel
 }
 

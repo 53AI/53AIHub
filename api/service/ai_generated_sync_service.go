@@ -227,8 +227,19 @@ func (s *AIGeneratedSyncService) syncSingleOutputFileLocked(ctx context.Context,
 	}
 	file.SetAIGeneratedOrigin(outputFile.ID, model.FileOriginSourceAI)
 
-	if err := file.Save(); err != nil {
-		return nil, err
+	// 容量提交点：按 eid 加锁复查额度并落库，AI 生成文件纳入与企业上传一致的硬拦截。
+	quotaErr := WithStorageQuotaLock(s.Eid, func() error {
+		isPersonal := libraryPersonalFlag(ctx, s.Eid, libraryID)
+		if err := CheckStorageQuotaAtCommit(ctx, s.Eid, libraryID, isPersonal, outputFile.Size); err != nil {
+			return err
+		}
+		return file.Save()
+	})
+	if quotaErr != nil {
+		if errors.Is(quotaErr, ErrStorageQuotaExceeded) {
+			return nil, quotaErr
+		}
+		return nil, quotaErr
 	}
 
 	if err := s.ensureCreatorPermission(file.ID, userID); err != nil {

@@ -5,6 +5,7 @@ export const AGENT_USAGES = {
   KM_MAP: 3,
   WORK_AI: 4,
   KM_RECORDING_CHAT: 5,
+  RESEARCH: 6,
 }
 
 export const inputTypeList = [

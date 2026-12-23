@@ -5,7 +5,7 @@ import { useSkillEditStore } from '@/stores/modules/skillEdit';
 import { t } from "@/locales";
 
 export function UnsavedConfirmModal() {
-  const { confirmModalState, hideConfirmModal } = useSkillEditStore()
+  const { confirmModalState } = useSkillEditStore()
 
   if (!confirmModalState.visible) return null
 

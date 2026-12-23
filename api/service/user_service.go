@@ -376,19 +376,19 @@ func (s *UserService) RegisterUserToInternal(eid int64, mappings []UserDepartmen
 
 // GetInternalUsersWithPagination get internal user list, supports pagination, status filtering and keyword search
 func (s *UserService) GetInternalUsersWithPagination(
-	eid int64, keyword string, status,
+	ctx context.Context, eid int64, keyword string, status,
 	offset, limit int, did int64, from int, notBind int) (*InternalUserListResponse, error) {
 	normalizedKeyword := strings.TrimSpace(keyword)
 	cacheKey := common.GetInternalUserListCacheKey(eid, normalizedKeyword, status, offset, limit, did, from, notBind)
 
-	if cached, err := common.RedisGet(cacheKey); err == nil && cached != "" {
+	if cached, err := common.RedisGetWithCtx(ctx, cacheKey); err == nil && cached != "" {
 		var cachedResult InternalUserListResponse
 		if err := json.Unmarshal([]byte(cached), &cachedResult); err == nil {
 			return &cachedResult, nil
 		}
 	}
 
-	countQuery := s.buildInternalUserListQuery(eid, normalizedKeyword, status, did, from, notBind)
+	countQuery := s.buildInternalUserListQuery(ctx, eid, normalizedKeyword, status, did, from, notBind)
 	var count int64
 	if err := countQuery.Count(&count).Error; err != nil {
 		return nil, err
@@ -399,27 +399,27 @@ func (s *UserService) GetInternalUsersWithPagination(
 		Users: []*InternalUserView{},
 	}
 	if count == 0 {
-		_ = cacheInternalUserListResult(cacheKey, result)
+		_ = cacheInternalUserListResult(ctx, cacheKey, result)
 		return result, nil
 	}
 
-	dataQuery := s.buildInternalUserListQuery(eid, normalizedKeyword, status, did, from, notBind)
+	dataQuery := s.buildInternalUserListQuery(ctx, eid, normalizedKeyword, status, did, from, notBind)
 	var users []*model.User
 	if err := dataQuery.Offset(offset).Limit(limit).Find(&users).Error; err != nil {
 		return nil, err
 	}
 
-	model.BatchLoadUserInfo(users, from)
+	model.BatchLoadUserInfo(ctx, users, from)
 	for _, user := range users {
 		result.Users = append(result.Users, convertInternalUserView(user))
 	}
 
-	_ = cacheInternalUserListResult(cacheKey, result)
+	_ = cacheInternalUserListResult(ctx, cacheKey, result)
 	return result, nil
 }
 
-func (s *UserService) buildInternalUserListQuery(eid int64, keyword string, status int, did int64, from int, notBind int) *gorm.DB {
-	query := model.DB.Model(&model.User{}).
+func (s *UserService) buildInternalUserListQuery(ctx context.Context, eid int64, keyword string, status int, did int64, from int, notBind int) *gorm.DB {
+	query := model.DB.WithContext(ctx).Model(&model.User{}).
 		Select(
 			"users.user_id",
 			"users.username",
@@ -451,7 +451,7 @@ func (s *UserService) buildInternalUserListQuery(eid int64, keyword string, stat
 	if keyword != "" {
 		likeKeyword := "%" + keyword + "%"
 		query = query.Where(
-			model.DB.Where("users.nickname LIKE ?", likeKeyword).
+			model.DB.WithContext(ctx).Where("users.nickname LIKE ?", likeKeyword).
 				Or("users.mobile LIKE ?", likeKeyword).
 				Or("users.email LIKE ?", likeKeyword),
 		)
@@ -516,7 +516,7 @@ func convertInternalUserView(user *model.User) *InternalUserView {
 	}
 }
 
-func cacheInternalUserListResult(cacheKey string, result *InternalUserListResponse) error {
+func cacheInternalUserListResult(ctx context.Context, cacheKey string, result *InternalUserListResponse) error {
 	if cacheKey == "" || result == nil {
 		return nil
 	}
@@ -529,7 +529,7 @@ func cacheInternalUserListResult(cacheKey string, result *InternalUserListRespon
 		return err
 	}
 
-	if err := common.RedisSet(cacheKey, string(payload), time.Duration(internalUserListCacheTTLSeconds)*time.Second); err != nil {
+	if err := common.RedisSetWithCtx(ctx, cacheKey, string(payload), time.Duration(internalUserListCacheTTLSeconds)*time.Second); err != nil {
 		if !errors.Is(err, common.ErrRedisNotEnabled) {
 			logger.SysWarnf("【用户】缓存内部用户列表失败: key=%s, err=%v", cacheKey, err)
 		}

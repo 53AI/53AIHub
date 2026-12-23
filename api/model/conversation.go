@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"strings"
 
 	"gorm.io/gorm"
@@ -87,6 +88,10 @@ const (
 
 func CreateConversation(conversation *Conversation) error {
 	return DB.Create(conversation).Error
+}
+
+func CreateConversationWithContext(ctx context.Context, conversation *Conversation) error {
+	return DB.WithContext(ctx).Create(conversation).Error
 }
 
 func GetConversationByID(eid int64, user_id int64, conversation_id int64) (*Conversation, error) {
@@ -209,6 +214,10 @@ func GetConversationsByUserIDAndTypeWithVisitorPagedAndDocumentType(eid, userID,
 		query = query.Where("file_id > ? OR (document_type = ? AND document_id > ?)", 0, DocumentTypeFile, 0)
 	case DocumentTypeWiki:
 		query = query.Where("document_type = ? AND document_id > ?", DocumentTypeWiki, 0)
+	case DocumentTypeFree:
+		// 自由探讨 = 没有挂任何文档：过滤 document_type='none' 与历史空串 '' 的无文档会话；
+		// file_id=0 条件确保不把挂了老式 file 文档但 document_type 为空的会话算进来。
+		query = query.Where("file_id = 0 AND (document_type = ? OR document_type = '')", DocumentTypeNone)
 	}
 	if keyword != "" {
 		query = query.Where("title LIKE ?", "%"+keyword+"%")

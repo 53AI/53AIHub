@@ -1,5 +1,7 @@
 export interface NotificationListParams {
   type?: 'system' | 'pending' | 'mention_comment'
+  /** 仅对 pending 类型有效：按审批处理状态筛选，与 is_read 相互独立 */
+  handled?: 'pending' | 'processed'
   is_read?: 'read' | 'unread'
   sender_user_id?: number
   start_time?: number

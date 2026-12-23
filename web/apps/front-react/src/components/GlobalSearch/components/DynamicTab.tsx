@@ -74,7 +74,7 @@ function DynamicRow({
 }
 
 export function DynamicTab({ searchQuery, filterParams, onCloseModal }: DynamicTabProps) {
-  const { results, total, loading, loadingMore, hasMore, loadMore, mode, setMode, isSearchMode } =
+  const { results, loading, loadingMore, hasMore, loadMore, mode, setMode, isSearchMode } =
     useDynamicSearch(searchQuery, filterParams);
 
   const { sentinelRef } = useInfiniteScroll({

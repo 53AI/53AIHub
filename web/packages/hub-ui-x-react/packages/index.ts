@@ -2,12 +2,12 @@
 import "./index.css";
 
 // 首先导入 Icon，确保它是第一个被初始化的
-import Icon from "./components/Icon/index";
+import Icon from "./components/Icon";
 
 // 然后导入其他组件
-import FileIcon from "./components/FileIcon/index";
+import FileIcon from "./components/FileIcon";
 import Tooltip from "./components/Tooltip/index";
-import Action from "./components/Action/index";
+import Action from "./components/Action";
 import BubbleUser from "./components/Bubble/user";
 import BubbleAssistant from "./components/Bubble/assistant";
 import BubbleList from "./components/Bubble/list";

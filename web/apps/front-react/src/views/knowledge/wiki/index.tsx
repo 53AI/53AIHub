@@ -1,4 +1,4 @@
-import React, { useState, lazy, Suspense, useEffect } from "react";
+import React, { useState, lazy, Suspense, useEffect, useCallback } from "react";
 import { Spin } from "antd";
 import { useSearchParams } from "react-router-dom";
 import LeftSidebar from "./LeftSidebar";
@@ -36,6 +36,11 @@ const DynamicKnowledge: React.FC = () => {
   });
 
   const spaceId = useSpaceStore((state) => state.spaceId);
+  const [statsPermission, setStatsPermission] = useState({ spaceId: "", canViewStats: false });
+  const canViewStats = statsPermission.spaceId === spaceId && statsPermission.canViewStats;
+  const handleStatsPermissionChange = useCallback((permissionSpaceId: string, allowed: boolean) => {
+    setStatsPermission({ spaceId: permissionSpaceId, canViewStats: allowed });
+  }, []);
   const loadPages = useWikiStore((state) => state.loadPages);
   const resetAll = useWikiStore((state) => state.resetAll);
 
@@ -72,6 +77,7 @@ const DynamicKnowledge: React.FC = () => {
               close();
             }}
             selectedItemId={selectedItemId}
+            onStatsPermissionChange={handleStatsPermissionChange}
             setSelectedItemId={(id) => {
               setSelectedItemId(id);
               close();
@@ -85,6 +91,7 @@ const DynamicKnowledge: React.FC = () => {
         <RightContent
           activeTab={activeTab}
           selectedItemId={selectedItemId}
+          canViewStats={canViewStats}
         />
       </div>
 

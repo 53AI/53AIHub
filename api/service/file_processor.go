@@ -18,6 +18,7 @@ import (
 	"github.com/53AI/53AIHub/config"
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/image_asset"
+	"github.com/53AI/53AIHub/service/normalize"
 	"github.com/saintfish/chardet"
 	"golang.org/x/text/encoding/ianaindex"
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -263,6 +264,9 @@ func (fp *FileProcessor) processWithTransactionProtection(task *UploadTask, save
 	// 更新批量上传进度
 	fp.updateBatchProgress(task, model.UploadStatusUploaded, 100)
 
+	// 入库压缩异步进行，不阻塞批量上传的状态流转。
+	normalize.EnqueueFile(uploadFile)
+
 	if GetBatchUploadManagerInstance().IsBatchCancelled(task.BatchID) {
 		fp.cleanupCancelledUpload(task, uploadFile, 0)
 		return errBatchUploadCancelled
@@ -312,7 +316,12 @@ func (fp *FileProcessor) processWithTransactionProtection(task *UploadTask, save
 		fp.cleanupCancelledUpload(task, uploadFile, fileID)
 		return errBatchUploadCancelled
 	}
-
+	if library.IsPersonalLibrary() && strings.TrimSpace(task.ClientTranscriptJSON) != "" {
+		if err := model.SaveRecordingClientTranscriptCandidate(context.Background(), task.EID, fileID, task.ClientTranscriptJSON); err != nil {
+			logger.SysWarnf("【录音】导入文件保存客户端转写候选失败，继续使用服务端解析: file_id=%d err=%v", fileID, err)
+			task.ClientTranscriptJSON = ""
+		}
+	}
 	// 文件名上传成功就是成功了，设计如此
 	fp.updateBatchProgress(task, "completed", 100)
 	// // 更新进度为文件记录创建完成，但还不是完全完成
@@ -348,18 +357,24 @@ func (fp *FileProcessor) processWithTransactionProtection(task *UploadTask, save
 		}
 
 		if isRecordingFile {
-			recordingConfig, err := model.ValidateOrCreateRecordingConfig(task.EID)
-			if err != nil || !recordingConfig.Enabled || recordingConfig.ParserPlatform == "" {
-				logger.Debugf(context.Background(), "【录音】录音功能未启用或未配置解析平台，跳过解析 - 文件ID: %d", fileID)
-				return nil
-			}
-			logger.Infof(context.Background(), "【录音】个人知识库录音文件需要解析 - 文件ID: %d, 扩展名: %s, 平台: %s", fileID, ext, recordingConfig.ParserPlatform)
-			// 将解析平台写入任务参数，供 RAG 管线使用
-			task.ParseType = recordingConfig.ParserPlatform
-			// 持久化到 File 表，与 recording_config.parser_platform 一致（如 voice:17:fun-asr），确保秒解析缓存按模型隔离
-			// 旧数据保留 "voice_model" 不影响；重新解析时由 document_parsing 回写为新值，自动迁移
-			if err := model.DB.Model(&model.File{}).Where("id = ?", fileID).Update("parse_type", recordingConfig.ParserPlatform).Error; err != nil {
-				logger.SysWarnf("【录音】保存 parse_type 失败: fileID=%d err=%v", fileID, err)
+			recordingConfig, cfgErr := model.ValidateOrCreateRecordingConfig(task.EID)
+			if cfgErr != nil || recordingConfig == nil || !recordingConfig.Enabled || recordingConfig.ParserPlatform == "" {
+				if strings.TrimSpace(task.ClientTranscriptJSON) == "" {
+					logger.Debugf(context.Background(), "【录音】录音功能未启用或未配置解析平台，且无客户端转写候选，跳过解析 - 文件ID: %d", fileID)
+					return nil
+				}
+				task.ParseType = model.RecordingParseTypeClientFallback
+				if err := model.DB.Model(&model.File{}).Where("eid = ? AND id = ?", task.EID, fileID).Update("parse_type", task.ParseType).Error; err != nil {
+					logger.SysWarnf("【录音】保存客户端回退 parse_type 失败: fileID=%d err=%v", fileID, err)
+				}
+				logger.Infof(context.Background(), "【录音】未配置服务端 ASR，使用客户端转写回退 - 文件ID: %d", fileID)
+			} else {
+				logger.Infof(context.Background(), "【录音】个人知识库录音文件需要解析 - 文件ID: %d, 扩展名: %s, 平台: %s", fileID, ext, recordingConfig.ParserPlatform)
+				// 服务端 ASR 仍优先，客户端结果仅在服务端失败时回退。
+				task.ParseType = recordingConfig.ParserPlatform
+				if err := model.DB.Model(&model.File{}).Where("id = ?", fileID).Update("parse_type", recordingConfig.ParserPlatform).Error; err != nil {
+					logger.SysWarnf("【录音】保存 parse_type 失败: fileID=%d err=%v", fileID, err)
+				}
 			}
 		} else {
 			logger.Debugf(context.Background(), "【录音】个人知识库非录音文件跳过解析 - 文件ID: %d", fileID)
@@ -663,8 +678,10 @@ func (fp *FileProcessor) createUploadFileRecordFromTask(task *UploadTask) (*mode
 		return nil, fmt.Errorf("计算文件哈希失败: %v", err)
 	}
 
-	// 秒传：同企业跨用户查重，命中则跳过存储写入
-	if existingUploadFile, err := model.GetUploadFileByEidHashAndSourceType(task.EID, hashStr, model.UploadFileSourceUserUpload); err == nil && existingUploadFile != nil {
+	// 秒传：同企业跨用户查重，命中则跳过存储写入。
+	// 必须同时校验原对象在存储中仍存在：历史文件的对象可能已被清理，
+	// 若只按 hash 命中僵尸记录，新文件会指向一个 NoSuchKey 的 key，导致无法预览/解析/压缩。
+	if existingUploadFile, err := model.GetUploadFileByEidHashAndSourceType(task.EID, hashStr, model.UploadFileSourceUserUpload); err == nil && existingUploadFile != nil && storage.StorageInstance.Exists(existingUploadFile.Key) {
 		logger.Infof(context.Background(), "秒传命中：eid=%d, hash=%s, upload_file_id=%d", task.EID, hashStr, existingUploadFile.ID)
 		return existingUploadFile, nil
 	}

@@ -341,6 +341,34 @@ func (s *LibraryPermissionService) GetUserLibraries(userID int64, name string, s
 	return int64(len(visibleLibraries)), visibleLibraries, nil
 }
 
+// GetAdminLibraries 管理员后台视角：获取企业下全部普通/Wiki知识库（不按个人成员权限过滤）。
+func (s *LibraryPermissionService) GetAdminLibraries(ctx context.Context, name string, status *int, spaceID *int64, offset, limit int, withFileCount bool) (count int64, libraries []model.Library, err error) {
+	count, libraries, err = model.GetLibraryListWithIDs(s.Eid, name, status, spaceID, nil, offset, limit)
+	if err != nil {
+		return 0, []model.Library{}, err
+	}
+	if len(libraries) == 0 {
+		return count, []model.Library{}, nil
+	}
+	libraryIDs := make([]int64, len(libraries))
+	for i := range libraries {
+		libraries[i].Permission = model.PERMISSION_MANAGE
+		libraryIDs[i] = libraries[i].ID
+	}
+	if !withFileCount {
+		return count, libraries, nil
+	}
+	fileCountMap, countErr := getLibraryFileCountMapWithCache(s.Eid, libraryIDs)
+	if countErr != nil {
+		logger.Warnf(ctx, "【知识库】管理员列表 file_count 统计失败，降级返回0: eid=%d, library_count=%d, err=%v", s.Eid, len(libraries), countErr)
+		return count, libraries, nil
+	}
+	for i := range libraries {
+		libraries[i].FileCount = fileCountMap[libraries[i].ID]
+	}
+	return count, libraries, nil
+}
+
 // GetUserLibraries_Old 保留旧方法以备回滚
 // Deprecated: 请使用 GetUserLibraries
 func (s *LibraryPermissionService) GetUserLibraries_Old(userID int64, name string, status *int, spaceID *int64, offset, limit int) (count int64, libraries []model.Library, err error) {

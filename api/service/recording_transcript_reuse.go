@@ -82,6 +82,10 @@ func ReuseSourceHasTranscript(ctx context.Context, eid, srcFileID int64) (bool, 
 	if fileTranscriptionStatus(file) != "completed" {
 		return false, nil
 	}
+	source := model.ParseFileTranscriptionSource(file.CleaningRuleInfo)
+	if source == model.RecordingTranscriptionSourceClientFallback || source == model.RecordingTranscriptionSourceClientProvisional {
+		return false, nil
+	}
 	// 双保险：completed 状态 + 转写内容可读（Summary(-1) 或 FileBody 双模式）
 	if _, err := loadTranscriptTextRaw(ctx, eid, srcFileID); err != nil {
 		return false, nil // 状态 completed 但内容缺失，视为不可复用
@@ -308,6 +312,9 @@ func ReuseMinutesForFile(ctx context.Context, eid, srcFileID, dstFileID, userID 
 		return copyRecordingASRSource(tx, srcFileID, dstFileID, srcFile.UserID != userID)
 	}); err != nil {
 		return fmt.Errorf("拷贝纪要失败: %w", err)
+	}
+	if err := model.SetFileTranscriptionSource(ctx, eid, dstFileID, model.RecordingTranscriptionSourceServerASR); err != nil {
+		return fmt.Errorf("保存复用转写来源失败: %w", err)
 	}
 	return model.SetMeetingMinutesStatus(dstFileID, "completed", "", "")
 }

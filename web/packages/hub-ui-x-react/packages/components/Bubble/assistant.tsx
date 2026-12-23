@@ -67,6 +67,9 @@ interface Suggestion {
   content: string;
 }
 
+/** MdRenderer 的实际调用约定：第二个参数是正则捕获到的字符串编号 */
+type RenderSourceHandler = (sourceType: string, sourceNumber: string) => string;
+
 export interface BubbleAssistantProps {
   type?: "welcome" | "assistant";
   showError?: boolean;
@@ -88,6 +91,11 @@ export interface BubbleAssistantProps {
   streaming?: boolean;
   messageStyle?: React.CSSProperties;
   messageClass?: string;
+  /**
+   * 源引用文案渲染。内部 MdRenderer 传的是正则捕获到的字符串编号，
+   * 但外部调用方历来把第二个参数标注为 number，故此处保持宽松，
+   * 在下方转发处按实际调用约定收窄。
+   */
   renderSource?: Function;
   sourceRegex?: RegExp | string;
   sourceIds?: readonly string[];
@@ -113,8 +121,6 @@ const BubbleAssistant: React.FC<BubbleAssistantProps> = ({
   suggestions = [],
   avatar = "",
   avatarSlot,
-  showAvatar = false,
-  markdownOptions = {},
   reasoning = "",
   reasoningExpanded: reasoningExpandedProp = false,
   showReasoning = true,
@@ -218,7 +224,7 @@ const BubbleAssistant: React.FC<BubbleAssistantProps> = ({
                     content={extractedReasoning}
                     streaming={streaming}
                     sourceEnabled={sourceEnabled}
-                    renderSource={renderSource}
+                    renderSource={renderSource as RenderSourceHandler | undefined}
                     sourceRegex={sourceRegex}
                     sourceIds={sourceIds}
                     viewerClass={viewerClass}
@@ -238,7 +244,7 @@ const BubbleAssistant: React.FC<BubbleAssistantProps> = ({
               content={displayContent}
               streaming={streaming}
               sourceEnabled={sourceEnabled}
-              renderSource={renderSource}
+              renderSource={renderSource as RenderSourceHandler | undefined}
               sourceRegex={sourceRegex}
               sourceIds={sourceIds}
               mermaidClickable={mermaidClickable}

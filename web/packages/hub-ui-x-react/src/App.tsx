@@ -8,13 +8,29 @@ import {
   Icon,
 } from "../packages";
 import { useProcessStream } from "./hooks/useProcessStream";
+import type { FileUploadResult } from "../packages/components/Sender/types";
+
+/** 演示页消息结构；streaming/error 等字段只有部分消息带，故保持可选 */
+type DemoMessage = {
+  id: number;
+  content: string;
+  type: string;
+  time: Date;
+  streaming?: boolean;
+  reasoning?: string;
+  reasoningExpanded?: boolean;
+  suggestions?: { id: number; content: string }[];
+  rag_stats?: Record<string, unknown>;
+  error?: boolean;
+  showErrorDetails?: boolean;
+}
 
 const userAvatar = "/avatar.png";
 const assistantAvatar = "/avatar.png";
 
 const App: React.FC = () => {
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState<DemoMessage[]>([
     /*
     {
       id: 11111,
@@ -192,8 +208,9 @@ mindmap
     );
   };
 
-  const httpRequest = async (file: any) => {
-    return new Promise((resolve, reject) => {
+  const httpRequest = async (file: File): Promise<FileUploadResult> => {
+    void file;
+    return new Promise((_resolve, reject) => {
       // return {
       //   id: 1,
       //   name: file.name,
@@ -209,7 +226,7 @@ mindmap
     });
   };
 
-  const renderSource = (sourceType: string, sourceNumber: number) => {
+  const renderSource = (sourceType: string, sourceNumber: string) => {
     return sourceType + "-" + sourceNumber;
   };
 
@@ -223,6 +240,7 @@ mindmap
         content,
         type: "sent",
         time: new Date(),
+        streaming: false,
       },
     ]);
 
@@ -378,10 +396,6 @@ graph TD
     });
   };
 
-  const handleSourceReferenceHover = (data: any) => {
-    console.log(data);
-  };
-
   const handleSourceReferenceClick = (data: any) => {
     console.log(data);
   };
@@ -420,7 +434,7 @@ graph TD
                 onSuggestion={handleSuggestion}
               />
             }
-            renderItem={(message: any, index: number) => {
+            renderItem={(message: any) => {
               if (message.type === "sent") {
                 return (
                   <BubbleUser
@@ -486,23 +500,27 @@ graph TD
         <Sender
           value={message}
           onChange={setMessage}
-          enableUpload
-          allowSendWithFiles
-          httpRequest={httpRequest}
           placeholder="请输入消息..."
           maxLength={500}
-          enableDragUpload
-          allowMultiple
-          onSend={sendMessage}
-          extras={
-            <button
-              type="button"
-              className="stream-demo-btn"
-              onClick={runStreamDemo}
-            >
-              流式演示
-            </button>
-          }
+          fileUpload={{
+            enabled: true,
+            allowSendWithFiles: true,
+            enableDrag: true,
+            allowMultiple: true,
+            request: httpRequest,
+          }}
+          onSend={(data) => sendMessage(data.textContent)}
+          slots={{
+            extrasLeft: (
+              <button
+                type="button"
+                className="stream-demo-btn"
+                onClick={runStreamDemo}
+              >
+                流式演示
+              </button>
+            ),
+          }}
         />
       </div>
     </div>

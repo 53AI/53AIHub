@@ -38,7 +38,7 @@ func (s *GeneratedContentService) UpsertSummary(ctx context.Context, eid int64, 
 		// 继续执行，chunkConfig 为 nil
 	}
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// 1. 更新文件摘要字段
 		if err := tx.Model(&model.File{}).Where("id = ?", file.ID).Update("summary", summary).Error; err != nil {
 			return err
@@ -59,6 +59,10 @@ func (s *GeneratedContentService) UpsertSummary(ctx context.Context, eid int64, 
 		}
 		return nil
 	})
+	if err == nil {
+		NotifyRAGChunkChange(ctx, eid, fileID, "generated_summary_updated")
+	}
+	return err
 }
 
 // UpsertKnowledgeMap 更新知识地图及相关分块
@@ -74,7 +78,7 @@ func (s *GeneratedContentService) UpsertKnowledgeMap(ctx context.Context, eid in
 		logger.Warn(ctx, fmt.Sprintf("获取分块配置失败: %v", err))
 	}
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// 1. 更新文件知识地图字段
 		if err := tx.Model(&model.File{}).Where("id = ?", file.ID).Update("knowledge_map", knowledgeMap).Error; err != nil {
 			return err
@@ -90,6 +94,10 @@ func (s *GeneratedContentService) UpsertKnowledgeMap(ctx context.Context, eid in
 		}
 		return nil
 	})
+	if err == nil {
+		NotifyRAGChunkChange(ctx, eid, fileID, "generated_knowledge_map_updated")
+	}
+	return err
 }
 
 // UpsertQuestions 更新问题列表

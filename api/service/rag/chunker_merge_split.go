@@ -448,6 +448,9 @@ func (s *ChunkerService) handleRetrievalChunksForMerge(tx *gorm.DB, eid int64, o
 	if err != nil {
 		return fmt.Errorf("更新检索块关联失败: %v", err)
 	}
+	if err := model.UpdateRetrievalChunkIndexesWithDB(tx, eid, newChunkID); err != nil {
+		return fmt.Errorf("重新分配合并后检索块索引失败: %v", err)
+	}
 
 	// 更新关联关系中的知识点分块ID
 	err = tx.Model(&model.ChunkRelation{}).

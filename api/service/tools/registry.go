@@ -19,6 +19,29 @@ type Function struct {
 }
 
 var registry = map[string]ToolDefinition{
+	"email": {
+		Type: "function",
+		Function: Function{
+			Name:        "email",
+			Description: "Manage the user's personal email: list accounts, send, search or read messages. All actions use the user's own bound email accounts.",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"action": map[string]interface{}{
+						"type":        "string",
+						"description": "Action: query(list accounts), send, search(by keyword), read(recent messages)",
+						"enum":        []string{"query", "send", "search", "read"},
+					},
+					"to":      map[string]interface{}{"type": "string", "description": "Recipient (send only)"},
+					"subject": map[string]interface{}{"type": "string", "description": "Subject (send only)"},
+					"body":    map[string]interface{}{"type": "string", "description": "Body text (send only)"},
+					"query":   map[string]interface{}{"type": "string", "description": "Search keyword (search only)"},
+					"limit":   map[string]interface{}{"type": "integer", "description": "Max messages to return (read/search), default 10"},
+				},
+				"required": []string{"action"},
+			},
+		},
+	},
 	"web-search": {
 		Type: "function",
 		Function: Function{
@@ -33,6 +56,28 @@ var registry = map[string]ToolDefinition{
 					},
 				},
 				"required": []string{"query"},
+			},
+		},
+	},
+	"outbound_webhook": {
+		Type: "function",
+		Function: Function{
+			Name:        "outbound_webhook",
+			Description: "Call one of the user's configured outbound webhook tools with arguments. Use tool_name plus the args object defined by that tool's parameter schema.",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"tool_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Name of the configured outbound webhook tool to call",
+					},
+					"args": map[string]interface{}{
+						"type":                 "object",
+						"description":          "Arguments matching the selected tool's parameter schema",
+						"additionalProperties": true,
+					},
+				},
+				"required": []string{"tool_name"},
 			},
 		},
 	},
@@ -418,6 +463,149 @@ var registry = map[string]ToolDefinition{
 					},
 				},
 				"required": []string{"query"},
+			},
+		},
+	},
+	"search_knowledge_base": {
+		Type: "function",
+		Function: Function{
+			Name:        "search_knowledge_base",
+			Description: "检索当前授权范围内的企业知识库文档片段（支持混合向量+词法检索与标准号变体匹配）。单次可传入 1-4 个不同角度的检索查询以提升召回率，返回带 [Source:x-y] 编号的证据片段。",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"queries": map[string]interface{}{
+						"type":        "array",
+						"items":       map[string]interface{}{"type": "string"},
+						"description": "1-4 条精准检索查询词（如标准号、实体名、关键条款短语）",
+					},
+					"query": map[string]interface{}{
+						"type":        "string",
+						"description": "单条检索查询词（当只查一个关键词时可用，与 queries 二选一）",
+					},
+					"top_k": map[string]interface{}{
+						"type":        "integer",
+						"description": "返回最大片段数（1-15，默认 8）",
+					},
+					"library_hint": map[string]interface{}{
+						"type":        "string",
+						"description": "可选知识库名称提示（仅作授权范围内收敛，不突破授权范围）",
+					},
+					"file_ids": map[string]interface{}{
+						"type":        "array",
+						"items":       map[string]interface{}{"type": "string"},
+						"description": "可选：将检索精准限定在已定位的文档 file_id 列表内（来自 list_knowledge_files，最多 50 篇，严格校验授权范围）",
+					},
+				},
+			},
+		},
+	},
+	"read_document_section": {
+		Type: "function",
+		Function: Function{
+			Name:        "read_document_section",
+			Description: "精读已检索到文档的相邻切片或按关键词定位原文段落。当检索片段被截断、表格跨切片或需要核对条款上下文时调用。",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"source_id": map[string]interface{}{
+						"type":        "string",
+						"description": "先前检索结果返回的引用编号（如 1-2 或 [Source:1-2]），推荐优先使用",
+					},
+					"file_id": map[string]interface{}{
+						"type":        "string",
+						"description": "可选文档 ID（来自 list_knowledge_files）",
+					},
+					"window": map[string]interface{}{
+						"type":        "integer",
+						"description": "前后扩展读取的相邻切片数量（1-4，默认 2）",
+					},
+					"keyword": map[string]interface{}{
+						"type":        "string",
+						"description": "可选：在目标文档内按关键词定位最相关段落",
+					},
+				},
+			},
+		},
+	},
+	"search_wiki": {
+		Type: "function",
+		Function: Function{
+			Name:        "search_wiki",
+			Description: "检索当前授权范围内的企业 Wiki 动态知识页面，返回带 [Source:x-y] 编号的页面内容。",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"query": map[string]interface{}{
+						"type":        "string",
+						"description": "Wiki 检索关键词或问题",
+					},
+					"top_k": map[string]interface{}{
+						"type":        "integer",
+						"description": "返回最大页面数（1-15，默认 6）",
+					},
+				},
+				"required": []string{"query"},
+			},
+		},
+	},
+	"list_knowledge_files": {
+		Type: "function",
+		Function: Function{
+			Name:        "list_knowledge_files",
+			Description: "列出当前授权知识库或已选文件夹下的文档清单（返回 file_id、相对目录路径、文件名与日期）。keyword 可留空以直接浏览已选文件夹内的全部文档，支持按时间或文件名排序与分页，适合跨文档按时间线汇总前先盘点文件。",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"keyword": map[string]interface{}{
+						"type":        "string",
+						"description": "可选：按路径、文件名或主题词过滤；留空则返回当前已选文件夹/范围下的全部可访问文档",
+					},
+					"limit": map[string]interface{}{
+						"type":        "integer",
+						"description": "返回最大文档数（1-50，默认 30）",
+					},
+					"order_by": map[string]interface{}{
+						"type":        "string",
+						"enum":        []string{"time_desc", "time_asc", "name_asc", "name_desc"},
+						"description": "排序方式：time_desc（默认，按时间倒序）、time_asc（按时间正序）、name_asc（按路径名升序）、name_desc（按路径名降序）",
+					},
+					"offset": map[string]interface{}{
+						"type":        "integer",
+						"description": "分页偏移量（从 0 开始，默认 0）",
+					},
+				},
+			},
+		},
+	},
+	"batch_extract_documents": {
+		Type: "function",
+		Function: Function{
+			Name:        "batch_extract_documents",
+			Description: "对多篇指定文档（最多 50 篇）执行并发 Map-Reduce 专题抽取，逐篇核对是否包含目标主题并返回带 [Source:x-y] 引用编号、路径与日期的结构化摘要。适合先用 list_knowledge_files 筛选出多份候选文档（如多期会议纪要、多份报告/合同）后，一次性按时间线全量抽取，避免逐篇精读耗尽轮次或漏召回。",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"file_ids": map[string]interface{}{
+						"type":        "array",
+						"items":       map[string]interface{}{"type": "string"},
+						"description": "待抽取的文档 file_id 列表（来自 list_knowledge_files，最多 50 篇）",
+					},
+					"extraction_goal": map[string]interface{}{
+						"type":        "string",
+						"description": "明确的专题抽取目标（如“提取与电梯相关的质量问题、整改措施、责任人及会议日期”）",
+					},
+					"keyword": map[string]interface{}{
+						"type":        "string",
+						"description": "可选：用于单文档内优先定位相关切片的关键词（如“电梯”）",
+					},
+					"order_by": map[string]interface{}{
+						"type":        "string",
+						"enum":        []string{"time_asc", "time_desc"},
+						"description": "结果排序方式：time_asc（默认，按时间正序）或 time_desc（按时间倒序）",
+					},
+				},
+				"required": []string{"file_ids", "extraction_goal"},
 			},
 		},
 	},

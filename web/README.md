@@ -1,34 +1,15 @@
-# 53AIHub 平台前端项目资源
+# KM Monorepo
 
-基于大语言模型的 AI 知识管理平台，支持智能问答、知识库管理、Agent 配置等功能。
+53AI 知识管理平台前端 Monorepo，基于 pnpm workspace + Turborepo 构建。
 
-## 仓库结构
-
-```
-53AIHub/
-├── api/                    # 后端服务（Go）
-│   ├── static/
-│   │   ├── console/       # 管理后台前端产物
-│   │   └── front/         # 用户前台前端产物
-│   └── ...
-├── web/                    # 前端 Monorepo（当前目录）
-│   ├── apps/
-│   │   ├── front-react/        # 用户前台
-│   │   ├── console-react/      # 管理后台
-│   │   └── agent-plugin/       # Agent 插件独立应用
-│   ├── packages/               # 共享包
-│   └── ...
-└── README.md
-```
-
-## 前端项目结构
+## 项目结构
 
 ```
-web/
+km-monorepo/
 ├── apps/
-│   ├── front-react/        # 用户前台
-│   ├── console-react/      # 管理后台
-│   └── agent-plugin/       # Agent 插件独立应用
+│   ├── front-react/        # 用户前台（@km/front-react）
+│   ├── console-react/      # 管理后台（@km/console-react）
+│   ├── agent-plugin/       # Agent 插件独立应用（@km/agent-plugin）
 ├── packages/
 │   ├── hub-ui-x-react/     # 共享聊天 React UI 组件库
 │   ├── shared-business/    # 共享业务逻辑层
@@ -38,9 +19,16 @@ web/
 │   ├── shared-utils/       # 共享工具函数（缓存、防抖、文件处理等）
 │   ├── shared-public/      # 共享静态资源（images、js、UEditor）
 │   └── vite-plugins/       # 共享 Vite 插件（merge-public、conditional-compilation）
+├── .github/workflows/      # GitHub Actions CI/CD（构建与部署）
+├── .editorconfig           # 编辑器统一配置
+├── .husky/                 # Git hooks（pre-commit、commit-msg）
 ├── turbo.json              # Turborepo 任务编排配置
 ├── pnpm-workspace.yaml     # pnpm workspace 配置
-└── biome.json              # Biome 代码检查配置
+├── tsconfig.base.json      # 基础 TypeScript 配置
+├── tailwind.preset.js      # Tailwind CSS 共享预设
+├── biome.json              # Biome 代码检查与格式化配置
+├── commitlint.config.js    # Git commit 规范配置
+└── lint-staged.config.js   # 暂存区文件检查（Biome）
 ```
 
 ## 技术栈
@@ -132,77 +120,6 @@ pnpm build:front-react    # 构建用户前台
 pnpm build:console-react  # 构建管理后台
 ```
 
-
-### 5. 构建产物部署
-
-前端构建完成后，产物需部署到后端静态资源目录：
-
-```
-api/static/console/   ← console-react 构建产物
-api/static/front/     ← front-react 构建产物
-```
-
-一键部署脚本（在前端根目录执行）：
-
-```bash
-# 构建并复制到后端静态目录
-pnpm build:console-react && cp -r apps/console-react/dist ../api/static/console
-pnpm build:front-react && cp -r apps/front-react/dist ../api/static/front
-```
-
-## 后端构建
-
-前端构建完成后，进入后端目录构建可执行程序：
-
-```bash
-cd ../api
-```
-
-### Windows 构建
-
-```bash
-make build-windows-cgo
-```
-
-构建完成后，`api/bin/` 目录下生成可执行文件，双击运行即可。
-
-
-## 快速部署（完整流程）
-
-从零开始构建完整项目：
-
-```bash
-# 1. 进入前端目录
-cd web
-
-# 2. 安装依赖
-pnpm install
-
-# 3. 构建共享包
-pnpm build:shared
-
-# 4. 构建 agent-plugin 并嵌入 front-react
-pnpm --filter @km/agent-plugin build
-rm -rf apps/front-react/public/agentplugin
-cp -r apps/agent-plugin/dist apps/front-react/public/agentplugin
-
-# 5. 构建前端应用
-pnpm build:console-react
-pnpm build:front-react
-
-# 6. 复制构建产物到后端静态目录（先删除旧目录）
-rm -rf ../api/static/console ../api/static/front
-cp -r apps/console-react/dist ../api/static/console
-cp -r apps/front-react/dist ../api/static/front
-
-# 7. 进入后端目录
-cd ../api
-
-# 8. 构建后端（以 Windows 为例）
-make build-windows-cgo
-```
-
-
 ## 常用命令
 
 | 命令                     | 说明                           |
@@ -287,3 +204,11 @@ perf: 性能优化
 test: 测试相关
 chore: 构建/工具链变更
 ```
+
+## CI/CD
+
+- **GitHub Actions** 配置位于 `.github/workflows/`：
+  - `release-front.yml`：用户前台推送到 dev/master/work/hub-work 时构建并部署
+  - `release-console.yml`：管理后台同上
+  - `test.yml`：main/develop 分支的 lint、类型检查、测试与构建
+- 构建与部署使用 pnpm，部署目标与分支对应关系见各 workflow 内注释。

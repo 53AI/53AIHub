@@ -1102,54 +1102,32 @@ func (s *EmbeddingService) GenerateEmbedding(eid int64, content string, channel 
 
 // truncateContentForEmbedding 截断内容到指定的token长度
 func (s *EmbeddingService) truncateContentForEmbedding(content string, maxTokens int) string {
-	if content == "" {
-		return content
+	if content == "" || maxTokens <= 0 {
+		return ""
 	}
-
-	// 使用tokenizer计算当前内容的token数
+	runes := []rune(content)
 	currentTokens, err := s.tokenizer.CountTokens(content)
 	if err != nil {
 		logger.SysLogf("计算token数失败: %v", err)
-		// 如果计算失败，使用字符长度的粗略估算（1个token约等于4个字符）
-		if len(content) <= maxTokens*4 {
+		if len(runes)/4 <= maxTokens {
 			return content
 		}
-		return content[:maxTokens*4]
+		return string(runes[:maxTokens*4])
 	}
-
-	// 如果当前token数小于等于最大限制，直接返回
 	if currentTokens <= maxTokens {
 		return content
 	}
-
-	// 需要截断内容
-	logger.SysLogf("内容token数(%d)超过限制(%d)，开始截断", currentTokens, maxTokens)
-
-	// 使用二分查找找到合适的截断位置
-	left, right := 0, len(content)
-	result := content
-
+	left, right := 0, len(runes)
 	for left < right {
 		mid := (left + right + 1) / 2
-		testContent := content[:mid]
-		testTokens, err := s.tokenizer.CountTokens(testContent)
-
-		if err != nil {
-			// 如果计算失败，使用更保守的估算
-			right = mid - 1
-			continue
-		}
-
-		if testTokens <= maxTokens {
-			result = testContent
+		tokens, err := s.tokenizer.CountTokens(string(runes[:mid]))
+		if err == nil && tokens <= maxTokens {
 			left = mid
 		} else {
 			right = mid - 1
 		}
 	}
-
-	logger.SysLogf("内容已截断: 原长度=%d字符(%d tokens), 截断后长度=%d字符", len(content), currentTokens, len(result))
-	return result
+	return string(runes[:left])
 }
 
 // TruncateContentForEmbedding 公开的内容截断方法，用于测试

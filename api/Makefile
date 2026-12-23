@@ -16,14 +16,30 @@ BIN_DIR = bin
 # Build flags
 BUILD_FLAGS = -v
 
-.PHONY: all build clean test lint fmt static-build-saas static-build-local migrate-tool-static
+.PHONY: all build clean test test-short lint fmt static-build-saas static-build-local migrate-tool-static
 
-all: clean fmt lint test build
+# 禁止全量 go test ./...（见 AGENTS.md 测试红线）。测试必须显式指定包与用例。
+all: clean fmt lint build
 
 sbuild:
 	CGO_ENABLED=0 $(GOBUILD) $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME) -v .
+
+# 用法：make test PKG=./controller NAME=TestXxx
 test:
-	$(GOTEST) -v ./...
+	@if [ -z "$(PKG)" ] || [ -z "$(NAME)" ]; then \
+		echo "禁止全量测试。用法：make test PKG=<包路径> NAME=<TestName>"; \
+		exit 1; \
+	fi
+	$(GOTEST) -run '^$(NAME)$$' $(PKG) -count=1
+	$(GOBUILD) ./...
+
+# 包级回归：跳过 testing.Short() 标记的干扰用例，仍需显式指定包
+test-short:
+	@if [ -z "$(PKG)" ]; then \
+		echo "用法：make test-short PKG=<包路径>"; \
+		exit 1; \
+	fi
+	$(GOTEST) -short $(PKG) -count=1 -timeout 300s
 
 clean:
 	$(GOCLEAN)

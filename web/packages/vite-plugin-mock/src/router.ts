@@ -69,9 +69,10 @@ export function match(method: HttpMethod, path: string): MatchResultObj | null {
 }
 
 export async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-  const method = (req.method?.toUpperCase() || 'GET') as HttpMethod
+  // 先按原始字符串判 OPTIONS 预检，再收窄为路由支持的 HttpMethod
+  const rawMethod = req.method?.toUpperCase() || 'GET'
 
-  if (method === 'OPTIONS') {
+  if (rawMethod === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,PATCH,OPTIONS')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization')
@@ -79,6 +80,9 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
     res.end()
     return true
   }
+
+  // 路由只登记了这 5 个方法，其余方法交给后续 match 落空处理
+  const method = rawMethod as HttpMethod
 
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
   const pathname = url.pathname

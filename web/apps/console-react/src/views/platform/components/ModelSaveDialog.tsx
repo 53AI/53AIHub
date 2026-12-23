@@ -712,19 +712,6 @@ export function ModelSaveDialog({
     );
   };
 
-  // Filter models by property
-  const filterModelsByProperty = (
-    models: string[],
-    property: "deep_thinking" | "vision",
-    channelType: number,
-  ): string[] => {
-    return models.reduce((acc, modelId) => {
-      const config = getModel(modelId, channelType);
-      if (config?.[property]) acc.push(config.model_id);
-      return acc;
-    }, [] as string[]);
-  };
-
   // Build custom config
   const buildCustomConfig = (data: FormData, models: string[]): {
     custom_config: Record<string, any>;

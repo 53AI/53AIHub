@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -297,9 +298,138 @@ func UpdateMessage(message *Message) error {
 	return DB.Save(message).Error
 }
 
-// DeleteMessage deletes a message by ID
+// DeleteMessage deletes a message by ID and cascades to all dependent records
+// in one transaction. A message row holds both the question and its answer, so
+// both are removed together. Referenced data (feedback / uploads / process
+// steps / tool calls / agent runs + events / share records) is removed too so
+// no orphan rows remain and feedback stats stay consistent.
 func DeleteMessage(eid int64, id int64) error {
-	return DB.Where("eid = ? AND id = ?", eid, id).Delete(&Message{}).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		// Load the message first to obtain conversation_id (needed for share
+		// records) and to make the delete idempotent when the row is already gone.
+		var msg Message
+		if err := tx.Where("eid = ? AND id = ?", eid, id).First(&msg).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+
+		// Feedback (thumbs up/down). Must be removed or GetEnterpriseFeedbackStats
+		// keeps counting reactions for a message that no longer exists.
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Delete(&Feedback{}).Error; err != nil {
+			return err
+		}
+		// Uploaded files bound to this message (DB rows only; physical objects in
+		// storage are left untouched, consistent with DeleteUploadFileByID).
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Delete(&UploadFile{}).Error; err != nil {
+			return err
+		}
+		// Processing steps and tool calls.
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Delete(&MessageProcessStep{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Delete(&MessageToolCall{}).Error; err != nil {
+			return err
+		}
+
+		// Agent runs bound to this message, together with their events. Events may
+		// be keyed by run_id or by message_id, so clean up by both.
+		var runs []AgentRun
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Find(&runs).Error; err != nil {
+			return err
+		}
+		runIDs := make([]string, 0, len(runs))
+		for _, run := range runs {
+			runIDs = append(runIDs, run.RunID)
+		}
+		if len(runIDs) > 0 {
+			if err := tx.Where("eid = ? AND run_id IN ?", eid, runIDs).Delete(&AgentRunEvent{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Delete(&AgentRunEvent{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("eid = ? AND message_id = ?", eid, id).Delete(&AgentRun{}).Error; err != nil {
+			return err
+		}
+
+		// Share records store message ids as a comma-separated string. Remove this
+		// id from each record in the conversation, recompute the normalized key,
+		// and merge/delete records whose set becomes empty or collides.
+		if err := removeMessageFromShareRecords(tx, eid, msg.ConversationID, id); err != nil {
+			return err
+		}
+
+		// Finally delete the message itself.
+		return tx.Where("eid = ? AND id = ?", eid, id).Delete(&Message{}).Error
+	})
+}
+
+// removeMessageFromShareRecords removes messageID from every share record of a
+// conversation. Records that lose all messages are deleted; records whose
+// normalized key changes are updated, merging into an existing identical record
+// when the new key collides (the (eid, conversation_id, normalized_hash) unique
+// index). Malformed message_ids strings are left untouched.
+func removeMessageFromShareRecords(tx *gorm.DB, eid, conversationID, messageID int64) error {
+	if conversationID <= 0 {
+		return nil
+	}
+	var records []ShareRecord
+	if err := tx.Where("eid = ? AND conversation_id = ?", eid, conversationID).Find(&records).Error; err != nil {
+		return err
+	}
+	for i := range records {
+		rec := &records[i]
+		ids, err := ParseMessageIDsToIDs(rec.MessageIDs)
+		if err != nil {
+			continue
+		}
+		kept := make([]int64, 0, len(ids))
+		found := false
+		for _, mid := range ids {
+			if mid == messageID {
+				found = true
+				continue
+			}
+			kept = append(kept, mid)
+		}
+		if !found {
+			continue
+		}
+		if len(kept) == 0 {
+			if err := tx.Where("id = ?", rec.ID).Delete(&ShareRecord{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		normalized, _ := NormalizeMessageIDs(kept)
+		newHash := HashNormalizedKey(normalized)
+		if newHash == rec.NormalizedHash {
+			continue
+		}
+		var existing ShareRecord
+		err = tx.Where("eid = ? AND conversation_id = ? AND normalized_hash = ? AND id <> ?",
+			eid, conversationID, newHash, rec.ID).First(&existing).Error
+		if err == nil {
+			// An identical share already exists: drop this one and keep that.
+			if err := tx.Where("id = ?", rec.ID).Delete(&ShareRecord{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err := tx.Model(&ShareRecord{}).Where("id = ?", rec.ID).Updates(map[string]interface{}{
+			"message_ids":     normalized,
+			"normalized_hash": newHash,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteMessagesByUserID deletes all messages for a user
@@ -377,13 +507,37 @@ func GetMessagesByConversationIDWithDirectionWithVisitor(eid, conversationID, us
 	return GetMessagesByConversationIDWithDirection(eid, conversationID, keyword, limit, offset, direction)
 }
 
+// MessageOwnerScope 游标查询的归属约束，防止按 conversation_id 枚举读取他人消息。
+// UserID 与 VisitorID 至少有一个非零，管理员后台翻页不传 scope（放行）。
+type MessageOwnerScope struct {
+	UserID    int64
+	VisitorID string
+}
+
+// applyMessageOwnerScope 给游标查询追加归属条件：本人消息或本人访客会话的消息。
+func applyMessageOwnerScope(query *gorm.DB, scope *MessageOwnerScope) *gorm.DB {
+	if scope == nil {
+		return query
+	}
+	if visitorID := strings.TrimSpace(scope.VisitorID); visitorID != "" {
+		return query.Where("user_id = ? OR visitor_id = ?", scope.UserID, visitorID)
+	}
+	return query.Where("user_id = ?", scope.UserID)
+}
+
 // GetMessagesByConversationIDWithDirectionAfter 获取指定会话中 id > afterID 的消息（升序），
 // 用于会话增量摘要的可靠消息游标推进（Phase 2A）。
-func GetMessagesByConversationIDWithDirectionAfter(eid, conversationID, afterID int64, limit int, direction string) ([]*Message, error) {
+// scope 可选：传入时追加归属过滤，摘要/注入等内部调用不传，保持全会话口径。
+func GetMessagesByConversationIDWithDirectionAfter(eid, conversationID, afterID int64, limit int, direction string, scope ...MessageOwnerScope) ([]*Message, error) {
 	query := DB.Where("eid = ? AND conversation_id = ? AND id > ?", eid, conversationID, afterID)
-	if limit > 0 {
-		query = query.Limit(limit)
+	if len(scope) > 0 {
+		query = applyMessageOwnerScope(query, &scope[0])
 	}
+	// 兜底 1 条：调用方漏传 limit 时不至于把整段会话捞出来
+	if limit <= 0 {
+		limit = 1
+	}
+	query = query.Limit(limit)
 	if direction == "desc" {
 		query = query.Order("id DESC")
 	} else {
@@ -397,11 +551,17 @@ func GetMessagesByConversationIDWithDirectionAfter(eid, conversationID, afterID 
 // GetMessagesByConversationIDWithDirectionBefore 获取指定会话中 id < beforeID 的消息，
 // 与 GetMessagesByConversationIDWithDirectionAfter 对称：direction=desc 时由近到远（相邻的上一条），
 // 用于详情按 message id 游标翻页，避免拉取整段会话。
-func GetMessagesByConversationIDWithDirectionBefore(eid, conversationID, beforeID int64, limit int, direction string) ([]*Message, error) {
+// scope 可选：语义同上。
+func GetMessagesByConversationIDWithDirectionBefore(eid, conversationID, beforeID int64, limit int, direction string, scope ...MessageOwnerScope) ([]*Message, error) {
 	query := DB.Where("eid = ? AND conversation_id = ? AND id < ?", eid, conversationID, beforeID)
-	if limit > 0 {
-		query = query.Limit(limit)
+	if len(scope) > 0 {
+		query = applyMessageOwnerScope(query, &scope[0])
 	}
+	// 兜底 1 条：调用方漏传 limit 时不至于把整段会话捞出来
+	if limit <= 0 {
+		limit = 1
+	}
+	query = query.Limit(limit)
 	if direction == "asc" {
 		query = query.Order("id ASC")
 	} else {

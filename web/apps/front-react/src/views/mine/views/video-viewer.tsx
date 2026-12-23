@@ -4,6 +4,7 @@ import { Dropdown } from '@km/shared-components-react'
 import type { MenuProps } from 'antd'
 import { FileItem } from '@/api/modules/files/types'
 import { SvgIcon } from '@km/shared-components-react'
+import { useFilePreviewUrl } from '@/hooks/useFilePreviewUrl'
 import { ReloadOutlined } from '@ant-design/icons'
 
 interface VideoViewProps {
@@ -11,6 +12,7 @@ interface VideoViewProps {
 }
 
 export function VideoView({ currentFile }: VideoViewProps) {
+  const videoUrl = useFilePreviewUrl(currentFile?.id, currentFile?.file_url)
   const videoRef = useRef<HTMLVideoElement>(null)
 
   // Video state
@@ -112,7 +114,7 @@ export function VideoView({ currentFile }: VideoViewProps) {
         <video
           ref={videoRef}
           className="max-w-full max-h-full"
-          src={currentFile?.file_url ?? ''}
+          src={videoUrl ?? ''}
           onClick={togglePlay}
         />
       </div>

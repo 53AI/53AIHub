@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/53AI/53AIHub/common/storage"
+	"github.com/53AI/53AIHub/config"
 	Hub_model "github.com/53AI/53AIHub/model"
 	db_model "github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service/hub_adaptor/custom"
@@ -145,7 +146,11 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 		}
 	}
 
-	a.HandlerUploadFileMessages(request)
+	eid := int64(0)
+	if c != nil {
+		eid = config.GetEID(c)
+	}
+	a.HandlerUploadFileMessages(request, eid)
 	ApplyTokenLimitForModel(request)
 
 	disableThinking := a.CustomConfig != nil && a.CustomConfig.DisableThinking != nil && *a.CustomConfig.DisableThinking
@@ -267,7 +272,7 @@ func (a *Adaptor) GetChannelName() string {
 	return channelName
 }
 
-func (a *Adaptor) HandlerUploadFileMessages(request *model.GeneralOpenAIRequest) {
+func (a *Adaptor) HandlerUploadFileMessages(request *model.GeneralOpenAIRequest, eid int64) {
 	if request.Messages == nil || len(request.Messages) == 0 {
 		return
 	}
@@ -302,7 +307,7 @@ func (a *Adaptor) HandlerUploadFileMessages(request *model.GeneralOpenAIRequest)
 				})
 				continue
 			} else if contentObj.Type == "image" {
-				uoloadFile := contentObj.GetUploadFile()
+				uoloadFile := contentObj.GetUploadFile(eid)
 				if uoloadFile == nil {
 					logger.SysError("file not found")
 					continue
@@ -323,6 +328,9 @@ func (a *Adaptor) HandlerUploadFileMessages(request *model.GeneralOpenAIRequest)
 						})
 						continue
 					}
+				} else if !isImageUploadFileForAdaptor(uoloadFile) {
+					// 非图片文档已由 relay 层解析为文本上下文，防止误把 PDF/DOCX 转 base64 塞进 image_url
+					continue
 				}
 
 				fileContent, err := storage.StorageInstance.Load(uoloadFile.Key)
@@ -341,6 +349,9 @@ func (a *Adaptor) HandlerUploadFileMessages(request *model.GeneralOpenAIRequest)
 				})
 				continue
 			}
+		}
+		if len(contexts) == 0 {
+			contexts = append(contexts, TextContent{Type: "text", Text: ""})
 		}
 		message.Content = contexts
 		newMessages = append(newMessages, message)
@@ -382,4 +393,20 @@ func GetFileFastGptTypeString(extension string) string {
 	}
 
 	return fileType
+}
+
+// isImageUploadFileForAdaptor 判断上传文件是否为真实图片（按 MIME 与扩展名），避免非图片文档误走 image_url。
+func isImageUploadFileForAdaptor(uf *db_model.UploadFile) bool {
+	if uf == nil {
+		return false
+	}
+	mime := strings.ToLower(strings.TrimSpace(uf.MimeType))
+	if strings.HasPrefix(mime, "image/") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(uf.Extension)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".ico", ".heic", ".heif", ".tif", ".tiff":
+		return true
+	}
+	return false
 }

@@ -210,8 +210,11 @@ function transformSourceReferencesToMarkdown(
   let result = "";
   let lastIndex = 0;
   CODE_BLOCK_PATTERN.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = CODE_BLOCK_PATTERN.exec(content)) !== null) {
+  for (
+    let match = CODE_BLOCK_PATTERN.exec(content);
+    match !== null;
+    match = CODE_BLOCK_PATTERN.exec(content)
+  ) {
     result += transformSourceReferencesInSegment(content.slice(lastIndex, match.index), fileIdResolver);
     result += match[0];
     lastIndex = match.index + match[0].length;
@@ -234,8 +237,11 @@ function renderWikiInlineSegment(
   let lastIndex = 0;
   WIKI_INLINE_PATTERN.lastIndex = 0;
 
-  let match: RegExpExecArray | null;
-  while ((match = WIKI_INLINE_PATTERN.exec(segment)) !== null) {
+  for (
+    let match = WIKI_INLINE_PATTERN.exec(segment);
+    match !== null;
+    match = WIKI_INLINE_PATTERN.exec(segment)
+  ) {
     result += segment.slice(lastIndex, match.index);
 
     const slug = String(match[1] ?? "").trim();
@@ -287,8 +293,11 @@ export function transformWikiInlineMarkup(
   let lastIndex = 0;
   CODE_BLOCK_PATTERN.lastIndex = 0;
 
-  let match: RegExpExecArray | null;
-  while ((match = CODE_BLOCK_PATTERN.exec(content)) !== null) {
+  for (
+    let match = CODE_BLOCK_PATTERN.exec(content);
+    match !== null;
+    match = CODE_BLOCK_PATTERN.exec(content)
+  ) {
     result += renderWikiInlineSegment(content.slice(lastIndex, match.index), hrefBuilder, fileIdResolver);
     result += match[0];
     lastIndex = match.index + match[0].length;

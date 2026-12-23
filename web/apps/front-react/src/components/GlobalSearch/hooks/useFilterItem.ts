@@ -62,7 +62,9 @@ export function useFilterItem<T, IdType extends string | number>(
         setAddedItems((prev) => [...prev, ...newItems]);
         setCheckedIds((prev) => {
           const newSet = new Set(prev);
-          newItems.forEach((item) => newSet.add(getId(item)));
+          newItems.forEach((item) => {
+            newSet.add(getId(item));
+          });
           return newSet;
         });
       }

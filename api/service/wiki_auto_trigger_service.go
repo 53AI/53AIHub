@@ -210,6 +210,7 @@ func (s *WikiAutoTriggerService) createWikiGenerationJob(ctx context.Context, ei
 	if result.RowsAffected != 1 {
 		return cleanup(fmt.Errorf("wiki auto trigger run id update affected %d jobs, want 1", result.RowsAffected))
 	}
+	model.RefreshWikiQueueStateForFileBestEffort(ctx, s.db, eid, job.RelatedId)
 	return job, nil
 }
 

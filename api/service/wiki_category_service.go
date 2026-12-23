@@ -30,7 +30,7 @@ var WikiCategoryStylePresets = []StylePreset{
 
 type WikiCategoryService interface {
 	List(ctx context.Context, eid, spaceID int64, status, keyword string, offset, limit int) ([]model.WikiCategory, int64, error)
-	ListVisible(ctx context.Context, eid, spaceID, libraryID, userID int64) ([]WikiCategorySummary, error)
+	ListVisible(ctx context.Context, eid, spaceID, libraryID, userID int64, isAdmin bool) (*WikiCategoryListVisibleResponse, error)
 	Get(ctx context.Context, eid, spaceID, id int64) (*model.WikiCategory, error)
 	Create(ctx context.Context, category *model.WikiCategory) (*model.WikiCategory, error)
 	Update(ctx context.Context, category *model.WikiCategory) (*model.WikiCategory, error)
@@ -44,8 +44,13 @@ type WikiCategorySummary struct {
 	Description      string `json:"description,omitempty"`
 	TargetEntityType string `json:"target_entity_type,omitempty"`
 	Sort             int64  `json:"sort"`
-	PageCount        int64  `json:"page_count"`
+	PageCount        *int64 `json:"page_count,omitempty"`
 	IsVirtual        bool   `json:"is_virtual"`
+}
+
+type WikiCategoryListVisibleResponse struct {
+	Items        []WikiCategorySummary `json:"items"`
+	CanViewStats bool                  `json:"can_view_stats"`
 }
 
 type wikiCategoryService struct{ db *gorm.DB }
@@ -80,96 +85,57 @@ func (s *wikiCategoryService) List(ctx context.Context, eid, spaceID int64, stat
 	return items, total, err
 }
 
-func (s *wikiCategoryService) ListVisible(ctx context.Context, eid, spaceID, libraryID, userID int64) ([]WikiCategorySummary, error) {
+func (s *wikiCategoryService) ListVisible(ctx context.Context, eid, spaceID, libraryID, userID int64, isAdmin bool) (*WikiCategoryListVisibleResponse, error) {
 	if eid <= 0 || spaceID <= 0 {
 		return nil, errors.New("eid and space_id are required")
 	}
-
-	var categories []model.WikiCategory
-	if err := s.db.WithContext(ctx).Where("eid = ? AND space_id = ? AND status = ?", eid, spaceID, model.WikiCategoryStatusEnabled).
-		Order("sort ASC, id ASC").Find(&categories).Error; err != nil {
-		return nil, err
+	canViewStats, _, err := WikiSpaceStatsAccess(ctx, s.db, eid, spaceID, userID, isAdmin)
+	if err != nil {
+		canViewStats = false
 	}
-
-	// 取该范围候选页面 id，再按当前用户权限过滤（与列表接口同口径，含 Source 交集+快照缓存）。
-	var pageIDs []int64
-	pageQuery := s.db.WithContext(ctx).Model(&model.WikiPage{}).
-		Where("eid = ? AND space_id = ? AND status = ?", eid, spaceID, model.WikiPageStatusActive).
-		Select("id")
-	if libraryID > 0 {
-		pageQuery = pageQuery.Where("library_id = ?", libraryID)
-	}
-	if err := pageQuery.Pluck("id", &pageIDs).Error; err != nil {
-		return nil, err
-	}
-	visibleIDs := pageIDs
-	if userID > 0 && len(pageIDs) > 0 {
-		permissions, err := batchGetWikiPermissions(eid, model.RESOURCE_TYPE_WIKI_PAGE, pageIDs, userID, ctx)
+	var visibility *wikiSpaceVisibility
+	if canViewStats {
+		visibility, err = resolveWikiSpaceVisibility(ctx, s.db, eid, spaceID, libraryID, 0)
 		if err != nil {
 			return nil, err
 		}
-		visibleIDs = make([]int64, 0, len(pageIDs))
-		for _, id := range pageIDs {
-			if permissions[id] >= model.PERMISSION_VIEW_ONLY {
-				visibleIDs = append(visibleIDs, id)
-			}
-		}
 	}
-
-	type categoryCount struct {
-		CategoryID int64
-		Count      int64
+	items, err := listWikiCategorySummaries(ctx, s.db, eid, spaceID, visibility)
+	if err != nil {
+		return nil, err
 	}
-	countByCategory := make(map[int64]int64)
-	otherCount := int64(0)
-	if len(visibleIDs) > 0 {
-		if err := wikiDocumentIDBatches(visibleIDs, func(ids []int64) error {
-			countQuery := s.db.WithContext(ctx).Model(&model.WikiPageCategory{}).
-				Select("wiki_page_categories.category_id AS category_id, COUNT(DISTINCT wiki_page_categories.page_id) AS count").
-				Joins("JOIN wiki_pages ON wiki_pages.id = wiki_page_categories.page_id").
-				Where("wiki_page_categories.eid = ? AND wiki_page_categories.space_id = ? AND wiki_pages.eid = ? AND wiki_pages.space_id = ? AND wiki_pages.status = ? AND wiki_page_categories.page_id IN ?", eid, spaceID, eid, spaceID, model.WikiPageStatusActive, ids)
-			if libraryID > 0 {
-				countQuery = countQuery.Where("wiki_pages.library_id = ?", libraryID)
-			}
-			var counts []categoryCount
-			if err := countQuery.Group("wiki_page_categories.category_id").Scan(&counts).Error; err != nil {
-				return err
-			}
-			for _, count := range counts {
-				countByCategory[count.CategoryID] += count.Count
-			}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
+	return &WikiCategoryListVisibleResponse{Items: items, CanViewStats: canViewStats}, nil
+}
 
-		if err := wikiDocumentIDBatches(visibleIDs, func(ids []int64) error {
-			otherQuery := s.db.WithContext(ctx).Model(&model.WikiPage{}).Table("wiki_pages AS wp").
-				Where("wp.eid = ? AND wp.space_id = ? AND wp.status = ? AND wp.page_type IN ? AND wp.id IN ?", eid, spaceID, model.WikiPageStatusActive, []string{model.WikiPageTypeEntity, model.WikiPageTypeConcept}, ids).
-				Where("NOT EXISTS (?)", s.db.WithContext(ctx).Model(&model.WikiPageCategory{}).
-					Select("1").Where("eid = ? AND space_id = ? AND page_id = wp.id", eid, spaceID))
-			if libraryID > 0 {
-				otherQuery = otherQuery.Where("wp.library_id = ?", libraryID)
-			}
-			var batchOther int64
-			if err := otherQuery.Count(&batchOther).Error; err != nil {
-				return err
-			}
-			otherCount += batchOther
-			return nil
-		}); err != nil {
-			return nil, err
-		}
+// listWikiCategorySummaries 用已算好的可见性聚合结果构造分类列表（分类/统计接口共用一次解析）。
+func listWikiCategorySummaries(ctx context.Context, db *gorm.DB, eid, spaceID int64, visibility *wikiSpaceVisibility) ([]WikiCategorySummary, error) {
+	var categories []model.WikiCategory
+	if err := db.WithContext(ctx).
+		Where("eid = ? AND space_id = ? AND status = ?", eid, spaceID, model.WikiCategoryStatusEnabled).
+		Order("sort ASC, id ASC").Find(&categories).Error; err != nil {
+		return nil, err
 	}
-
+	if visibility == nil {
+		visibility = &wikiSpaceVisibility{CategoryCounts: map[int64]int64{}}
+	}
 	items := make([]WikiCategorySummary, 0, len(categories)+1)
 	for _, category := range categories {
-		items = append(items, WikiCategorySummary{
+		item := WikiCategorySummary{
 			ID: category.ID, Name: category.Name, Slug: category.Slug, Description: category.Description,
-			TargetEntityType: category.TargetEntityType, Sort: category.Sort, PageCount: countByCategory[category.ID],
-		})
+			TargetEntityType: category.TargetEntityType, Sort: category.Sort,
+		}
+		if visibility != nil {
+			pageCount := visibility.CategoryCounts[category.ID]
+			item.PageCount = &pageCount
+		}
+		items = append(items, item)
 	}
-	items = append(items, WikiCategorySummary{ID: 0, Name: "其他", Slug: "other", Description: "尚未归入任何分类的 Wiki 页面", Sort: int64(^uint64(0) >> 1), PageCount: otherCount, IsVirtual: true})
+	other := WikiCategorySummary{ID: 0, Name: "其他", Slug: "other", Description: "尚未归入任何分类的 Wiki 页面", Sort: int64(^uint64(0) >> 1), IsVirtual: true}
+	if visibility != nil {
+		otherCount := visibility.OtherCount
+		other.PageCount = &otherCount
+	}
+	items = append(items, other)
 	return items, nil
 }
 

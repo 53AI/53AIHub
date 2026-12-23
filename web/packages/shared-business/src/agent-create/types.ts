@@ -1,18 +1,20 @@
 import type {
-  AgentType,
-  ConfigKey,
-  GroupOption,
   AgentFormData,
-  Settings,
-  CustomConfig,
+  AgentType,
   CompletionParams,
-  FileParseConfig,
-  ImageParseConfig,
-  SuggestedQuestion,
+  ConfigKey,
+  CustomConfig,
   FieldItem,
+  FileParseConfig,
+  GroupOption,
+  IAgentCreateAdapter,
+  ImageParseConfig,
+  KnowledgeScopeSetting,
+  KnowledgeScopeTreeNode,
   RelateAgent,
   ScopeItem,
-  IAgentCreateAdapter,
+  Settings,
+  SuggestedQuestion
 } from './adapters/types'
 
 // 重导出适配器类型
@@ -29,8 +31,10 @@ export type {
   SuggestedQuestion,
   FieldItem,
   RelateAgent,
+  KnowledgeScopeSetting,
+  KnowledgeScopeTreeNode,
   ScopeItem,
-  IAgentCreateAdapter,
+  IAgentCreateAdapter
 }
 
 // ==================== 组件 Ref 类型 ====================
@@ -141,6 +145,7 @@ export interface UseAgentFormReturn {
   addRelateAgent: (agent: RelateAgent) => void
   removeRelateAgent: (agentId: string | number) => void
   updateRelateAgent: (agentId: string | number, updates: Partial<RelateAgent>) => void
+  updateKnowledgeScopeSetting: (config: KnowledgeScopeSetting) => void
 
   // CustomConfig 更新
   updateCustomConfig: (updates: Partial<CustomConfig>) => void
@@ -164,16 +169,16 @@ const DEFAULT_COMPLETION_PARAMS: CompletionParams = {
   temperature: 0.2,
   top_p: 0.75,
   presence_penalty: 0.5,
-  frequency_penalty: 0.5,
+  frequency_penalty: 0.5
 }
 
 const DEFAULT_FILE_PARSE: FileParseConfig = {
-  enable: false,
+  enable: false
 }
 
 const DEFAULT_IMAGE_PARSE: ImageParseConfig = {
   vision: false,
-  enable: false,
+  enable: false
 }
 
 /** 获取默认 Settings */
@@ -184,8 +189,14 @@ export function getDefaultSettings(): Settings {
     file_parse: { ...DEFAULT_FILE_PARSE },
     image_parse: { ...DEFAULT_IMAGE_PARSE },
     relate_agents: [],
+    knowledge_scope_setting: {
+      enable: false,
+      space_ids: [],
+      library_ids: [],
+      public_access: true
+    },
     input_fields: [],
-    output_fields: [],
+    output_fields: []
   }
 }
 
@@ -202,7 +213,7 @@ export function getDefaultCustomConfig(): CustomConfig {
     coze_bot_url: '',
     app_builder_bot_id: '',
     chat53ai_agent_id: '',
-    channel_config: {},
+    channel_config: {}
   }
 }
 
@@ -220,15 +231,15 @@ export function getInitialFormData(): AgentFormData {
     prompt: '',
     user_group_ids: [],
     subscription_group_ids: [],
-    scopes: [],  // 默认空，新建模式时由 GroupSelect 设置默认值
+    scopes: [], // 默认空，新建模式时由 GroupSelect 设置默认值
     tools: [],
     use_cases: [],
     configs: {
-      completion_params: { ...DEFAULT_COMPLETION_PARAMS },
+      completion_params: { ...DEFAULT_COMPLETION_PARAMS }
     },
     custom_config: getDefaultCustomConfig(),
     settings: getDefaultSettings(),
-    enable: true,
+    enable: true
   }
 }
 
@@ -240,7 +251,7 @@ export function getDefaultFieldItem(): FieldItem {
     label: '',
     type: 'string',
     required: false,
-    desc: '',
+    desc: ''
   }
 }
 
@@ -258,6 +269,6 @@ export function getInitialState(): AgentFormState {
     support_image: false,
     is_new: false,
     initial_form_data: null,
-    is_dirty: false,
+    is_dirty: false
   }
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Icon from "../../Icon/index.tsx";
+import Icon from "../../Icon";
 import Tooltip from "../../Tooltip";
 import { copyToClip } from "../../../utils/copy";
 import { onClickOutside } from "../../../utils/helper";

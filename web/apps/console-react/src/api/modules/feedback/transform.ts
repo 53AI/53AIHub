@@ -17,7 +17,7 @@ export const transformFeedbackItem = (item: FeedbackItem): FeedbackDisplayItem =
     format: 'YYYY-MM-DD hh:mm',
   }),
   model_name: item?.message_info?.model_name ?? '',
-  nickname: item.user_info.nickname,
+  nickname: item.user_info?.nickname ?? '',
   original_question: item?.message_info?.original_question ?? '',
 })
 
@@ -33,8 +33,8 @@ export const formatFileInfo = (fileName: string): { ext: string; fname: string; 
   const parts = file_name.split('.')
 
   if (parts.length >= 3) {
-    const lastPart = parts[parts.length - 1]
-    const secondLastPart = parts[parts.length - 2]
+    const lastPart = (parts[parts.length - 1] || '').toLowerCase()
+    const secondLastPart = (parts[parts.length - 2] || '').toLowerCase()
     const commonExtensions = [
       'pdf',
       'doc',
@@ -50,6 +50,8 @@ export const formatFileInfo = (fileName: string): { ext: string; fname: string; 
       'htm',
       'html',
       'csv',
+      'epub',
+      'xml',
     ]
 
     if (lastPart === 'md' && commonExtensions.includes(secondLastPart)) {
@@ -60,7 +62,7 @@ export const formatFileInfo = (fileName: string): { ext: string; fname: string; 
       displayName = parts.slice(0, -1).join('.')
     }
   } else {
-    file_ext = parts.slice(-1)[0] || ''
+    file_ext = (parts.slice(-1)[0] || '').toLowerCase()
     displayName = file_name
   }
 

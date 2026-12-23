@@ -42,7 +42,18 @@ func NewRecordingFinalizeService(svc *RecordingService) *RecordingFinalizeServic
 // ============================================================
 
 // RequestFinalize 请求结束录音。检查权限、装配状态，更新任务状态为 finalizing。
-func (f *RecordingFinalizeService) RequestFinalize(ctx context.Context, userID int64, jobID int64) (*model.RecordingJob, error) {
+func (f *RecordingFinalizeService) RequestFinalize(ctx context.Context, userID int64, jobID int64, clientTranscriptJSON ...string) (*model.RecordingJob, error) {
+	clientTranscript := ""
+	if len(clientTranscriptJSON) > 0 {
+		normalized, normalizeErr := NormalizeClientTranscriptJSON(clientTranscriptJSON[0])
+		if normalizeErr != nil {
+			// 客户端转写只是可选回退候选，非法时清空继续原始录音 finalize，
+			// 不能因为候选坏掉就阻断主链路（controller 层同样吞错降级）。
+			logger.SysWarnf("【录音】忽略无效客户端转写候选，继续 finalize: job_id=%d err=%v", jobID, normalizeErr)
+		} else {
+			clientTranscript = normalized
+		}
+	}
 	job, err := f.svc.GetJob(ctx, userID, jobID)
 	if err != nil {
 		return nil, err
@@ -79,18 +90,21 @@ func (f *RecordingFinalizeService) RequestFinalize(ctx context.Context, userID i
 	defer unlock()
 
 	now := time.Now().UTC().UnixMilli()
-	result := model.DB.Model(&model.RecordingJob{}).
+	updates := map[string]interface{}{
+		"status":         model.RecordingJobStatusFinalizing,
+		"last_error":     "",
+		"last_active_at": now,
+	}
+	if clientTranscript != "" {
+		updates["client_transcript_json"] = clientTranscript
+	}
+	result := model.DB.WithContext(ctx).Model(&model.RecordingJob{}).
 		Where("id = ? AND eid = ? AND user_id = ? AND owner_instance = ? AND status IN ?", jobID, f.eid, userID, config.GetRecordingInstanceID(), []string{
 			model.RecordingJobStatusRecording,
 			model.RecordingJobStatusPaused,
 			model.RecordingJobStatusInterrupted,
 			model.RecordingJobStatusStopped,
-		}).
-		Updates(map[string]interface{}{
-			"status":         model.RecordingJobStatusFinalizing,
-			"last_error":     "",
-			"last_active_at": now,
-		})
+		}).Updates(updates)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -283,11 +297,13 @@ func (f *RecordingFinalizeService) directFinalizeRecordingJob(ctx context.Contex
 		recordingPath += ".md"
 	}
 	recordingConfig, cfgErr := model.ValidateOrCreateRecordingConfig(f.eid)
-	hasParser := cfgErr == nil && recordingConfig.Enabled && recordingConfig.ParserPlatform != ""
+	hasParser := cfgErr == nil && recordingConfig != nil && recordingConfig.Enabled && recordingConfig.ParserPlatform != ""
+	hasClientTranscript := strings.TrimSpace(string(job.ClientTranscriptJSON)) != ""
+	shouldParse := hasParser || hasClientTranscript
 
-	parsingStatus := model.FileParsingStatusNormal
-	if !hasParser {
-		parsingStatus = model.FileParsingStatusInactive
+	parsingStatus := model.FileParsingStatusInactive
+	if shouldParse {
+		parsingStatus = model.FileParsingStatusNormal
 	}
 
 	recordingFile := &model.File{
@@ -305,9 +321,29 @@ func (f *RecordingFinalizeService) directFinalizeRecordingJob(ctx context.Contex
 		InsightPerspective: string(model.NormalizeInsightPerspective(job.InsightPerspective)),
 	}
 	recordingFile.SetRecordingAudioOrigin(job.ID)
-	if err := recordingFile.Save(); err != nil {
+	// 容量提交点：按 eid 加锁复查额度并落库，纳入与企业上传一致的硬拦截。
+	quotaErr := WithStorageQuotaLock(f.eid, func() error {
+		isPersonal := libraryPersonalFlag(context.Background(), f.eid, job.LibraryID)
+		if err := CheckStorageQuotaAtCommit(context.Background(), f.eid, job.LibraryID, isPersonal, uploadFile.Size); err != nil {
+			return err
+		}
+		return recordingFile.Save()
+	})
+	if quotaErr != nil {
 		_ = deleteRecordingArtifactIfExists(finalKey)
-		return nil, fmt.Errorf("save file record failed: %w", err)
+		if errors.Is(quotaErr, ErrStorageQuotaExceeded) {
+			return nil, quotaErr
+		}
+		return nil, fmt.Errorf("save file record failed: %w", quotaErr)
+	}
+	clientTranscriptPersisted := false
+	if hasClientTranscript {
+		if err := model.SaveRecordingClientTranscriptCandidate(ctx, f.eid, recordingFile.ID, string(job.ClientTranscriptJSON)); err != nil {
+			logger.SysWarnf("【录音】保存客户端转写候选失败，保留在录音任务中供解析回退: job_id=%d file_id=%d err=%v", job.ID, recordingFile.ID, err)
+			_ = model.SetFileTranscriptionSource(ctx, f.eid, recordingFile.ID, model.RecordingTranscriptionSourceClientProvisional)
+		} else {
+			clientTranscriptPersisted = true
+		}
 	}
 
 	now := time.Now().UTC().UnixMilli()
@@ -315,12 +351,20 @@ func (f *RecordingFinalizeService) directFinalizeRecordingJob(ctx context.Contex
 		_ = deleteRecordingArtifactIfExists(finalKey)
 		return nil, fmt.Errorf("update job status failed: %w", err)
 	}
+	if clientTranscriptPersisted {
+		// 文件级候选已持久化且 job 已完成，清空 job 副本，避免长期重复占用大字段。
+		if err := model.DB.WithContext(ctx).Model(&model.RecordingJob{}).Where("id = ? AND eid = ?", job.ID, f.eid).Update("client_transcript_json", "").Error; err == nil {
+			job.ClientTranscriptJSON = ""
+		} else {
+			logger.SysWarnf("【录音】清理录音任务客户端转写副本失败: job_id=%d err=%v", job.ID, err)
+		}
+	}
 
 	elasticsearch.SyncFileToES(recordingFile, "create")
 	cleanupRecordingTaskArtifacts(job)
 	f.cleanupRecordingFinalizeSpool(job)
 
-	if hasParser {
+	if shouldParse {
 		f.triggerRecordingRAGParsing(ctx, job, recordingFile)
 	}
 
@@ -758,13 +802,14 @@ func (f *RecordingFinalizeService) triggerRecordingRAGParsing(ctx context.Contex
 		return
 	}
 
-	recordingConfig, err := model.ValidateOrCreateRecordingConfig(f.eid)
-	if err != nil {
-		logger.SysErrorf("【录音】检查解析配置失败: eid=%d err=%v", f.eid, err)
-		return
+	recordingConfig, cfgErr := model.ValidateOrCreateRecordingConfig(f.eid)
+	hasParser := cfgErr == nil && recordingConfig != nil && recordingConfig.Enabled && recordingConfig.ParserPlatform != ""
+	if cfgErr != nil {
+		logger.SysWarnf("【录音】检查解析配置失败，尝试客户端转写回退: eid=%d err=%v", f.eid, cfgErr)
 	}
-
-	if !recordingConfig.Enabled || recordingConfig.ParserPlatform == "" {
+	_, candidateErr := model.GetRecordingClientTranscriptCandidate(ctx, f.eid, file.ID)
+	hasClientTranscript := candidateErr == nil
+	if !hasParser && !hasClientTranscript {
 		return
 	}
 
@@ -775,19 +820,24 @@ func (f *RecordingFinalizeService) triggerRecordingRAGParsing(ctx context.Contex
 		"library_id":    job.LibraryID,
 		"origin_status": model.FileConversionStatusPending,
 	}
+	parseType := model.RecordingParseTypeClientFallback
+	if hasParser {
+		parseType = recordingConfig.ParserPlatform
+	}
+	params["parse_type"] = parseType
+	if err := model.DB.Model(&model.File{}).Where("eid = ? AND id = ?", f.eid, file.ID).Update("parse_type", parseType).Error; err != nil {
+		logger.SysWarnf("【录音】保存解析类型失败: file_id=%d parse_type=%s err=%v", file.ID, parseType, err)
+	}
 	paramsJSON, _ := json.Marshal(params)
-
 	jobs, err := createRagJobsForFile(ctx, f.eid, file.ID, string(paramsJSON))
 	if err != nil {
-		logger.SysErrorf("【录音】创建解析任务失败: job_id=%d file_id=%d err=%v",
-			job.ID, file.ID, err)
+		logger.SysErrorf("【录音】创建解析任务失败: job_id=%d file_id=%d err=%v", job.ID, file.ID, err)
 		return
 	}
 
 	if len(jobs) > 0 {
 		model.UpdateFileConversionStatus(file.ID, model.FileConversionStatusPending)
-		logger.Infof(ctx, "【录音】解析任务已创建: job_id=%d file_id=%d rag_job_id=%d",
-			job.ID, file.ID, jobs[0].JobID)
+		logger.Infof(ctx, "【录音】解析任务已创建: job_id=%d file_id=%d rag_job_id=%d parse_type=%s", job.ID, file.ID, jobs[0].JobID, params["parse_type"])
 	}
 }
 
@@ -799,9 +849,14 @@ func TriggerPendingRecordingParsings(ctx context.Context, eid int64, parserPlatf
 	}
 
 	var files []model.File
-	if err := model.DB.Model(&model.File{}).
-		Where("eid = ? AND is_deleted = ? AND origin_type IN ? AND library_id IN ? AND parsing_status IN ?",
-			eid, false, model.RecordingOriginTypes(), libraryIDs, []string{model.FileParsingStatusInactive, model.FileParsingStatusDisabled}).
+	// 扫描 client_provisional（端侧临时候选）与 client_fallback（服务端 ASR 已尝试
+	// 仍失败、由端侧候选兜底的完成态）。两者都需要在后续配置服务端 ASR 时被强制重转，
+	// 用正式结果替换回退内容（见交接文档「服务端恢复后重新转写并替换回退结果」）。
+	// 重转成功后 SetFileTranscriptionResult 会把来源归一为 server_asr，自然脱离本扫描池，
+	// 因此不会无限重复；仅当 ASR 持续失败时才保留在池中等待下次重试，符合预期。
+	if err := model.DB.WithContext(ctx).Model(&model.File{}).
+		Where("eid = ? AND is_deleted = ? AND origin_type IN ? AND library_id IN ? AND (parsing_status IN ? OR cleaning_rule_info LIKE ? OR cleaning_rule_info LIKE ?)",
+			eid, false, model.RecordingOriginTypes(), libraryIDs, []string{model.FileParsingStatusInactive, model.FileParsingStatusDisabled}, "%\"transcription_source\":\"client_fallback\"%", "%\"transcription_source\":\"client_provisional\"%").
 		Find(&files).Error; err != nil {
 		return fmt.Errorf("查询待解析录音文件失败: %w", err)
 	}
@@ -813,11 +868,14 @@ func TriggerPendingRecordingParsings(ctx context.Context, eid int64, parserPlatf
 
 	logger.Infof(ctx, "【录音】触发待解析录音: eid=%d count=%d", eid, len(files))
 	for _, f := range files {
-		// 跳过已有 FileBody 的文件（已处理过），避免重复创建 RAG 任务
+		// 客户端候选（provisional 临时候选 / fallback 兜底完成态）都需要服务端 ASR
+		// 后续接管，故带 force_reparse 重转写；重转成功后来源归一为 server_asr 脱离扫描池。
 		var existingBodyCount int64
 		model.DB.Model(&model.FileBody{}).Where("eid = ? AND file_id = ?", eid, f.ID).Count(&existingBodyCount)
-		if existingBodyCount > 0 {
-			logger.Infof(ctx, "【录音】文件已有 FileBody，跳过: file_id=%d", f.ID)
+		source := model.ParseFileTranscriptionSource(f.CleaningRuleInfo)
+		retryClientCandidate := source == model.RecordingTranscriptionSourceClientFallback || source == model.RecordingTranscriptionSourceClientProvisional
+		if existingBodyCount > 0 && !retryClientCandidate {
+			logger.Infof(ctx, "【录音】文件已有最终转写 FileBody，跳过: file_id=%d", f.ID)
 			model.UpdateFileParsingStatus(f.ID, model.FileParsingStatusNormal)
 			model.UpdateFileConversionStatus(f.ID, model.FileConversionStatusNormal)
 			continue
@@ -830,6 +888,13 @@ func TriggerPendingRecordingParsings(ctx context.Context, eid int64, parserPlatf
 			"library_id":    f.LibraryID,
 			"origin_status": model.FileConversionStatusPending,
 			"parse_type":    parserPlatform, // 与 recording_config.parser_platform 一致，作为 stepConfig engine 的 fallback
+		}
+		if retryClientCandidate {
+			params["force_reparse"] = true
+			logger.Infof(ctx, "【录音】客户端候选转写需要重试服务端 ASR: file_id=%d parser=%s source=%s", f.ID, parserPlatform, source)
+		}
+		if err := model.DB.Model(&model.File{}).Where("eid = ? AND id = ?", eid, f.ID).Update("parse_type", parserPlatform).Error; err != nil {
+			logger.SysWarnf("【录音】更新待解析录音的 parse_type 失败: file_id=%d parser=%s err=%v", f.ID, parserPlatform, err)
 		}
 		paramsJSON, _ := json.Marshal(params)
 

@@ -1,3 +1,4 @@
+import { Typography } from "antd";
 import { SvgIcon } from '@km/shared-components-react'
 
 // Speaker styles (background + text color)
@@ -190,7 +191,7 @@ export function InsightContent({ insightSummary }: InsightContentProps) {
             {insightSummary.actions.map((item: any, index: number) => (
               <div key={index} className="h-12 flex items-center gap-3 bg-[#F2F6FF] px-4 rounded-xl">
                 <SvgIcon name="message-sent" size={16} color="#2563EB" />
-                <span className="text-base text-[#1D1E1F] truncate">{item.Text}</span>
+                <Typography.Text ellipsis={{ tooltip: item.Text }} className="text-base text-[#1D1E1F]">{item.Text}</Typography.Text>
               </div>
             ))}
           </div>

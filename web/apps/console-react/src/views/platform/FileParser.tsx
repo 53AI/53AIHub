@@ -79,7 +79,7 @@ const VoiceHealthTag = ({
 
 export function PlatformFileParser() {
 
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showDocumentDrawer, setShowDocumentDrawer] = useState(false);
   const [showConfigDialog, setShowConfigDialog] = useState(false);

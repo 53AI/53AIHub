@@ -31,10 +31,85 @@ type UploadFile struct {
 	Status            string `json:"status" gorm:"size:20;default:'none'"`
 	Error             string `json:"error" gorm:"type:text"`
 	ProcessedTime     int64  `json:"processed_time"`
+	// OptimizedKey 指向入库压缩后生成的变体对象；为空表示尚未生成或已清理。
+	OptimizedKey      string `json:"optimized_key" gorm:"not null;size:512;default:''"`
+	OptimizedSize     int64  `json:"optimized_size" gorm:"not null;default:0"`
+	OptimizeStatus    string `json:"optimize_status" gorm:"not null;size:20;default:''"`
+	OptimizeStrategy  string `json:"optimize_strategy" gorm:"not null;size:40;default:''"`
+	OptimizeVersion   int    `json:"optimize_version" gorm:"not null;default:0"`
+	OptimizeReason    string `json:"optimize_reason" gorm:"not null;size:100;default:''"`
 	DownloadURL       string `json:"download_url" gorm:"-"`
 	SignedDownloadURL string `json:"signed_download_url" gorm:"-"`
 	File              *File  `json:"file,omitempty" gorm:"-"`
 	BaseModel
+}
+
+// OptimizeStatus* 是入库压缩状态机的取值。
+const (
+	OptimizeStatusPending = "pending"
+	OptimizeStatusReady   = "ready"
+	OptimizeStatusSkipped = "skipped"
+	OptimizeStatusFailed  = "failed"
+)
+
+// OptimizeVersionCurrent 是当前压缩策略版本，策略变化时递增即可让旧变体自然失效。
+const OptimizeVersionCurrent = 1
+
+// OptimizeSupportedExtensions 只压缩收益明确的格式：Office OOXML 与扫描型 PDF。
+var OptimizeSupportedExtensions = map[string]bool{
+	".docx": true,
+	".pptx": true,
+	".xlsx": true,
+	".pdf":  true,
+}
+
+// SupportsOptimize 判断该文件是否属于会做入库压缩的格式。
+func (uploadFile *UploadFile) SupportsOptimize() bool {
+	ext := strings.ToLower(uploadFile.Extension)
+	if ext == "" {
+		ext = strings.ToLower(path.Ext(uploadFile.FileName))
+	}
+	return OptimizeSupportedExtensions[ext]
+}
+
+// OptimizedObjectKey 返回压缩变体的对象键，内容寻址、与租户无关，便于清理后重建和跨租户复用。
+func (uploadFile *UploadFile) OptimizedObjectKey() string {
+	if uploadFile.Hash == "" || storage.StorageInstance == nil {
+		return ""
+	}
+	ext := strings.ToLower(uploadFile.Extension)
+	if ext == "" {
+		ext = strings.ToLower(path.Ext(uploadFile.FileName))
+	}
+	short := uploadFile.Hash
+	if len(short) > 16 {
+		short = short[:16]
+	}
+	version := uploadFile.OptimizeVersion
+	if version <= 0 {
+		version = OptimizeVersionCurrent
+	}
+	return storage.StorageInstance.GetBasePath() + "/" + path.Join("optimized", uploadFile.Hash, strconv.Itoa(version), short+".opt"+ext)
+}
+
+// OptimizedAvailable 判断压缩变体是否可用；对象被清理时这里会返回 false，调用方自动回退原件。
+func (uploadFile *UploadFile) OptimizedAvailable() bool {
+	if uploadFile.OptimizeStatus != OptimizeStatusReady || uploadFile.OptimizedKey == "" {
+		return false
+	}
+	return storage.StorageInstance.Exists(uploadFile.OptimizedKey)
+}
+
+// ReadableObject 返回预览/解析应当读取的对象键与大小：优先压缩变体，缺失时回退原件。
+func (uploadFile *UploadFile) ReadableObject() (objectKey string, objectSize int64) {
+	if uploadFile.OptimizedAvailable() {
+		size := uploadFile.OptimizedSize
+		if size <= 0 {
+			size = uploadFile.Size
+		}
+		return uploadFile.OptimizedKey, size
+	}
+	return uploadFile.Key, uploadFile.Size
 }
 
 func GetFileKey(fileName string, Eid int64, UserId int64) string {
@@ -42,6 +117,28 @@ func GetFileKey(fileName string, Eid int64, UserId int64) string {
 	userIdStr := strconv.FormatInt(UserId, 10)
 
 	return storage.StorageInstance.GetBasePath() + "/" + path.Join(eidStr, userIdStr, fileName)
+}
+
+// ChatTempKeyPrefix 是聊天/agent 对话临时文件在对象存储中的目录片段。
+// OSS Lifecycle 按该前缀设置 30 天过期；转正时对象会被 Copy 回正式路径。
+const ChatTempKeyPrefix = "agent/chat"
+
+// GetChatTempFileKey 返回聊天临时文件的对象键：{BASE_PATH}/agent/chat/{eid}/{userID}/{fileName}。
+func GetChatTempFileKey(fileName string, Eid int64, UserId int64) string {
+	eidStr := strconv.FormatInt(Eid, 10)
+	userIdStr := strconv.FormatInt(UserId, 10)
+	return storage.StorageInstance.GetBasePath() + "/" + path.Join(ChatTempKeyPrefix, eidStr, userIdStr, fileName)
+}
+
+// IsChatTempKey 判断对象键是否位于聊天临时目录（带前导斜杠兼容）。
+func IsChatTempKey(key string) bool {
+	key = strings.TrimPrefix(strings.TrimSpace(key), "/")
+	base := strings.TrimPrefix(strings.TrimSpace(storage.StorageInstance.GetBasePath()), "/")
+	if base != "" {
+		prefix := strings.TrimPrefix(base+"/"+ChatTempKeyPrefix, "/")
+		return strings.HasPrefix(key, prefix+"/")
+	}
+	return strings.HasPrefix(key, ChatTempKeyPrefix+"/")
 }
 
 func (uploadFile *UploadFile) Save() error {
@@ -65,6 +162,14 @@ func (uploadFile *UploadFile) Save() error {
 			return nil
 		}
 		return err
+	}
+	if oldUploadFile.Status == UploadStatusExpired {
+		if strings.TrimSpace(uploadFile.Status) == "" || uploadFile.Status == UploadStatusExpired {
+			uploadFile.Status = UploadStatusUploaded
+		}
+		nowMs := time.Now().UTC().UnixMilli()
+		uploadFile.CreatedTime = nowMs
+		uploadFile.UpdatedTime = nowMs
 	}
 	result := DB.Model(&oldUploadFile).Updates(uploadFile)
 	if result.Error != nil {
@@ -118,6 +223,7 @@ const (
 	UploadStatusConvertFailed = "convert_failed"
 	UploadStatusCompleted     = "completed"
 	UploadStatusFailed        = "failed"
+	UploadStatusExpired       = "expired"
 )
 
 func GetUploadFilesByMessageID(messageID int64) ([]*UploadFile, error) {
@@ -222,6 +328,25 @@ func (uploadFile *UploadFile) GetPreviewFullUrl() string {
 
 func (uploadFile *UploadFile) GetOssDownloadUrl() string {
 	return "https://" + config.AliyunOssEndpoint + "/" + config.AliyunOssBucketName + "/" + uploadFile.Key
+}
+
+// ParseSourceURL 返回解析器可直接抓取的地址：优先压缩变体，变体缺失时回退原件。
+func (uploadFile *UploadFile) ParseSourceURL() string {
+	if uploadFile.OptimizedAvailable() {
+		key := uploadFile.OptimizedKey
+		if signer, ok := storage.StorageInstance.(interface {
+			SignedURL(string, time.Duration) (string, error)
+		}); ok {
+			if signed, err := signer.SignedURL(key, 30*time.Minute); err == nil && signed != "" {
+				return signed
+			}
+		}
+		if config.StorageType == "aliyun_oss" {
+			return "https://" + config.AliyunOssEndpoint + "/" + config.AliyunOssBucketName + "/" + key
+		}
+		return config.GetApiHost() + "api/preview/" + uploadFile.PreviewKey
+	}
+	return uploadFile.GetPreviewOrOssDownloadUrl()
 }
 
 func (uploadFile *UploadFile) GetPreviewOrOssDownloadUrl() string {

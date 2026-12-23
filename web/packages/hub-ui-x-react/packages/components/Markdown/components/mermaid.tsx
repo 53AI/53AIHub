@@ -32,10 +32,9 @@ const Mermaid: React.FC<MermaidProps> = ({
   const [hasError, setHasError] = useState(false);
   const [svgRendered, setSvgRendered] = useState(false);
 
-  const mermaidId = useMemo(() => {
+  useMemo(() => {
     const id = `mermaid-${Date.now()}-${mermaidIdCounter++}`;
     currentMermaidIdRef.current = id;
-    return id;
   }, []);
 
   const emitZoomChange = useCallback((zoom: number) => {
@@ -180,7 +179,7 @@ const Mermaid: React.FC<MermaidProps> = ({
     }
   }, [emitZoomChange]);
 
-  const handleFullscreen = useCallback((isFullscreen: boolean) => {
+  const handleFullscreen = useCallback(() => {
     if (hasError) return;
 
     // 销毁现有实例

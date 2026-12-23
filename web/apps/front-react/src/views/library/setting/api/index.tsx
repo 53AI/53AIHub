@@ -1,11 +1,11 @@
 import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
-import { Button, message, Modal, Tag } from "antd";
+import { Button, message, Modal, Tag, Typography } from "antd";
 import { CopyOutlined, DeleteOutlined } from "@ant-design/icons";
 import { apiKeysApi, type ApiKey } from "@/api/modules/api-key";
 import { useLibraryStore } from "@/stores/modules/library";
 import { API_HOST } from "@/api/index";
-import { Header } from "@/components/Header";
+import { Header } from "@km/shared-components-react";
 import { ApiGuide } from "@km/shared-business/api-guide";
 import { copyToClip } from "@km/shared-utils";
 
@@ -65,7 +65,6 @@ curl -H 'Authorization: Bearer km-...' '${API_HOST}/api/external-wiki/search?key
 - 需要访问空间内多个知识库时，请在空间设置的开放接口中创建空间级 API Key`;
 
 export function LibraryApiSettingsView() {
-  const { id } = useParams<{ id: string }>();
   const libraryStore = useLibraryStore();
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
 
@@ -166,7 +165,7 @@ export function LibraryApiSettingsView() {
                 {[{ label: "外部知识库", value: apiEndpoint }, { label: "外部 Wiki", value: wikiApiEndpoint }].map((endpoint) => (
                   <div key={endpoint.value} className="h-10 px-4 flex items-center border rounded bg-[#F3F4F6]">
                     <Tag className="mr-2" bordered={false}>{endpoint.label}</Tag>
-                    <p className="flex-1 text-sm text-[#6E7278] truncate">{endpoint.value}</p>
+                    <Typography.Text ellipsis={{ tooltip: endpoint.value }} className="!block flex-1 text-sm text-[#6E7278]">{endpoint.value}</Typography.Text>
                     <div className="flex-none border-l pl-4 flex gap-4 text-regular">
                       <CopyOutlined
                         className="cursor-pointer text-gray-400 hover:text-blue-500"

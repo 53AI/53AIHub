@@ -15,6 +15,7 @@ import (
 	"github.com/53AI/53AIHub/model"
 	"github.com/53AI/53AIHub/service"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type AgentListRequest struct {
@@ -124,6 +125,11 @@ func CreateAgent(c *gin.Context) {
 		return
 	}
 
+	if err := validateAgentKnowledgeScopeSetting(c.Request.Context(), config.GetEID(c), agentReq.Settings); err != nil {
+		c.JSON(http.StatusBadRequest, model.ParamError.ToErrorResponse(err))
+		return
+	}
+
 	// Start transaction
 	tx := model.DB.Begin()
 	if tx.Error != nil {
@@ -168,9 +174,28 @@ func CreateAgent(c *gin.Context) {
 		allGroupIds = append(allGroupIds, agentReq.UserGroupIds...)
 	}
 
+	// 校验所有分组归属当前企业，阻断跨租户写入
+	groupsToCheck := append([]int64{}, allGroupIds...)
+	if agentReq.GroupId > 0 {
+		groupsToCheck = append(groupsToCheck, agentReq.GroupId)
+	}
+	owned, err := model.FilterOwnedGroupIDs(c.Request.Context(), tx, groupsToCheck, agent.Eid)
+	if err != nil {
+		tx.Rollback()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+		} else {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+		}
+		return
+	}
+
 	// Add permissions for user groups
 	if len(allGroupIds) > 0 {
 		for _, groupID := range allGroupIds {
+			if !owned[groupID] {
+				continue
+			}
 			permission := model.ResourcePermission{
 				GroupID:      groupID,
 				ResourceID:   agent.AgentID,
@@ -188,7 +213,11 @@ func CreateAgent(c *gin.Context) {
 	// 持久化资源范围
 	if err := service.ReplaceResourceScopes(tx, agent.AgentID, model.ResourceTypeAgent, agentReq.Scopes, agent.Eid); err != nil {
 		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+		} else {
+			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+		}
 		return
 	}
 
@@ -359,6 +388,11 @@ func UpdateAgent(c *gin.Context) {
 			agentReq.CustomConfig = mergedCustomConfig
 		}
 
+		if err := validateAgentKnowledgeScopeSetting(c.Request.Context(), eid, agentReq.Settings); err != nil {
+			c.JSON(http.StatusBadRequest, model.ParamError.ToErrorResponse(err))
+			return
+		}
+
 		tx := model.DB.Begin()
 		if tx.Error != nil {
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
@@ -384,6 +418,18 @@ func UpdateAgent(c *gin.Context) {
 		agent.AgentType = agentReq.AgentType   // 添加 AgentType 字段更新
 		agent.AgentUsage = agentReq.AgentUsage // 添加 AgentUsage 字段更新
 
+		if agentReq.GroupId > 0 {
+			if _, err := model.FilterOwnedGroupIDs(c.Request.Context(), tx, []int64{agentReq.GroupId}, eid); err != nil {
+				tx.Rollback()
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+				} else {
+					c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+				}
+				return
+			}
+		}
+
 		if err := tx.Save(agent).Error; err != nil {
 			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
@@ -399,13 +445,21 @@ func UpdateAgent(c *gin.Context) {
 
 		if err := service.UpdateAgentResourcePermissions(c, tx, agent.AgentID, agentReq.SubscriptionGroupIds, agentReq.UserGroupIds, enterprise); err != nil {
 			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+			} else {
+				c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+			}
 			return
 		}
 
 		if err := service.ReplaceResourceScopes(tx, agent.AgentID, model.ResourceTypeAgent, agentReq.Scopes, eid); err != nil {
 			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+			} else {
+				c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
+			}
 			return
 		}
 
@@ -756,6 +810,7 @@ func GetAgents(c *gin.Context) {
 
 	for _, agent := range agents {
 		agent.NormalizeOpenClawCompatibleResponseConfig()
+		agent.SanitizeForResponse()
 		if err := agent.LoadUserGroupIds(); err != nil {
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
 			return
@@ -813,6 +868,7 @@ func GetAgentsByGroup(c *gin.Context) {
 
 	for _, agent := range agents {
 		agent.NormalizeOpenClawCompatibleResponseConfig()
+		agent.SanitizeForResponse()
 		if err := agent.LoadUserGroupIds(); err != nil {
 			c.JSON(http.StatusInternalServerError, model.DBError.ToResponse(nil))
 			return
@@ -972,6 +1028,12 @@ func GetCurrentAgents(c *gin.Context) {
 		}
 	}
 
+	// 分组必须属于当前企业，避免 users.group_id 指向他企分组时读到该分组的智能体
+	if theGroup.Eid != eid {
+		c.JSON(http.StatusNotFound, model.NotFound.ToResponse(nil))
+		return
+	}
+
 	group, err := model.GetGroupWithAgents(theGroup.GroupId, true)
 	if err != nil {
 		c.JSON(http.StatusNotFound, model.DBError.ToResponse(err))
@@ -986,6 +1048,7 @@ func GetCurrentAgents(c *gin.Context) {
 
 		group.Agents[i].ConversationCount = count
 		group.Agents[i].FillBotID()
+		group.Agents[i].SanitizeForResponse()
 	}
 
 	c.JSON(http.StatusOK, model.Success.ToResponse(AgentsResponse{
@@ -1177,6 +1240,9 @@ func GetInternalUserAgents(c *gin.Context) {
 		if err != nil {
 			continue
 		}
+		if group.Eid != eid {
+			continue
+		}
 
 		for i := range group.Agents {
 			if group.Agents[i].Enable {
@@ -1193,6 +1259,7 @@ func GetInternalUserAgents(c *gin.Context) {
 
 		agent.ConversationCount = count
 		agent.FillBotID()
+		agent.SanitizeForResponse()
 		allAgents = append(allAgents, agent)
 	}
 

@@ -100,12 +100,13 @@ export function PaymentPage() {
     const settingInfo = getPaymentSettingInfo(type as keyof PaymentSettingMap);
 
     switch (command) {
-      case PAYMENT_COMMAND.SETTING:
+      case PAYMENT_COMMAND.SETTING: {
         const dialogRef = getDialogRef(type as keyof PaymentSettingMap);
         if (dialogRef?.current) {
           dialogRef.current.open({ data: settingInfo });
         }
         break;
+      }
 
       case PAYMENT_COMMAND.ENABLE:
         await updatePaymentStatus(

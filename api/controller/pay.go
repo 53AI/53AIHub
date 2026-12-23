@@ -387,8 +387,6 @@ func AlipayNotify(c *gin.Context) {
 	}
 
 	notifyReq, err := alipayV2.ParseNotifyToBodyMap(c.Request)
-	notifyReqJson, _ := json.Marshal(notifyReq)
-	xlog.Info("Parsed notification:", string(notifyReqJson))
 	if err != nil {
 		xlog.Error("Parse notification error:", err)
 		c.String(http.StatusBadRequest, "fail")
@@ -399,7 +397,8 @@ func AlipayNotify(c *gin.Context) {
 	ok, err = alipayV2.VerifySign(alipayConfig.AlipayPublicKey, notifyReq)
 
 	if err != nil || !ok {
-		xlog.Error("Signature verification failed:", err)
+		// 不打印验签错误详情：gopay 错误会带出公钥 PEM 片段
+		xlog.Error("【支付回调】支付宝验签失败：已拒绝回调")
 		c.String(http.StatusBadRequest, "fail")
 		return
 	}
@@ -461,25 +460,16 @@ func WechatPayNotify(c *gin.Context) {
 	xlog.Info("Received WeChat payment notification - Time:", time.Now().Format("2006-01-02 15:04:05"))
 	xlog.Info("Request IP:", c.ClientIP())
 
-	// Log request headers
-	headers := make(map[string]string)
-	for k, v := range c.Request.Header {
-		if len(v) > 0 {
-			headers[k] = v[0]
-			xlog.Info("Request header:", k, "=", v[0])
-		}
-	}
+	// 不再打印回调请求头：含 Wechatpay-Signature/Serial/Timestamp/Nonce 等验签材料
 
-	// Read and log request body - Ensure safe reading of request body
+	// Read request body - Ensure safe reading of request body
 	var bodyBytes []byte
 	if c.Request.Body != nil {
 		// Save original request body
 		bodyBytes, _ = io.ReadAll(c.Request.Body)
 		// Reset request body for subsequent processing
 		c.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
-
-		// Log original request body
-		xlog.Info("Request raw body:", string(bodyBytes))
+		// body 仅用于验签/解密，不写入日志
 	}
 
 	// Reset request body again for subsequent parsing
@@ -518,7 +508,6 @@ func WechatPayNotify(c *gin.Context) {
 	xlog.Info("- MchID:", wechatConfig.MchID)
 	xlog.Info("- SerialNo:", wechatConfig.SerialNo)
 	xlog.Info("- APIv3Key length:", len(wechatConfig.APIv3Key))
-	xlog.Info("- PrivateKeyPath:", wechatConfig.PrivateKeyPath)
 	xlog.Info("- NotifyURL:", wechatConfig.NotifyURL)
 	xlog.Info("- UseEncryptedConfig:", wechatConfig.UseEncryptedConfig)
 
@@ -544,8 +533,7 @@ func WechatPayNotify(c *gin.Context) {
 
 	// 检查APIv3Key长度是否符合要求（应该为32位）
 	if len(wechatConfig.APIv3Key) != 32 {
-		xlog.Error("APIv3Key length is invalid, expected 32, got:", len(wechatConfig.APIv3Key))
-		xlog.Error("APIv3Key content (first 4 and last 4 chars):", wechatConfig.APIv3Key[:4], "...", wechatConfig.APIv3Key[len(wechatConfig.APIv3Key)-4:])
+		xlog.Errorf("【支付配置】APIv3Key 长度异常：got %d, expected 32，已拒绝回调", len(wechatConfig.APIv3Key))
 		c.String(http.StatusInternalServerError, fmt.Sprintf("Payment configuration error: invalid APIv3Key length, expected 32, got %d", len(wechatConfig.APIv3Key)))
 		return
 	}
@@ -553,34 +541,37 @@ func WechatPayNotify(c *gin.Context) {
 	// Initialize WeChat client
 	_, err = payment.InitWechatClient(wechatConfig)
 	if err != nil {
-		xlog.Error("Initialize WeChat client error:", err)
-		c.String(http.StatusInternalServerError, "Failed to initialize payment client: "+err.Error())
+		// 不返回也不打印原始错误：底层错误可能带出私钥解密细节
+		xlog.Error("【支付回调】微信支付客户端初始化失败：已拒绝回调")
+		c.String(http.StatusInternalServerError, "Failed to initialize payment client")
 		return
 	}
 
 	// Parse notification parameters
 	notifyReq, err := wechat.V3ParseNotify(c.Request)
 	if err != nil {
-		xlog.Error("Parse notification error:", err)
-		// Log detailed error information
-		xlog.Error("Parse notification detailed error:", err.Error())
+		// 不打印原始错误：gopay 解析错误会带出完整原始 body
+		xlog.Error("【支付回调】微信通知解析失败：已拒绝回调")
 		c.String(http.StatusBadRequest, "Failed to parse notification")
 		return
 	}
 
-	// Log parsed notification request data
-	notifyReqJSON, _ := json.MarshalIndent(notifyReq, "", "  ")
-	xlog.Info("Parsed notification request data:", string(notifyReqJSON))
+	// 不打印解析后的通知对象：SignInfo 含签名材料、Resource 含加密报文
 
 	// Decrypt payment notification
 	// result, err := notifyReq.DecryptPayCipherText(wechatConfig.APIv3Key)
 	// 通用通知解密（推荐此方法）
+	// gopay 把 nonce 直接当 GCM nonce，长度非 12 会 panic，先拦一道
+	if notifyReq.Resource == nil || len(notifyReq.Resource.Nonce) != 12 {
+		xlog.Error("【支付回调】微信通知解密参数异常：nonce 缺失或长度非法，已拒绝回调")
+		c.String(http.StatusBadRequest, "Failed to decrypt notification data")
+		return
+	}
 	var result wechat.V3DecryptPayResult
 	err = notifyReq.DecryptCipherTextToStruct(wechatConfig.APIv3Key, &result)
 	if err != nil {
-		xlog.Error("Decrypt notification data error:", err)
-		// Log detailed error information
-		xlog.Error("Decrypt notification detailed error:", err.Error())
+		// 不打印原始错误：gopay 解密错误会带出含密文与签名信息的整个通知对象
+		xlog.Error("【支付回调】微信通知解密失败：已拒绝回调")
 		c.String(http.StatusBadRequest, "Failed to decrypt notification data")
 		return
 	}

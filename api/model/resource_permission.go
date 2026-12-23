@@ -1,5 +1,12 @@
 package model
 
+import (
+	"context"
+	"errors"
+
+	"gorm.io/gorm"
+)
+
 // ResourceType defines constants for resource types
 const (
 	ResourceTypeAgent        = "agent"      // Agent resource type
@@ -239,16 +246,66 @@ func GetGroupsByDepartmentID(departmentID int64) ([]int64, error) {
 	return groupIDs, nil
 }
 
-func GetGroupIDsByDepartmentIDs(dids []int64) ([]int64, error) {
+// lazy: variadic-ctx 渐进迁移天花板；老调用点不传 ctx 保持兼容，请求路径务必传 ctx。
+func GetGroupIDsByDepartmentIDs(dids []int64, ctxs ...context.Context) ([]int64, error) {
 	if len(dids) == 0 {
 		return []int64{}, nil
 	}
 
 	var groupIDs []int64
-	err := DB.Model(&ResourcePermission{}).Where("resource_type = ? AND resource_id IN (?)", ResourceTypeDepartment, dids).Pluck("group_id", &groupIDs).Error
+	err := dbWithOptionalCtx(ctxs...).Model(&ResourcePermission{}).Where("resource_type = ? AND resource_id IN (?)", ResourceTypeDepartment, dids).Pluck("group_id", &groupIDs).Error
 	if err != nil {
 		return nil, err
 	}
 
 	return groupIDs, nil
+}
+
+// FilterOwnedResourceIDs 返回 resourceIDs 中归属 eid 的资源 ID。
+// 资源存在但归属其他企业时返回 gorm.ErrRecordNotFound；资源不存在（已被删除）时忽略，避免多人并发操作时整批失败。
+func FilterOwnedResourceIDs(ctx context.Context, resourceType string, resourceIDs []int64, eid int64) (map[int64]bool, error) {
+	owned := make(map[int64]bool, len(resourceIDs))
+	if len(resourceIDs) == 0 {
+		return owned, nil
+	}
+
+	switch resourceType {
+	case ResourceTypeAgent:
+		var agents []Agent
+		if err := DB.WithContext(ctx).Select("agent_id, eid").Where("agent_id IN ?", resourceIDs).Find(&agents).Error; err != nil {
+			return nil, err
+		}
+		for _, agent := range agents {
+			if agent.Eid != eid {
+				return nil, gorm.ErrRecordNotFound
+			}
+			owned[agent.AgentID] = true
+		}
+	case ResourceTypePrompt:
+		var prompts []Prompt
+		if err := DB.WithContext(ctx).Select("prompt_id, eid").Where("prompt_id IN ?", resourceIDs).Find(&prompts).Error; err != nil {
+			return nil, err
+		}
+		for _, prompt := range prompts {
+			if prompt.Eid != eid {
+				return nil, gorm.ErrRecordNotFound
+			}
+			owned[prompt.PromptID] = true
+		}
+	case ResourceTypeAILink:
+		var aiLinks []AILink
+		if err := DB.WithContext(ctx).Select("id, eid").Where("id IN ?", resourceIDs).Find(&aiLinks).Error; err != nil {
+			return nil, err
+		}
+		for _, aiLink := range aiLinks {
+			if aiLink.Eid != eid {
+				return nil, gorm.ErrRecordNotFound
+			}
+			owned[aiLink.ID] = true
+		}
+	default:
+		return nil, errors.New("invalid resource type")
+	}
+
+	return owned, nil
 }

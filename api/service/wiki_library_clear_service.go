@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/53AI/53AIHub/common/logger"
 	"github.com/53AI/53AIHub/model"
 	"gorm.io/gorm"
 )
@@ -119,6 +120,9 @@ func DeleteWikiLibraryDatabase(ctx context.Context, db *gorm.DB, eid, libraryID 
 	})
 	if err == nil {
 		model.InvalidateCapabilityWiki(eid, libraryID)
+		if refreshErr := model.RefreshWikiQueueStateForLibrary(ctx, db, eid, libraryID); refreshErr != nil {
+			logger.SysWarnf("【Wiki文档队列】知识库%d清空后队列状态重算失败：%v", libraryID, refreshErr)
+		}
 	}
 	return err
 }

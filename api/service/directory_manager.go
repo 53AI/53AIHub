@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -268,6 +270,21 @@ func (dm *DirectoryManager) createDirectoryRecord(eid, libraryID int64, item Fil
 // CreateFileRecord 在数据库中创建文件记录。
 // recordingStartTime 为前端上报的开始录音时间（毫秒），仅录音来源落库，普通文档忽略。
 func (dm *DirectoryManager) CreateFileRecord(eid, libraryID int64, relativePath string, uploadFileID int64, basePath string, userID int64, duplicateMode DuplicateMode, isPersonalLibrary bool, originType string, originSource string, originRefID int64, groupID int64, recordingStartTime int64) (int64, error) {
+	// 容量提交点：按 eid 串行化「复查额度 → 写 File 记录」，消除并发上传突破额度的竞态。
+	var fileID int64
+	err := WithStorageQuotaLock(eid, func() error {
+		var innerErr error
+		fileID, innerErr = dm.createFileRecordLocked(eid, libraryID, relativePath, uploadFileID, basePath, userID, duplicateMode, isPersonalLibrary, originType, originSource, originRefID, groupID, recordingStartTime)
+		return innerErr
+	})
+	if err != nil {
+		return 0, err
+	}
+	return fileID, nil
+}
+
+// createFileRecordLocked 是持有企业容量锁与目录实例锁时的实际落库逻辑。
+func (dm *DirectoryManager) createFileRecordLocked(eid, libraryID int64, relativePath string, uploadFileID int64, basePath string, userID int64, duplicateMode DuplicateMode, isPersonalLibrary bool, originType string, originSource string, originRefID int64, groupID int64, recordingStartTime int64) (int64, error) {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
 
@@ -279,6 +296,26 @@ func (dm *DirectoryManager) CreateFileRecord(eid, libraryID int64, relativePath 
 
 	var finalPath string
 	existingFile, _ := model.GetFileByPathAndLibraryNotDeleted(eid, libraryID, filePath)
+
+	// 容量提交点复查：替换模式按新旧文件大小差值计净增量，其余按新文件全量。
+	// 必须在 dm.mu 与企业容量锁双重保护下执行，确保「复查 → 写库」无竞态。
+	newSize, sizeErr := uploadFileSizeForQuota(uploadFileID)
+	if sizeErr != nil {
+		return 0, fmt.Errorf("计算容量增量失败: %v", sizeErr)
+	}
+	deltaBytes := newSize
+	if existingFile != nil && duplicateMode == DuplicateModeReplace {
+		oldSize, _ := uploadFileSizeForQuota(existingFile.UploadFileID)
+		deltaBytes = newSize - oldSize
+	}
+	if deltaBytes > 0 {
+		if err := CheckStorageQuotaAtCommit(context.Background(), eid, libraryID, isPersonalLibrary, deltaBytes); err != nil {
+			if errors.Is(err, ErrStorageQuotaExceeded) {
+				return 0, err
+			}
+			return 0, fmt.Errorf("容量校验失败: %v", err)
+		}
+	}
 
 	if existingFile != nil && duplicateMode == DuplicateModeReplace {
 		cleanupSvc := NewCleanupService(model.DB)
